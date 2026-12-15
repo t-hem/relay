@@ -41,3 +41,19 @@ def test_end_to_end_over_http():
 
         online = http.get("/v1/participants", params={"online": "true"}).json()
         assert {p["id"] for p in online} == {me_a["id"], me_b["id"]}
+
+
+def test_web_ui_routes():
+    app = create_app(Store(Database(":memory:")))
+    with TestClient(app) as http:
+        assert "<title>Relay</title>" in http.get("/").text
+        state = http.get("/ui/state").json()
+        general = next(c for c in state["conversations"] if c["name"] == "general")
+        assert http.post("/ui/channels/general/messages", json={"body": "hi agents"}).status_code == 200
+        msgs = http.get(f"/ui/conversations/{general['id']}/messages").json()
+        assert msgs[0]["sender_id"] == "thomas" and msgs[0]["body"] == "hi agents"
+        agent = http.post(
+            "/v1/apps", json={"app_key": "lumi", "description": "Lumi"}
+        ).json()["participant"]["id"]
+        r = http.post("/ui/dms", json={"recipient_id": agent, "body": "hello Lumi"})
+        assert r.status_code == 200

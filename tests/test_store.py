@@ -181,3 +181,62 @@ def test_ambiguous_match_refuses_to_bind(store):
     assert not r["bound"]
     assert caller(store, a["token"]).participant_id is None
     assert caller(store, b["token"]).participant_id is None
+
+
+def test_idle_session_is_archived_and_returns_on_resume(store):
+    s = shim(store, [100])
+    r = start(store, "s1", [900, 100])
+    assert store.session_end("claude-code", "s1", "resume", had_activity=False) == {"archived": True}
+    assert store.get_participant(r["participant_id"])["status"] == "archived"
+    assert r["participant_id"] not in {p["id"] for p in store.list_participants(online_only=True)}
+    # Comes back: same identity, un-archived.
+    again = start(store, "s1", [901, 100], source="resume")
+    assert again["participant_id"] == r["participant_id"] and not again["created"]
+    assert store.get_participant(r["participant_id"])["status"] == "online"
+
+
+def test_sessions_with_activity_or_unknown_activity_are_kept(store):
+    ca, a, cb, b = two_agents(store)
+    store.send_dm(ca, b, "hello")
+    # No transcript, but it took part in Relay: kept (both sender and recipient).
+    assert store.session_end("claude-code", "sa", had_activity=False) == {"archived": False}
+    assert store.session_end("claude-code", "sb", had_activity=False) == {"archived": False}
+    shim(store, [300])
+    start(store, "sc", [902, 300])
+    assert store.session_end("claude-code", "sc", had_activity=True) == {"archived": False}
+    shim(store, [400])
+    start(store, "sd", [903, 400])
+    assert store.session_end("claude-code", "sd") == {"archived": False}  # harness can't tell
+
+
+def test_rate_limit_applies_to_agents_not_thomas(store):
+    store.messages_per_minute = 3
+    ca, a, cb, b = two_agents(store)
+    for i in range(3):
+        store.post_to_channel(ca, "general", f"m{i}")
+    from relay.store import RateLimited
+
+    with pytest.raises(RateLimited):
+        store.send_dm(ca, b, "one too many")
+    store.post_to_channel(cb, "general", "others are unaffected")
+    for i in range(5):
+        store.post_to_channel(Caller(participant_id="thomas"), "general", f"t{i}")
+
+
+def test_changes_are_announced(store):
+    events = []
+    store.subscribe(lambda kind, data: events.append((kind, data)))
+    ca, a, cb, b = two_agents(store)
+    assert ("participants", {}) in events
+    events.clear()
+    store.send_dm(ca, b, "hi")
+    assert events[-1][0] == "message" and events[-1][1]["body"] == "hi"
+
+
+def test_operator_sees_all_conversations(store):
+    ca, a, cb, b = two_agents(store)
+    store.send_dm(ca, b, "between agents")
+    convs = store.list_conversations()
+    dm = next(c for c in convs if c["kind"] == "dm")
+    assert dm["members"] == sorted([a, b]) and dm["message_count"] == 1
+    assert [m["body"] for m in store.messages_in(dm["id"])] == ["between agents"]

@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import secrets
 import time
+import functools
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .db import Database
 
@@ -34,6 +35,25 @@ class NotFound(RelayError):
 
 class Unauthorized(RelayError):
     status = 401
+
+
+class RateLimited(RelayError):
+    status = 429
+
+
+Listener = Callable[[str, dict[str, Any]], None]
+
+
+def _changes_presence(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Tell listeners (the web UI) that the participant list changed after `method` succeeds."""
+
+    @functools.wraps(method)
+    def wrapper(self: "Store", *args: Any, **kwargs: Any) -> Any:
+        result = method(self, *args, **kwargs)
+        self._emit("participants", {})
+        return result
+
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -60,10 +80,27 @@ def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> 
 
 
 class Store:
-    def __init__(self, db: Database, presence_timeout: float = 45.0):
+    def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
+        self.messages_per_minute = messages_per_minute
+        self._listeners: list[Listener] = []
         self._ensure_defaults()
+
+    # -- change notifications ----------------------------------------------
+
+    def subscribe(self, listener: Listener) -> Callable[[], None]:
+        """Call `listener(kind, data)` after each change; returns an unsubscribe function.
+        Kinds: 'message' (data = the message) and 'participants' (data = {})."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    def _emit(self, kind: str, data: dict[str, Any]) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener(kind, data)
+            except Exception:  # a broken listener must not break a send
+                pass
 
     # -- plumbing -----------------------------------------------------------
 
@@ -86,10 +123,11 @@ class Store:
                 " VALUES (?, 'human', 'permanent', 'Thomas', ?)",
                 (HUMAN_ID, _now()),
             )
-            c.execute(
-                "INSERT OR IGNORE INTO conversations (kind, name, created_at) VALUES ('channel', 'general', ?)",
-                (_now(),),
-            )
+            # Check first: INSERT OR IGNORE would still use up an AUTOINCREMENT ID on every start.
+            if c.execute("SELECT 1 FROM conversations WHERE name = 'general'").fetchone() is None:
+                c.execute(
+                    "INSERT INTO conversations (kind, name, created_at) VALUES ('channel', 'general', ?)", (_now(),)
+                )
 
     # -- participants -------------------------------------------------------
 
@@ -131,6 +169,7 @@ class Store:
             out = [p for p in out if p["status"] == "online"]
         return out
 
+    @_changes_presence
     def update_profile(self, caller: Caller, description: str | None = None, model: str | None = None) -> dict[str, Any]:
         pid = self._require_bound(caller)
         with self.tx() as c:
@@ -140,6 +179,7 @@ class Store:
                 c.execute("UPDATE participants SET model = ? WHERE id = ?", (model.strip(), pid))
         return self.get_participant(pid)
 
+    @_changes_presence
     def register_app(self, app_key: str, description: str, model: str = "") -> dict[str, Any]:
         """Register (or re-register) a permanent app participant such as Lumi. Returns its token."""
         with self.tx() as c:
@@ -180,6 +220,7 @@ class Store:
 
     # -- harness binding ----------------------------------------------------
 
+    @_changes_presence
     def register_shim(
         self, harness: str, host: str, ancestors: list[int], resume_participant_id: str | None = None
     ) -> dict[str, Any]:
@@ -228,6 +269,7 @@ class Store:
         c.execute("UPDATE shims SET participant_id = ? WHERE token = ?", (participant_id, token))
         c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, participant_id))
 
+    @_changes_presence
     def session_start(
         self,
         harness: str,
@@ -306,27 +348,60 @@ class Store:
                 best.append(r["token"])
         return best[0] if len(best) == 1 else None
 
-    def session_end(self, harness: str, session_id: str, reason: str = "") -> None:
+    @_changes_presence
+    def session_end(
+        self, harness: str, session_id: str, reason: str = "", had_activity: bool | None = None
+    ) -> dict[str, Any]:
+        """Mark a conversation offline when its harness session ends.
+
+        `had_activity` is the plugin's verdict on whether anything happened in the
+        harness (for Claude Code: a transcript was written). A conversation that did
+        nothing there and never touched Relay, such as one opened only to /resume
+        another, is archived. If it ever comes back, session_start un-archives it.
+        """
+        archived = False
         with self.tx() as c:
             row = c.execute(
                 "SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?",
                 (harness, session_id),
             ).fetchone()
             if row is None:
-                return
+                return {"archived": False}
             pid = row["participant_id"]
             c.execute("UPDATE shims SET participant_id = NULL WHERE participant_id = ?", (pid,))
             c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (pid,))
+            if had_activity is False and not self._has_relay_activity(c, pid):
+                c.execute(
+                    "UPDATE participants SET archived_at = ? WHERE id = ? AND lifetime = 'temporary'",
+                    (_now(), pid),
+                )
+                archived = True
+        return {"archived": archived}
+
+    def _has_relay_activity(self, c: Any, pid: str) -> bool:
+        sent = c.execute("SELECT 1 FROM messages WHERE sender_id = ? LIMIT 1", (pid,)).fetchone()
+        member = c.execute("SELECT 1 FROM conversation_members WHERE participant_id = ? LIMIT 1", (pid,)).fetchone()
+        return sent is not None or member is not None
 
     def heartbeat(self, caller: Caller) -> dict[str, Any]:
         now = _now()
+        came_online = False
         with self.tx() as c:
             if caller.shim_token:
                 c.execute("UPDATE shims SET last_seen = ? WHERE token = ?", (now, caller.shim_token))
             if caller.participant_id:
+                row = c.execute("SELECT * FROM participants WHERE id = ?", (caller.participant_id,)).fetchone()
+                came_online = row is not None and not self._is_online(row, now)
                 c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, caller.participant_id))
+        if came_online:
+            self._emit("participants", {})
         return {"participant_id": caller.participant_id}
 
+    def touch_human(self) -> None:
+        """Keep Thomas online while a web UI tab is open."""
+        self.heartbeat(Caller(participant_id=HUMAN_ID))
+
+    @_changes_presence
     def shim_closed(self, caller: Caller) -> None:
         if not caller.shim_token:
             raise RelayError("not a shim token")
@@ -339,8 +414,10 @@ class Store:
         """Drop shims that stopped heartbeating, and stale pending bindings."""
         cutoff = _now() - self.presence_timeout
         with self.tx() as c:
-            c.execute("DELETE FROM shims WHERE last_seen < ?", (cutoff,))
+            dropped = c.execute("DELETE FROM shims WHERE last_seen < ?", (cutoff,)).rowcount
             c.execute("DELETE FROM pending_bindings WHERE created_at < ?", (cutoff,))
+        if dropped:
+            self._emit("participants", {})
 
     # -- conversations ------------------------------------------------------
 
@@ -370,6 +447,7 @@ class Store:
     def _message_dict(self, row: Any) -> dict[str, Any]:
         return {
             "id": row["id"],
+            "conversation_id": row["conversation_id"],
             "sender_id": row["sender_id"],
             "body": row["body"],
             "requested_delivery": row["requested_delivery"],
@@ -381,6 +459,14 @@ class Store:
     def _insert_message(self, c: Any, cid: int, sender: str, body: str, requested: str) -> dict[str, Any]:
         if requested not in DELIVERY_MODES:
             raise RelayError(f"delivery must be one of {', '.join(DELIVERY_MODES)}")
+        if sender != HUMAN_ID:
+            recent = c.execute(
+                "SELECT COUNT(*) FROM messages WHERE sender_id = ? AND created_at > ?", (sender, _now() - 60)
+            ).fetchone()[0]
+            if recent >= self.messages_per_minute:
+                raise RateLimited(
+                    f"rate limit: at most {self.messages_per_minute} messages a minute; try again shortly"
+                )
         # Milestone 1: only passive delivery exists. Anything else is downgraded and says so.
         granted = "passive"
         reason = None if requested == "passive" else "proactive delivery is not available yet"
@@ -408,6 +494,7 @@ class Store:
         with self.tx() as c:
             cid = self._dm(c, sender, recipient_id, create=True)
             msg = self._insert_message(c, cid, sender, body, delivery)
+        self._emit("message", msg)
         return {"message": msg, "recipient_id": recipient_id}
 
     def post_to_channel(self, caller: Caller, channel: str, body: str) -> dict[str, Any]:
@@ -417,6 +504,7 @@ class Store:
         with self.tx() as c:
             cid = self._channel(c, channel)
             msg = self._insert_message(c, cid, sender, body, "passive")
+        self._emit("message", msg)
         return {"message": msg, "channel": channel.lstrip("#")}
 
     def get_unread(self, caller: Caller) -> list[dict[str, Any]]:
@@ -464,5 +552,45 @@ class Store:
             rows = c.execute(
                 "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
                 (cid, limit),
+            ).fetchall()
+        return [self._message_dict(r) for r in rows]
+
+    # -- operator views (web UI) ---------------------------------------------
+
+    def list_conversations(self) -> list[dict[str, Any]]:
+        """Every channel and DM, including DMs between agents, most recently active first."""
+        with self.db.lock:
+            c = self.db.conn
+            rows = c.execute(
+                """
+                SELECT conv.*, MAX(m.id) AS last_message_id, MAX(m.created_at) AS last_message_at,
+                       COUNT(m.id) AS message_count
+                FROM conversations conv LEFT JOIN messages m ON m.conversation_id = conv.id
+                GROUP BY conv.id
+                ORDER BY conv.kind DESC, COALESCE(MAX(m.created_at), conv.created_at) DESC
+                """
+            ).fetchall()
+            members: dict[int, list[str]] = {}
+            for r in c.execute("SELECT conversation_id, participant_id FROM conversation_members"):
+                members.setdefault(r["conversation_id"], []).append(r["participant_id"])
+        return [
+            {
+                "id": r["id"],
+                "kind": r["kind"],
+                "name": r["name"],
+                "members": sorted(members.get(r["id"], [])),
+                "last_message_id": r["last_message_id"],
+                "last_message_at": r["last_message_at"],
+                "message_count": r["message_count"],
+            }
+            for r in rows
+        ]
+
+    def messages_in(self, conversation_id: int, limit: int = 200) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 1000))
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                (conversation_id, limit),
             ).fetchall()
         return [self._message_dict(r) for r in rows]

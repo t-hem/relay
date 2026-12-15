@@ -52,8 +52,29 @@ def report(harness: str, payload: dict) -> None:
         r = httpx.post(f"{url}/v1/sessions/start", json=body, timeout=3)
         procs.debug_log("hook", response=r.status_code, body=r.text[:300])
     elif event in ("SessionEnd", "session_end"):
-        body = {"harness": harness, "session_id": session_id, "reason": payload.get("reason", "")}
-        httpx.post(f"{url}/v1/sessions/end", json=body, timeout=3)
+        body = {
+            "harness": harness,
+            "session_id": session_id,
+            "reason": payload.get("reason", ""),
+            "had_activity": had_activity(payload),
+        }
+        r = httpx.post(f"{url}/v1/sessions/end", json=body, timeout=3)
+        procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"], body=r.text[:300])
+
+
+def had_activity(payload: dict) -> bool | None:
+    """Whether anything happened in the harness conversation, or None if we can't tell.
+
+    Claude Code writes a conversation's transcript only once something is said in
+    it, so a session opened just to /resume another has no transcript file.
+    """
+    path = payload.get("transcript_path")
+    if not path:
+        return None
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
 def main() -> None:

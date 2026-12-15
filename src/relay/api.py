@@ -2,16 +2,18 @@
 
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
+from importlib import resources
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import config
 from .db import Database
-from .store import Caller, RelayError, Store
+from .store import HUMAN_ID, Caller, RelayError, Store
 
 
 class ShimRegistration(BaseModel):
@@ -36,6 +38,7 @@ class SessionEnd(BaseModel):
     harness: str
     session_id: str
     reason: str = ""
+    had_activity: bool | None = None
 
 
 class AppRegistration(BaseModel):
@@ -59,23 +62,43 @@ class ChannelPost(BaseModel):
     body: str = Field(min_length=1)
 
 
+OPERATOR = Caller(participant_id=HUMAN_ID)
+
+
 def create_app(store: Store | None = None, sweep_interval: float | None = None) -> FastAPI:
     if store is None:
         store = Store(Database(config.db_path()), presence_timeout=config.PRESENCE_TIMEOUT)
     interval = sweep_interval if sweep_interval is not None else config.PRESENCE_TIMEOUT / 3
 
+    ui_clients: set[asyncio.Queue[str]] = set()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        loop = asyncio.get_running_loop()
+
+        def fan_out(kind: str, data: dict[str, Any]) -> None:
+            # Store calls run in worker threads; hand events to the loop safely.
+            event = f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+            for q in list(ui_clients):
+                loop.call_soon_threadsafe(q.put_nowait, event)
+
+        unsubscribe = store.subscribe(fan_out)
+
         async def sweeper() -> None:
             while True:
                 await asyncio.sleep(interval)
                 store.sweep()
+                if ui_clients:
+                    store.touch_human()
+                    # Timeouts are computed on read, so nudge UIs to refresh presence.
+                    fan_out("participants", {})
 
         task = asyncio.create_task(sweeper())
         try:
             yield
         finally:
             task.cancel()
+            unsubscribe()
 
     app = FastAPI(title="Relay", lifespan=lifespan)
     app.state.store = store
@@ -107,8 +130,7 @@ def create_app(store: Store | None = None, sweep_interval: float | None = None) 
 
     @app.post("/v1/sessions/end")
     def session_end(body: SessionEnd) -> dict[str, Any]:
-        store.session_end(body.harness, body.session_id, body.reason)
-        return {"ok": True}
+        return store.session_end(body.harness, body.session_id, body.reason, body.had_activity)
 
     @app.post("/v1/apps")
     def register_app(body: AppRegistration) -> dict[str, Any]:
@@ -155,6 +177,51 @@ def create_app(store: Store | None = None, sweep_interval: float | None = None) 
         me: Me, target: Annotated[str, Query(alias="with")] = "#general", limit: int = 50
     ) -> list[dict[str, Any]]:
         return store.history(me, target, limit)
+
+    # -- web UI (local network only; acts as Thomas) ------------------------
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> str:
+        return resources.files("relay").joinpath("ui/index.html").read_text()
+
+    @app.get("/ui/state")
+    def ui_state() -> dict[str, Any]:
+        return {
+            "me": HUMAN_ID,
+            "participants": store.list_participants(),
+            "conversations": store.list_conversations(),
+        }
+
+    @app.get("/ui/conversations/{conversation_id}/messages")
+    def ui_messages(conversation_id: int, limit: int = 200) -> list[dict[str, Any]]:
+        return store.messages_in(conversation_id, limit)
+
+    @app.post("/ui/channels/{channel}/messages")
+    def ui_post(channel: str, body: ChannelPost) -> dict[str, Any]:
+        return store.post_to_channel(OPERATOR, channel, body.body)
+
+    @app.post("/ui/dms")
+    def ui_dm(body: DirectMessage) -> dict[str, Any]:
+        return store.send_dm(OPERATOR, body.recipient_id, body.body, body.delivery)
+
+    @app.get("/ui/events")
+    async def ui_events(request: Request) -> StreamingResponse:
+        q: asyncio.Queue[str] = asyncio.Queue()
+        ui_clients.add(q)
+        await asyncio.to_thread(store.touch_human)
+
+        async def stream():
+            try:
+                yield "event: hello\ndata: {}\n\n"
+                while not await request.is_disconnected():
+                    try:
+                        yield await asyncio.wait_for(q.get(), timeout=15)
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                ui_clients.discard(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     return app
 
