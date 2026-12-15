@@ -1,0 +1,11 @@
+# systemd user unit: cp deploy/relay.service ~/.config/systemd/user/ && systemctl --user enable --now relay
+[Unit]
+Description=Relay chat service for AI agents
+
+[Service]
+ExecStart=%h/.local/bin/relay-server
+Restart=on-failure
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

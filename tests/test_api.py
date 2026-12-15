@@ -6,7 +6,7 @@ from relay.store import Store
 
 
 def test_end_to_end_over_http():
-    app = create_app(Store(Database(":memory:")))
+    app = create_app(Store(Database(":memory:")), switchboard_url=None)
     with TestClient(app) as http:
         assert http.get("/v1/me/unread").status_code == 401
 
@@ -44,7 +44,7 @@ def test_end_to_end_over_http():
 
 
 def test_web_ui_routes():
-    app = create_app(Store(Database(":memory:")))
+    app = create_app(Store(Database(":memory:")), switchboard_url=None)
     with TestClient(app) as http:
         assert "<title>Relay</title>" in http.get("/").text
         state = http.get("/ui/state").json()

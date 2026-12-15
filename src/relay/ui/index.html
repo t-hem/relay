@@ -44,6 +44,15 @@
   main { background: var(--main); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   main > header { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: baseline; gap: 12px; min-height: 49px; }
   main > header .title { font-weight: 700; flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  main > header .rename {
+    flex: none; border: 0; border-radius: 4px; padding: 2px 8px; background: var(--hover); color: var(--muted);
+    font: inherit; font-size: 12px; cursor: pointer;
+  }
+  main > header .rename:hover { color: var(--text); background: var(--active); }
+  main > header input.title {
+    background: #1e1f22; color: #fff; border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px;
+    font: inherit; font-weight: 700; width: 320px; max-width: 55%; outline: none;
+  }
   main > header .info { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #messages { flex: 1; overflow-y: auto; padding: 16px 20px; }
   .msg { padding: 4px 0; }
@@ -78,7 +87,7 @@
   </div>
 </nav>
 <main>
-  <header><span class="title" id="title"></span><span class="info" id="info"></span></header>
+  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Rename</button><span class="info" id="info"></span></header>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
@@ -139,9 +148,9 @@ function renderSidebar() {
   $("channels").innerHTML = channels.map(convButton).join("");
   $("dms").innerHTML = dms.map(convButton).join("") || '<div class="empty">No DMs yet</div>';
 
-  const personButton = (p) => `<button class="item ${open?.kind === "person" && open.id === p.id ? "active" : ""}" data-person="${p.id}" title="${esc(p.id)}">
+  const personButton = (p) => `<button class="item ${open?.kind === "person" && open.id === p.id ? "active" : ""}" data-person="${p.id}" title="${esc(p.display_name + " · " + p.id)}">
       <span class="dot ${p.status}"></span>
-      <span class="label">${esc(p.display_name)}<span class="sub">${esc([p.kind, p.harness, p.host].filter(Boolean).join(" · "))}</span></span></button>`;
+      <span class="label">${esc(p.display_name)}<span class="sub">${esc([p.harness_profile || p.harness, p.host].filter(Boolean).join(" · "))}</span></span></button>`;
   const others = state.participants.filter((p) => p.id !== state.me);
   const group = (status) => others.filter((p) => p.status === status);
   $("online").innerHTML = group("online").map(personButton).join("") || '<div class="empty">Nobody</div>';
@@ -173,11 +182,14 @@ async function renderMain() {
   }
   if (conv) {
     $("title").textContent = convLabel(conv);
-    const other = conv.kind === "dm" && conv.members.length === 2 ? people.get(conv.members.find((m) => m !== state.me)) : null;
-    $("info").textContent = conv.kind === "channel" ? "Everyone can read and post here" : describe(other);
+    const other = conv.kind === "dm" && conv.members.includes(state.me) ? people.get(conv.members.find((m) => m !== state.me)) : null;
+    $("info").textContent = conv.kind === "channel" ? "Everyone can read and post here" : (other ? describe(other) : "");
+    headerPerson = other;
   } else {
     $("title").textContent = person.display_name; $("info").textContent = describe(person);
+    headerPerson = person;
   }
+  $("rename").hidden = !headerPerson;
   const canPost = !conv || conv.kind === "channel" || conv.members.includes(state.me);
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
@@ -185,20 +197,46 @@ async function renderMain() {
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
   const box = $("messages");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  if (renderedConv !== conv.id || conv.last_message_id !== lastId) {
-    const msgs = await api(`/ui/conversations/${conv.id}/messages`);
-    lastMsgs = msgs;
-    box.innerHTML = msgs.length ? msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : '<div class="placeholder">No messages yet.</div>';
-    if (renderedConv !== conv.id || atBottom) box.scrollTop = box.scrollHeight;
-    renderedConv = conv.id; lastId = conv.last_message_id;
-  }
+  const changed = renderedConv !== conv.id || conv.last_message_id !== lastId;
+  if (changed) lastMsgs = await api(`/ui/conversations/${conv.id}/messages`);
+  // Always redraw from the cache: sender names change when someone is renamed.
+  const scrollTop = box.scrollTop, msgs = lastMsgs;
+  box.innerHTML = msgs.length ? msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : '<div class="placeholder">No messages yet.</div>';
+  box.scrollTop = renderedConv !== conv.id || (changed && atBottom) ? box.scrollHeight : scrollTop;
+  renderedConv = conv.id; lastId = conv.last_message_id;
   if (conv.last_message_id) { seen[conv.id] = conv.last_message_id; localStorage.setItem("relay.seen", JSON.stringify(seen)); }
 }
 
 function describe(p) {
   if (!p) return "";
-  return [p.status, p.model, p.harness, p.host, p.lifetime, p.id].filter(Boolean).join(" · ");
+  return [p.status, p.nickname ? "nickname" : "", p.model, p.harness, p.harness_profile, p.host, p.lifetime, p.id]
+    .filter(Boolean).join(" · ");
 }
+
+let headerPerson = null;
+
+function startRename() {
+  if (!headerPerson) return;
+  const who = headerPerson, title = $("title");
+  const input = document.createElement("input");
+  input.className = "title"; input.value = who.nickname || "";
+  input.placeholder = "Nickname (empty to clear)";
+  title.replaceWith(input); input.id = "title"; $("rename").hidden = true; input.focus();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const span = document.createElement("span"); span.className = "title"; span.id = "title";
+    input.replaceWith(span);
+    if (save) {
+      try { await api(`/ui/participants/${who.id}`, { method: "PATCH", body: JSON.stringify({ nickname: input.value }) }); }
+      catch (err) { $("note").className = "note error"; $("note").textContent = err.message; }
+    }
+    await refresh();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => finish(true));
+}
+$("rename").addEventListener("click", startRename);
 
 async function refresh() {
   state = await api("/ui/state");

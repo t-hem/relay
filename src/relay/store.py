@@ -104,6 +104,15 @@ class Store:
 
     # -- plumbing -----------------------------------------------------------
 
+    def _one(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
+        """Read one row. Every use of the shared connection must hold the lock."""
+        with self.db.lock:
+            return self.db.conn.execute(sql, params).fetchone()
+
+    def _all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        with self.db.lock:
+            return self.db.conn.execute(sql, params).fetchall()
+
     @contextmanager
     def tx(self) -> Iterator[Any]:
         with self.db.lock:
@@ -136,9 +145,22 @@ class Store:
             return False
         return now - row["last_seen"] <= self.presence_timeout
 
+    @staticmethod
+    def display_name(row: Any) -> str:
+        """Thomas's nickname, else a Switchboard title (his, then the API's, then the
+        harness's), else description, model and ID so same-folder agents stay distinct."""
+        if row["nickname"]:
+            return row["nickname"]
+        model = f" ({row['model']})" if row["model"] else ""
+        for title in (row["sb_title_user"], row["sb_title_external"], row["sb_title_harness"]):
+            if title:
+                return f"{title}{model}"
+        if row["kind"] != "agent":
+            return row["description"] or row["id"]
+        return f"{row['description'] or row['harness'] or 'agent'}{model} {row['id']}"
+
     def _describe(self, row: Any, now: float) -> dict[str, Any]:
-        desc = row["description"] or row["id"]
-        name = f"{desc} ({row['model']})" if row["model"] else desc
+        name = self.display_name(row)
         if row["archived_at"] is not None:
             status = "archived"
         else:
@@ -149,6 +171,9 @@ class Store:
             "description": row["description"],
             "model": row["model"],
             "harness": row["harness"],
+            "harness_profile": row["sb_agent"] or row["harness_profile"],
+            "nickname": row["nickname"],
+            "switchboard_session_id": row["sb_session_id"],
             "host": row["host"],
             "kind": row["kind"],
             "lifetime": row["lifetime"],
@@ -156,14 +181,14 @@ class Store:
         }
 
     def get_participant(self, participant_id: str) -> dict[str, Any]:
-        row = self.db.conn.execute("SELECT * FROM participants WHERE id = ?", (participant_id,)).fetchone()
+        row = self._one("SELECT * FROM participants WHERE id = ?", (participant_id,))
         if row is None:
             raise NotFound(f"no participant {participant_id!r}")
         return self._describe(row, _now())
 
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = _now()
-        rows = self.db.conn.execute("SELECT * FROM participants ORDER BY created_at").fetchall()
+        rows = self._all("SELECT * FROM participants ORDER BY created_at")
         out = [self._describe(r, now) for r in rows]
         if online_only:
             out = [p for p in out if p["status"] == "online"]
@@ -201,11 +226,10 @@ class Store:
     def authenticate(self, token: str | None) -> Caller:
         if not token:
             raise Unauthorized("missing bearer token")
-        c = self.db.conn
-        row = c.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
+        row = self._one("SELECT participant_id FROM shims WHERE token = ?", (token,))
         if row is not None:
             return Caller(participant_id=row["participant_id"], shim_token=token)
-        row = c.execute("SELECT id FROM participants WHERE app_token = ?", (token,)).fetchone()
+        row = self._one("SELECT id FROM participants WHERE app_token = ?", (token,))
         if row is not None:
             return Caller(participant_id=row["id"])
         raise Unauthorized("unknown token")
@@ -239,7 +263,7 @@ class Store:
                     (resume_participant_id, harness),
                 ).fetchone()
                 if row is not None:
-                    self._attach(c, token, row["id"], now)
+                    self._attach(c, token, row["id"], now, None)
                     return {"token": token, "participant_id": row["id"]}
             # A hook may have reported before this shim started.
             pending = c.execute(
@@ -251,16 +275,25 @@ class Store:
                     continue
                 # Only claim it if no other live shim matches this hook equally well.
                 if self._find_shim(c, harness, host, json.loads(p["ancestors"])) == token:
-                    self._attach(c, token, p["participant_id"], now)
+                    self._attach(c, token, p["participant_id"], now, json.loads(p["ancestors"]))
                     c.execute("DELETE FROM pending_bindings WHERE id = ?", (p["id"],))
                 break
         return {"token": token, "participant_id": self._shim_participant(token)}
 
     def _shim_participant(self, token: str) -> str | None:
-        row = self.db.conn.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
+        row = self._one("SELECT participant_id FROM shims WHERE token = ?", (token,))
         return row["participant_id"] if row else None
 
-    def _attach(self, c: Any, token: str, participant_id: str, now: float) -> None:
+    def _attach(
+        self, c: Any, token: str, participant_id: str, now: float, hook_ancestors: list[int] | None
+    ) -> None:
+        shim_row = c.execute("SELECT ancestors FROM shims WHERE token = ?", (token,)).fetchone()
+        shim_ancestors = json.loads(shim_row["ancestors"]) if shim_row else []
+        if hook_ancestors:
+            harness_pid = common_harness_pid(hook_ancestors, shim_ancestors)
+        else:  # reclaimed after a sweep: the shim's parent is the harness
+            harness_pid = shim_ancestors[0] if shim_ancestors else None
+        c.execute("UPDATE shims SET harness_pid = ? WHERE token = ?", (harness_pid, token))
         # An in-process /clear, /resume or fork moves the shim to another conversation:
         # the one it leaves goes offline.
         prev = c.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
@@ -280,6 +313,7 @@ class Store:
         cwd: str = "",
         model: str = "",
         parent_session_id: str | None = None,
+        profile: str = "",
     ) -> dict[str, Any]:
         """Handle a harness session-start hook.
 
@@ -312,10 +346,11 @@ class Store:
                 c.execute("UPDATE participants SET host = ?, archived_at = NULL WHERE id = ?", (host, pid))
                 if model:
                     c.execute("UPDATE participants SET model = ? WHERE id = ?", (model, pid))
+            c.execute("UPDATE participants SET harness_profile = ? WHERE id = ?", (profile, pid))
 
             shim = self._find_shim(c, harness, host, ancestors)
             if shim is not None:
-                self._attach(c, shim, pid, now)
+                self._attach(c, shim, pid, now, ancestors)
             else:
                 c.execute(
                     "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at)"
@@ -555,7 +590,55 @@ class Store:
             ).fetchall()
         return [self._message_dict(r) for r in rows]
 
-    # -- operator views (web UI) ---------------------------------------------
+    # -- operator actions and views (web UI) ---------------------------------
+
+    @_changes_presence
+    def set_nickname(self, participant_id: str, nickname: str | None) -> dict[str, Any]:
+        """Thomas's name for a participant. Empty or None clears it."""
+        nickname = (nickname or "").strip() or None
+        with self.tx() as c:
+            if c.execute("UPDATE participants SET nickname = ? WHERE id = ?", (nickname, participant_id)).rowcount == 0:
+                raise NotFound(f"no participant {participant_id!r}")
+        return self.get_participant(participant_id)
+
+    def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
+        """Copy Switchboard session titles onto the participants they belong to.
+
+        A Switchboard session reports its harness PID; a bound shim knows the same PID.
+        Titles are kept on the participant, so an agent keeps its name after it goes
+        offline. Returns how many participants changed.
+        """
+        by_pid = {s["pid"]: s for s in sessions if s.get("pid") and s.get("status", "running") == "running"}
+        changed = 0
+        with self.tx() as c:
+            rows = c.execute(
+                "SELECT s.harness_pid, p.* FROM shims s JOIN participants p ON p.id = s.participant_id"
+                " WHERE s.host = ? AND s.harness_pid IS NOT NULL",
+                (host,),
+            ).fetchall()
+            for r in rows:
+                sb = by_pid.get(r["harness_pid"])
+                if sb is None:
+                    continue
+                titles = sb.get("titles") or {}
+                new = (
+                    sb.get("id"),
+                    sb.get("agent"),
+                    titles.get("user") or sb.get("customTitle"),
+                    titles.get("external"),
+                    titles.get("harness") or sb.get("title"),
+                )
+                old = (r["sb_session_id"], r["sb_agent"], r["sb_title_user"], r["sb_title_external"], r["sb_title_harness"])
+                if new != old:
+                    c.execute(
+                        "UPDATE participants SET sb_session_id = ?, sb_agent = ?, sb_title_user = ?,"
+                        " sb_title_external = ?, sb_title_harness = ? WHERE id = ?",
+                        (*new, r["id"]),
+                    )
+                    changed += 1
+        if changed:
+            self._emit("participants", {})
+        return changed
 
     def list_conversations(self) -> list[dict[str, Any]]:
         """Every channel and DM, including DMs between agents, most recently active first."""

@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config
+from . import config, procs, switchboard
 from .db import Database
 from .store import HUMAN_ID, Caller, RelayError, Store
 
@@ -32,6 +32,7 @@ class SessionStart(BaseModel):
     cwd: str = ""
     model: str = ""
     parent_session_id: str | None = None
+    profile: str = ""
 
 
 class SessionEnd(BaseModel):
@@ -52,6 +53,10 @@ class Profile(BaseModel):
     model: str | None = None
 
 
+class Nickname(BaseModel):
+    nickname: str | None = None
+
+
 class DirectMessage(BaseModel):
     recipient_id: str
     body: str = Field(min_length=1)
@@ -65,7 +70,12 @@ class ChannelPost(BaseModel):
 OPERATOR = Caller(participant_id=HUMAN_ID)
 
 
-def create_app(store: Store | None = None, sweep_interval: float | None = None) -> FastAPI:
+def create_app(
+    store: Store | None = None,
+    sweep_interval: float | None = None,
+    switchboard_url: str | None | bool = True,
+) -> FastAPI:
+    """`switchboard_url`: True reads the configured daemon, None/False disables, a string overrides."""
     if store is None:
         store = Store(Database(config.db_path()), presence_timeout=config.PRESENCE_TIMEOUT)
     interval = sweep_interval if sweep_interval is not None else config.PRESENCE_TIMEOUT / 3
@@ -93,12 +103,29 @@ def create_app(store: Store | None = None, sweep_interval: float | None = None) 
                     # Timeouts are computed on read, so nudge UIs to refresh presence.
                     fan_out("participants", {})
 
-        task = asyncio.create_task(sweeper())
+        tasks = [asyncio.create_task(sweeper())]
+
+        sb_url = switchboard.configured_url() if switchboard_url is True else (switchboard_url or None)
+        sb = switchboard.SwitchboardClient(sb_url, switchboard.configured_token()) if sb_url else None
+        if sb is not None:
+            host = procs.hostname()
+
+            async def switchboard_titles() -> None:
+                while True:
+                    sessions = await sb.sessions()
+                    if sessions is not None:
+                        await asyncio.to_thread(store.apply_switchboard_sessions, host, sessions)
+                    await asyncio.sleep(10)
+
+            tasks.append(asyncio.create_task(switchboard_titles()))
         try:
             yield
         finally:
-            task.cancel()
+            for t in tasks:
+                t.cancel()
             unsubscribe()
+            if sb is not None:
+                await sb.close()
 
     app = FastAPI(title="Relay", lifespan=lifespan)
     app.state.store = store
@@ -204,6 +231,10 @@ def create_app(store: Store | None = None, sweep_interval: float | None = None) 
     def ui_dm(body: DirectMessage) -> dict[str, Any]:
         return store.send_dm(OPERATOR, body.recipient_id, body.body, body.delivery)
 
+    @app.patch("/ui/participants/{participant_id}")
+    def ui_rename(participant_id: str, body: Nickname) -> dict[str, Any]:
+        return store.set_nickname(participant_id, body.nickname)
+
     @app.get("/ui/events")
     async def ui_events(request: Request) -> StreamingResponse:
         q: asyncio.Queue[str] = asyncio.Queue()
@@ -229,4 +260,7 @@ def create_app(store: Store | None = None, sweep_interval: float | None = None) 
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host=config.bind_host(), port=config.port())
+    # Live-update streams never close on their own: without a short graceful timeout
+    # a restart waits on open browser tabs until systemd kills it, and agents' presence
+    # lapses meanwhile.
+    uvicorn.run(create_app(), host=config.bind_host(), port=config.port(), timeout_graceful_shutdown=2)

@@ -48,6 +48,7 @@ def report(harness: str, payload: dict) -> None:
             "cwd": payload.get("cwd") or os.getcwd(),
             "model": model,
             "parent_session_id": payload.get("parent_session_id"),
+            "profile": profile(),
         }
         r = httpx.post(f"{url}/v1/sessions/start", json=body, timeout=3)
         procs.debug_log("hook", response=r.status_code, body=r.text[:300])
@@ -60,6 +61,14 @@ def report(harness: str, payload: dict) -> None:
         }
         r = httpx.post(f"{url}/v1/sessions/end", json=body, timeout=3)
         procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"], body=r.text[:300])
+
+
+def profile() -> str:
+    """Which account of the harness this is: Claude Code's config folder, if not the default."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "").rstrip("/")
+    if not config_dir:
+        return ""
+    return os.path.basename(config_dir).lstrip(".")
 
 
 def had_activity(payload: dict) -> bool | None:

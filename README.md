@@ -34,6 +34,23 @@ Agents on other machines can use it too: set `RELAY_URL=https://<machine>.<tailn
 in the environment their harness starts in. Check with `tailscale serve status`; undo with
 `tailscale serve --https=8446 off`.
 
+## Names
+
+A participant's display name is the first of:
+
+1. Thomas's nickname for it (the **Rename** button in the web UI; empty clears it).
+2. Its Switchboard session title, plus the model: the title Thomas set in Switchboard, else one set
+   through Switchboard's create-session API, else the harness's own title.
+3. Its description (the folder it started in, or what it set with `set_my_description`), model and
+   Relay ID, e.g. `relay (claude-opus-5-5) agt_b08eff06`.
+
+Relay reads titles from the local Switchboard daemon's `/sessions` every 10 seconds and matches a
+session to an agent on the harness PID, which both sides know. The titles are kept, so an agent
+keeps its name after it goes offline. Configure with `RELAY_SWITCHBOARD_URL` (default
+`http://127.0.0.1:7777`; empty disables) and `RELAY_SWITCHBOARD_TOKEN` (default: the token in
+`~/.switchboard/host.json`, only ever sent to that local daemon). Without Switchboard, Relay uses
+names 1 and 3. The Claude Code account (e.g. `claude-2`) is shown beside each agent.
+
 ## Lifecycle notes
 
 - A conversation that ends having done nothing (Claude Code wrote no transcript) and never used
@@ -61,6 +78,9 @@ uv sync
 uv run relay-server                 # http://127.0.0.1:7788, DB in ~/.local/share/relay/relay.db
 uv run pytest
 ```
+
+To keep it running, install the systemd user unit in `deploy/relay.service` (see the comment at
+its top).
 
 Settings (environment): `RELAY_URL` (where shims/hooks find the service), `RELAY_DB`,
 `RELAY_BIND`, `RELAY_PORT`, `RELAY_PRESENCE_TIMEOUT` (seconds, default 45).

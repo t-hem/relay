@@ -159,7 +159,7 @@ def test_who_is_online_and_profile(store):
     store.update_profile(ca, description="Investigate TTS failures", model="GLM 5.3")
     online = {p["id"]: p for p in store.list_participants(online_only=True)}
     assert set(online) == {a, b}  # Thomas is offline until the web UI exists
-    assert online[a]["display_name"] == "Investigate TTS failures (GLM 5.3)"
+    assert online[a]["display_name"] == f"Investigate TTS failures (GLM 5.3) {a}"
 
 
 def test_app_registration_is_stable(store):
@@ -240,3 +240,92 @@ def test_operator_sees_all_conversations(store):
     dm = next(c for c in convs if c["kind"] == "dm")
     assert dm["members"] == sorted([a, b]) and dm["message_count"] == 1
     assert [m["body"] for m in store.messages_in(dm["id"])] == ["between agents"]
+
+
+def test_display_name_priority(store):
+    s = shim(store, [100])
+    r = store.session_start("claude-code", HOST, "s1", "startup", [900, 100], cwd="/x/relay", model="opus")
+    pid = r["participant_id"]
+    name = lambda: store.get_participant(pid)["display_name"]
+    assert name() == f"relay (opus) {pid}"
+
+    sb = {"id": "sb1", "agent": "claude 2", "pid": 100, "status": "running",
+          "titles": {"user": None, "harness": "Fix the parser", "external": None}}
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 1
+    assert name() == "Fix the parser (opus)"
+    sb["titles"]["external"] = "Task 42"
+    store.apply_switchboard_sessions(HOST, [sb])
+    assert name() == "Task 42 (opus)"
+    sb["titles"]["user"] = "Parser Claude"
+    store.apply_switchboard_sessions(HOST, [sb])
+    assert name() == "Parser Claude (opus)"
+    p = store.get_participant(pid)
+    assert p["switchboard_session_id"] == "sb1" and p["harness_profile"] == "claude 2"
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # nothing changed
+
+    store.set_nickname(pid, "Parsy")
+    assert name() == "Parsy"
+    store.set_nickname(pid, "  ")
+    assert name() == "Parser Claude (opus)"
+
+    # Titles survive the session going offline.
+    store.session_end("claude-code", "s1", had_activity=True)
+    assert name() == "Parser Claude (opus)"
+
+
+def test_switchboard_only_matches_same_host_and_pid(store):
+    shim(store, [100])
+    pid = start(store, "s1", [900, 100])["participant_id"]
+    other_pid = {"id": "x", "pid": 555, "status": "running", "titles": {"user": "Nope"}}
+    assert store.apply_switchboard_sessions(HOST, [other_pid]) == 0
+    same_pid_elsewhere = {"id": "y", "pid": 100, "status": "running", "titles": {"user": "Nope"}}
+    assert store.apply_switchboard_sessions("other-host", [same_pid_elsewhere]) == 0
+    assert "Nope" not in store.get_participant(pid)["display_name"]
+
+
+def test_migration_adds_columns_to_existing_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE participants (id TEXT PRIMARY KEY, kind TEXT NOT NULL, lifetime TEXT NOT NULL,"
+        " description TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', harness TEXT NOT NULL DEFAULT '',"
+        " host TEXT NOT NULL DEFAULT '', app_key TEXT UNIQUE, app_token TEXT UNIQUE, last_seen REAL,"
+        " archived_at REAL, created_at REAL NOT NULL);"
+    )
+    old.close()
+    store = Store(Database(path))
+    assert store.get_participant("thomas")["nickname"] is None
+
+
+def test_concurrent_use_from_threads(tmp_path):
+    import threading
+
+    store = Store(Database(tmp_path / "t.db"), messages_per_minute=10_000)
+    ca, a, cb, b = two_agents(store)
+    token = ca.shim_token
+    errors = []
+
+    def reader():
+        try:
+            for _ in range(300):
+                store.authenticate(token)
+                store.list_participants()
+        except Exception as e:
+            errors.append(e)
+
+    def writer():
+        try:
+            for i in range(100):
+                store.send_dm(ca, b, f"m{i}")
+                store.apply_switchboard_sessions(HOST, [{"id": "x", "pid": 100, "titles": {"user": f"t{i}"}}])
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=reader) for _ in range(4)] + [threading.Thread(target=writer) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []

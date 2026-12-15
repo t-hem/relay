@@ -103,7 +103,32 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.lock = threading.RLock()
+
+    # Columns added after the first release, by table. New columns go here, not only in
+    # SCHEMA, so existing databases pick them up.
+    ADDED_COLUMNS = {
+        "participants": {
+            "nickname": "TEXT",                 # set by Thomas; wins over everything
+            "harness_profile": "TEXT NOT NULL DEFAULT ''",  # e.g. which Claude account
+            "sb_session_id": "TEXT",            # Switchboard session, when launched by it
+            "sb_agent": "TEXT",
+            "sb_title_user": "TEXT",
+            "sb_title_external": "TEXT",
+            "sb_title_harness": "TEXT",
+        },
+        "shims": {
+            "harness_pid": "INTEGER",           # the harness process this shim serves
+        },
+    }
+
+    def _migrate(self) -> None:
+        for table, columns in self.ADDED_COLUMNS.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for name, decl in columns.items():
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def close(self) -> None:
         self.conn.close()
