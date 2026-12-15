@@ -1,0 +1,183 @@
+import pytest
+
+from relay.db import Database
+from relay.store import Caller, NotFound, RelayError, Store, common_harness_pid
+
+HOST = "laptop"
+
+
+@pytest.fixture
+def store():
+    return Store(Database(":memory:"))
+
+
+def start(store, session_id, ancestors, source="startup", harness="claude-code"):
+    return store.session_start(harness, HOST, session_id, source, ancestors, cwd="/home/t/proj")
+
+
+def shim(store, ancestors, harness="claude-code"):
+    return store.register_shim(harness, HOST, ancestors)
+
+
+def caller(store, token):
+    return store.authenticate(token)
+
+
+# -- binding ---------------------------------------------------------------
+
+
+def test_common_harness_pid_prefers_nearest_and_ignores_far_ancestors():
+    # hook: sh(900) -> claude(100) -> bash(50) -> tmux(1); shim: uv(800) -> claude(100) -> ...
+    assert common_harness_pid([900, 100, 50, 1], [800, 100, 50, 1]) == 100
+    # Two sessions only sharing a distant tmux server must not match.
+    assert common_harness_pid([901, 902, 903, 904, 1], [801, 802, 803, 804, 1]) is None
+
+
+def test_hook_then_shim_binds(store):
+    r = start(store, "s1", [900, 100, 50])
+    assert r["created"] and not r["bound"]
+    s = shim(store, [100, 50])
+    assert s["participant_id"] == r["participant_id"]
+    assert store.get_participant(r["participant_id"])["status"] == "online"
+
+
+def test_shim_then_hook_binds(store):
+    s = shim(store, [100, 50])
+    assert s["participant_id"] is None
+    r = start(store, "s1", [900, 100, 50])
+    assert r["bound"]
+    assert caller(store, s["token"]).participant_id == r["participant_id"]
+
+
+def test_two_sessions_in_one_terminal_server_stay_apart(store):
+    a = shim(store, [100, 50, 10, 1])
+    b = shim(store, [200, 60, 10, 1])
+    ra = start(store, "sa", [900, 100])
+    rb = start(store, "sb", [901, 200])
+    assert caller(store, a["token"]).participant_id == ra["participant_id"]
+    assert caller(store, b["token"]).participant_id == rb["participant_id"]
+
+
+def test_resume_keeps_identity_fork_gets_new_one(store):
+    first = start(store, "s1", [900, 100])
+    # New process, resumed conversation: same session ID, same identity.
+    resumed = start(store, "s1", [901, 300], source="resume")
+    assert not resumed["created"]
+    assert resumed["participant_id"] == first["participant_id"]
+    compacted = start(store, "s1", [902, 300], source="compact")
+    assert compacted["participant_id"] == first["participant_id"]
+    forked = start(store, "s2", [903, 300], source="fork")
+    assert forked["created"] and forked["participant_id"] != first["participant_id"]
+
+
+def test_in_process_switch_moves_shim_and_old_identity_goes_offline(store):
+    s = shim(store, [100])
+    a = start(store, "s1", [900, 100])
+    b = start(store, "s2", [901, 100], source="clear")
+    assert caller(store, s["token"]).participant_id == b["participant_id"]
+    assert store.get_participant(a["participant_id"])["status"] == "offline"
+
+
+def test_session_end_and_shim_close_mark_offline(store):
+    s = shim(store, [100])
+    r = start(store, "s1", [900, 100])
+    store.session_end("claude-code", "s1", "prompt_input_exit")
+    assert store.get_participant(r["participant_id"])["status"] == "offline"
+    r2 = start(store, "s1", [901, 100], source="resume")
+    assert store.get_participant(r2["participant_id"])["status"] == "online"
+    store.shim_closed(caller(store, s["token"]))
+    assert store.get_participant(r2["participant_id"])["status"] == "offline"
+
+
+def test_swept_shim_can_reclaim_its_conversation(store):
+    s = shim(store, [100])
+    r = start(store, "s1", [900, 100])
+    store.shim_closed(caller(store, s["token"]))
+    again = store.register_shim("claude-code", HOST, [100], resume_participant_id=r["participant_id"])
+    assert again["participant_id"] == r["participant_id"]
+
+
+def test_unbound_shim_cannot_send(store):
+    s = shim(store, [100])
+    with pytest.raises(RelayError, match="not bound"):
+        store.post_to_channel(caller(store, s["token"]), "general", "hi")
+
+
+# -- messaging -------------------------------------------------------------
+
+
+def two_agents(store):
+    sa, sb = shim(store, [100]), shim(store, [200])
+    a = start(store, "sa", [900, 100])["participant_id"]
+    b = start(store, "sb", [901, 200])["participant_id"]
+    return caller(store, sa["token"]), a, caller(store, sb["token"]), b
+
+
+def test_dm_unread_and_history(store):
+    ca, a, cb, b = two_agents(store)
+    sent = store.send_dm(ca, b, "hello", delivery="immediate")
+    msg = sent["message"]
+    assert msg["requested_delivery"] == "immediate"
+    assert msg["granted_delivery"] == "passive" and msg["downgrade_reason"]
+
+    assert store.get_unread(ca) == []  # own messages are never unread
+    unread = store.get_unread(cb)
+    assert [m["body"] for m in unread] == ["hello"]
+    assert store.get_unread(cb) == []  # marked read
+
+    store.send_dm(cb, a, "hi back")
+    hist = store.history(ca, b)
+    assert [m["body"] for m in hist] == ["hello", "hi back"]
+    assert [m["body"] for m in store.history(ca, b, limit=1)] == ["hi back"]
+
+
+def test_messages_to_offline_agent_wait_in_inbox(store):
+    ca, a, cb, b = two_agents(store)
+    store.session_end("claude-code", "sb")
+    store.send_dm(ca, b, "for later")
+    start(store, "sb", [902, 400], source="resume")
+    s = shim(store, [400])
+    assert [m["body"] for m in store.get_unread(caller(store, s["token"]))] == ["for later"]
+
+
+def test_channel_post_and_errors(store):
+    ca, a, cb, b = two_agents(store)
+    store.post_to_channel(ca, "#general", "morning")
+    assert [m["body"] for m in store.history(cb, "#general")] == ["morning"]
+    with pytest.raises(NotFound):
+        store.post_to_channel(ca, "random", "x")
+    with pytest.raises(NotFound):
+        store.send_dm(ca, "agt_nope", "x")
+    with pytest.raises(RelayError):
+        store.send_dm(ca, a, "me")
+    with pytest.raises(RelayError):
+        store.send_dm(ca, b, "x", delivery="shout")
+
+
+def test_who_is_online_and_profile(store):
+    ca, a, cb, b = two_agents(store)
+    store.update_profile(ca, description="Investigate TTS failures", model="GLM 5.3")
+    online = {p["id"]: p for p in store.list_participants(online_only=True)}
+    assert set(online) == {a, b}  # Thomas is offline until the web UI exists
+    assert online[a]["display_name"] == "Investigate TTS failures (GLM 5.3)"
+
+
+def test_app_registration_is_stable(store):
+    first = store.register_app("lumi", "Lumi", "Qwen")
+    again = store.register_app("lumi", "Lumi", "Qwen 2")
+    assert first["participant"]["id"] == again["participant"]["id"]
+    assert first["token"] == again["token"]
+    c = store.authenticate(first["token"])
+    store.heartbeat(c)
+    assert store.get_participant(c.participant_id)["status"] == "online"
+    assert store.get_participant(c.participant_id)["lifetime"] == "permanent"
+
+
+def test_ambiguous_match_refuses_to_bind(store):
+    # Two shims under the same parent process: a hook from that parent must not guess.
+    a = shim(store, [100])
+    b = shim(store, [100])
+    r = start(store, "s1", [900, 100])
+    assert not r["bound"]
+    assert caller(store, a["token"]).participant_id is None
+    assert caller(store, b["token"]).participant_id is None

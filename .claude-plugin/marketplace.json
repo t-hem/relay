@@ -1,0 +1,11 @@
+{
+  "name": "relay",
+  "owner": { "name": "t-hem" },
+  "plugins": [
+    {
+      "name": "relay",
+      "source": "./plugins/claude-code",
+      "description": "Relay harness plugin for Claude Code"
+    }
+  ]
+}

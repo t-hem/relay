@@ -1,0 +1,468 @@
+"""Relay's domain logic: identities, binding, presence and passive messaging.
+
+Everything here is synchronous and takes the database lock; the HTTP layer is a
+thin wrapper around it.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Iterator
+
+from .db import Database
+
+DELIVERY_MODES = ("passive", "active", "immediate")
+HUMAN_ID = "thomas"
+# Only the first few ancestors count: the harness is the shim's parent or
+# grandparent (behind a `uv run`), and the hook's parent, grandparent or
+# great-grandparent (behind a shell and `uv run`). Matching further up would
+# join unrelated sessions through a shared terminal or tmux server.
+MAX_ANCESTOR_DEPTH = 4
+
+
+class RelayError(Exception):
+    status = 400
+
+
+class NotFound(RelayError):
+    status = 404
+
+
+class Unauthorized(RelayError):
+    status = 401
+
+
+@dataclass(frozen=True)
+class Caller:
+    participant_id: str | None
+    shim_token: str | None = None
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(4)}"
+
+
+def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
+    """The nearest process both lists descend from, within MAX_ANCESTOR_DEPTH of each."""
+    shim_near = shim_ancestors[:MAX_ANCESTOR_DEPTH]
+    for pid in hook_ancestors[:MAX_ANCESTOR_DEPTH]:
+        if pid in shim_near:
+            return pid
+    return None
+
+
+class Store:
+    def __init__(self, db: Database, presence_timeout: float = 45.0):
+        self.db = db
+        self.presence_timeout = presence_timeout
+        self._ensure_defaults()
+
+    # -- plumbing -----------------------------------------------------------
+
+    @contextmanager
+    def tx(self) -> Iterator[Any]:
+        with self.db.lock:
+            c = self.db.conn
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                yield c
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+            c.execute("COMMIT")
+
+    def _ensure_defaults(self) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO participants (id, kind, lifetime, description, created_at)"
+                " VALUES (?, 'human', 'permanent', 'Thomas', ?)",
+                (HUMAN_ID, _now()),
+            )
+            c.execute(
+                "INSERT OR IGNORE INTO conversations (kind, name, created_at) VALUES ('channel', 'general', ?)",
+                (_now(),),
+            )
+
+    # -- participants -------------------------------------------------------
+
+    def _is_online(self, row: Any, now: float) -> bool:
+        if row["archived_at"] is not None or row["last_seen"] is None:
+            return False
+        return now - row["last_seen"] <= self.presence_timeout
+
+    def _describe(self, row: Any, now: float) -> dict[str, Any]:
+        desc = row["description"] or row["id"]
+        name = f"{desc} ({row['model']})" if row["model"] else desc
+        if row["archived_at"] is not None:
+            status = "archived"
+        else:
+            status = "online" if self._is_online(row, now) else "offline"
+        return {
+            "id": row["id"],
+            "display_name": name,
+            "description": row["description"],
+            "model": row["model"],
+            "harness": row["harness"],
+            "host": row["host"],
+            "kind": row["kind"],
+            "lifetime": row["lifetime"],
+            "status": status,
+        }
+
+    def get_participant(self, participant_id: str) -> dict[str, Any]:
+        row = self.db.conn.execute("SELECT * FROM participants WHERE id = ?", (participant_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"no participant {participant_id!r}")
+        return self._describe(row, _now())
+
+    def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
+        now = _now()
+        rows = self.db.conn.execute("SELECT * FROM participants ORDER BY created_at").fetchall()
+        out = [self._describe(r, now) for r in rows]
+        if online_only:
+            out = [p for p in out if p["status"] == "online"]
+        return out
+
+    def update_profile(self, caller: Caller, description: str | None = None, model: str | None = None) -> dict[str, Any]:
+        pid = self._require_bound(caller)
+        with self.tx() as c:
+            if description is not None:
+                c.execute("UPDATE participants SET description = ? WHERE id = ?", (description.strip(), pid))
+            if model is not None:
+                c.execute("UPDATE participants SET model = ? WHERE id = ?", (model.strip(), pid))
+        return self.get_participant(pid)
+
+    def register_app(self, app_key: str, description: str, model: str = "") -> dict[str, Any]:
+        """Register (or re-register) a permanent app participant such as Lumi. Returns its token."""
+        with self.tx() as c:
+            row = c.execute("SELECT id, app_token FROM participants WHERE app_key = ?", (app_key,)).fetchone()
+            if row:
+                pid, token = row["id"], row["app_token"]
+                c.execute("UPDATE participants SET description = ?, model = ? WHERE id = ?", (description, model, pid))
+            else:
+                pid, token = _new_id("app"), secrets.token_urlsafe(24)
+                c.execute(
+                    "INSERT INTO participants (id, kind, lifetime, description, model, app_key, app_token, created_at)"
+                    " VALUES (?, 'app', 'permanent', ?, ?, ?, ?, ?)",
+                    (pid, description, model, app_key, token, _now()),
+                )
+        return {"participant": self.get_participant(pid), "token": token}
+
+    # -- authentication -----------------------------------------------------
+
+    def authenticate(self, token: str | None) -> Caller:
+        if not token:
+            raise Unauthorized("missing bearer token")
+        c = self.db.conn
+        row = c.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
+        if row is not None:
+            return Caller(participant_id=row["participant_id"], shim_token=token)
+        row = c.execute("SELECT id FROM participants WHERE app_token = ?", (token,)).fetchone()
+        if row is not None:
+            return Caller(participant_id=row["id"])
+        raise Unauthorized("unknown token")
+
+    def _require_bound(self, caller: Caller) -> str:
+        if caller.participant_id is None:
+            raise RelayError(
+                "this MCP connection is not bound to a conversation yet: the Relay session-start hook "
+                "has not reported for this harness process"
+            )
+        return caller.participant_id
+
+    # -- harness binding ----------------------------------------------------
+
+    def register_shim(
+        self, harness: str, host: str, ancestors: list[int], resume_participant_id: str | None = None
+    ) -> dict[str, Any]:
+        """Register a shim. `resume_participant_id` lets a shim whose registration was
+        swept (laptop asleep, service restarted) reclaim the conversation it was bound to."""
+        token = secrets.token_urlsafe(24)
+        now = _now()
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO shims (token, harness, host, ancestors, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (token, harness, host, json.dumps(ancestors), now, now),
+            )
+            if resume_participant_id:
+                row = c.execute(
+                    "SELECT id FROM participants WHERE id = ? AND kind = 'agent' AND harness = ?",
+                    (resume_participant_id, harness),
+                ).fetchone()
+                if row is not None:
+                    self._attach(c, token, row["id"], now)
+                    return {"token": token, "participant_id": row["id"]}
+            # A hook may have reported before this shim started.
+            pending = c.execute(
+                "SELECT * FROM pending_bindings WHERE harness = ? AND host = ? ORDER BY id DESC",
+                (harness, host),
+            ).fetchall()
+            for p in pending:
+                if common_harness_pid(json.loads(p["ancestors"]), ancestors) is None:
+                    continue
+                # Only claim it if no other live shim matches this hook equally well.
+                if self._find_shim(c, harness, host, json.loads(p["ancestors"])) == token:
+                    self._attach(c, token, p["participant_id"], now)
+                    c.execute("DELETE FROM pending_bindings WHERE id = ?", (p["id"],))
+                break
+        return {"token": token, "participant_id": self._shim_participant(token)}
+
+    def _shim_participant(self, token: str) -> str | None:
+        row = self.db.conn.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
+        return row["participant_id"] if row else None
+
+    def _attach(self, c: Any, token: str, participant_id: str, now: float) -> None:
+        # An in-process /clear, /resume or fork moves the shim to another conversation:
+        # the one it leaves goes offline.
+        prev = c.execute("SELECT participant_id FROM shims WHERE token = ?", (token,)).fetchone()
+        if prev and prev["participant_id"] and prev["participant_id"] != participant_id:
+            c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (prev["participant_id"],))
+        c.execute("UPDATE shims SET participant_id = ? WHERE token = ?", (participant_id, token))
+        c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, participant_id))
+
+    def session_start(
+        self,
+        harness: str,
+        host: str,
+        session_id: str,
+        source: str,
+        ancestors: list[int],
+        cwd: str = "",
+        model: str = "",
+        parent_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Handle a harness session-start hook.
+
+        The same (harness, session_id) always maps to the same participant, so
+        resume, compaction and restarts keep the identity. A fork or a cleared
+        conversation arrives with a new session ID and gets a new identity.
+        """
+        now = _now()
+        with self.tx() as c:
+            row = c.execute(
+                "SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?",
+                (harness, session_id),
+            ).fetchone()
+            created = row is None
+            if created:
+                pid = _new_id("agt")
+                default_desc = cwd.rstrip("/").rsplit("/", 1)[-1] if cwd else f"{harness} session"
+                c.execute(
+                    "INSERT INTO participants (id, kind, lifetime, description, model, harness, host, created_at)"
+                    " VALUES (?, 'agent', 'temporary', ?, ?, ?, ?, ?)",
+                    (pid, default_desc, model, harness, host, now),
+                )
+                c.execute(
+                    "INSERT INTO harness_sessions (harness, session_id, participant_id, parent_session_id, cwd, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (harness, session_id, pid, parent_session_id, cwd, now),
+                )
+            else:
+                pid = row["participant_id"]
+                c.execute("UPDATE participants SET host = ?, archived_at = NULL WHERE id = ?", (host, pid))
+                if model:
+                    c.execute("UPDATE participants SET model = ? WHERE id = ?", (model, pid))
+
+            shim = self._find_shim(c, harness, host, ancestors)
+            if shim is not None:
+                self._attach(c, shim, pid, now)
+            else:
+                c.execute(
+                    "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (harness, host, json.dumps(ancestors), pid, now),
+                )
+        return {"participant_id": pid, "created": created, "source": source, "bound": shim is not None}
+
+    def _find_shim(self, c: Any, harness: str, host: str, ancestors: list[int]) -> str | None:
+        """The one live shim sharing the hook's nearest ancestor, or None.
+
+        If several shims tie, refuse to guess: binding the wrong conversation
+        would let one agent read another's inbox.
+        """
+        cutoff = _now() - self.presence_timeout
+        rows = c.execute(
+            "SELECT token, ancestors FROM shims WHERE harness = ? AND host = ? AND last_seen >= ?",
+            (harness, host, cutoff),
+        ).fetchall()
+        hook_near = ancestors[:MAX_ANCESTOR_DEPTH]
+        best_rank, best = len(hook_near), []
+        for r in rows:
+            pid = common_harness_pid(ancestors, json.loads(r["ancestors"]))
+            if pid is None:
+                continue
+            rank = hook_near.index(pid)
+            if rank < best_rank:
+                best_rank, best = rank, [r["token"]]
+            elif rank == best_rank:
+                best.append(r["token"])
+        return best[0] if len(best) == 1 else None
+
+    def session_end(self, harness: str, session_id: str, reason: str = "") -> None:
+        with self.tx() as c:
+            row = c.execute(
+                "SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?",
+                (harness, session_id),
+            ).fetchone()
+            if row is None:
+                return
+            pid = row["participant_id"]
+            c.execute("UPDATE shims SET participant_id = NULL WHERE participant_id = ?", (pid,))
+            c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (pid,))
+
+    def heartbeat(self, caller: Caller) -> dict[str, Any]:
+        now = _now()
+        with self.tx() as c:
+            if caller.shim_token:
+                c.execute("UPDATE shims SET last_seen = ? WHERE token = ?", (now, caller.shim_token))
+            if caller.participant_id:
+                c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, caller.participant_id))
+        return {"participant_id": caller.participant_id}
+
+    def shim_closed(self, caller: Caller) -> None:
+        if not caller.shim_token:
+            raise RelayError("not a shim token")
+        with self.tx() as c:
+            c.execute("DELETE FROM shims WHERE token = ?", (caller.shim_token,))
+            if caller.participant_id:
+                c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (caller.participant_id,))
+
+    def sweep(self) -> None:
+        """Drop shims that stopped heartbeating, and stale pending bindings."""
+        cutoff = _now() - self.presence_timeout
+        with self.tx() as c:
+            c.execute("DELETE FROM shims WHERE last_seen < ?", (cutoff,))
+            c.execute("DELETE FROM pending_bindings WHERE created_at < ?", (cutoff,))
+
+    # -- conversations ------------------------------------------------------
+
+    def _channel(self, c: Any, name: str) -> int:
+        row = c.execute(
+            "SELECT id FROM conversations WHERE kind = 'channel' AND name = ?", (name.lstrip("#"),)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"no channel #{name.lstrip('#')}")
+        return row["id"]
+
+    def _dm(self, c: Any, a: str, b: str, create: bool) -> int | None:
+        key = "|".join(sorted((a, b)))
+        row = c.execute("SELECT id FROM conversations WHERE dm_key = ?", (key,)).fetchone()
+        if row is not None:
+            return row["id"]
+        if not create:
+            return None
+        cur = c.execute("INSERT INTO conversations (kind, dm_key, created_at) VALUES ('dm', ?, ?)", (key, _now()))
+        cid = cur.lastrowid
+        c.executemany(
+            "INSERT OR IGNORE INTO conversation_members (conversation_id, participant_id) VALUES (?, ?)",
+            [(cid, a), (cid, b)],
+        )
+        return cid
+
+    def _message_dict(self, row: Any) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "sender_id": row["sender_id"],
+            "body": row["body"],
+            "requested_delivery": row["requested_delivery"],
+            "granted_delivery": row["granted_delivery"],
+            "downgrade_reason": row["downgrade_reason"],
+            "created_at": row["created_at"],
+        }
+
+    def _insert_message(self, c: Any, cid: int, sender: str, body: str, requested: str) -> dict[str, Any]:
+        if requested not in DELIVERY_MODES:
+            raise RelayError(f"delivery must be one of {', '.join(DELIVERY_MODES)}")
+        # Milestone 1: only passive delivery exists. Anything else is downgraded and says so.
+        granted = "passive"
+        reason = None if requested == "passive" else "proactive delivery is not available yet"
+        cur = c.execute(
+            "INSERT INTO messages (conversation_id, sender_id, body, requested_delivery, granted_delivery,"
+            " downgrade_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (cid, sender, body, requested, granted, reason, _now()),
+        )
+        row = c.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+        # The sender has obviously read their own message.
+        c.execute(
+            "INSERT INTO read_state (participant_id, conversation_id, last_read_message_id) VALUES (?, ?, ?)"
+            " ON CONFLICT DO UPDATE SET last_read_message_id = excluded.last_read_message_id",
+            (sender, cid, row["id"]),
+        )
+        return self._message_dict(row)
+
+    def send_dm(self, caller: Caller, recipient_id: str, body: str, delivery: str = "passive") -> dict[str, Any]:
+        sender = self._require_bound(caller)
+        if not body.strip():
+            raise RelayError("message is empty")
+        if recipient_id == sender:
+            raise RelayError("cannot DM yourself")
+        self.get_participant(recipient_id)  # raises NotFound
+        with self.tx() as c:
+            cid = self._dm(c, sender, recipient_id, create=True)
+            msg = self._insert_message(c, cid, sender, body, delivery)
+        return {"message": msg, "recipient_id": recipient_id}
+
+    def post_to_channel(self, caller: Caller, channel: str, body: str) -> dict[str, Any]:
+        sender = self._require_bound(caller)
+        if not body.strip():
+            raise RelayError("message is empty")
+        with self.tx() as c:
+            cid = self._channel(c, channel)
+            msg = self._insert_message(c, cid, sender, body, "passive")
+        return {"message": msg, "channel": channel.lstrip("#")}
+
+    def get_unread(self, caller: Caller) -> list[dict[str, Any]]:
+        """Return the caller's unread DMs, oldest first, and mark them read."""
+        me = self._require_bound(caller)
+        with self.tx() as c:
+            rows = c.execute(
+                """
+                SELECT m.* FROM messages m
+                JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.participant_id = ?
+                LEFT JOIN read_state r ON r.conversation_id = m.conversation_id AND r.participant_id = ?
+                WHERE m.sender_id != ? AND m.id > COALESCE(r.last_read_message_id, 0)
+                ORDER BY m.id
+                """,
+                (me, me, me),
+            ).fetchall()
+            last_by_conv: dict[int, int] = {}
+            for r in rows:
+                last_by_conv[r["conversation_id"]] = r["id"]
+            for cid, mid in last_by_conv.items():
+                c.execute(
+                    "INSERT INTO read_state (participant_id, conversation_id, last_read_message_id) VALUES (?, ?, ?)"
+                    " ON CONFLICT DO UPDATE SET last_read_message_id ="
+                    " MAX(last_read_message_id, excluded.last_read_message_id)",
+                    (me, cid, mid),
+                )
+        return [self._message_dict(r) for r in rows]
+
+    def history(self, caller: Caller, with_: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Messages in a DM with `with_` (a participant ID) or a channel (`#name`), newest last."""
+        me = self._require_bound(caller)
+        return self.conversation_messages(me, with_, limit)
+
+    def conversation_messages(self, viewer: str, with_: str, limit: int = 50) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        with self.db.lock:
+            c = self.db.conn
+            if with_.startswith("#"):
+                cid: int | None = self._channel(c, with_)
+            else:
+                self.get_participant(with_)
+                cid = self._dm(c, viewer, with_, create=False)
+            if cid is None:
+                return []
+            rows = c.execute(
+                "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                (cid, limit),
+            ).fetchall()
+        return [self._message_dict(r) for r in rows]

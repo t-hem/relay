@@ -1,0 +1,109 @@
+"""SQLite schema and connection.
+
+Plain sqlite3 behind a lock: one user and a few dozen agents never need more,
+and keeping SQL portable leaves a later move to Postgres open.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS participants (
+    id            TEXT PRIMARY KEY,
+    kind          TEXT NOT NULL CHECK (kind IN ('agent', 'app', 'human')),
+    lifetime      TEXT NOT NULL CHECK (lifetime IN ('temporary', 'permanent')),
+    description   TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    harness       TEXT NOT NULL DEFAULT '',
+    host          TEXT NOT NULL DEFAULT '',
+    app_key       TEXT UNIQUE,          -- stable ID an app registers under
+    app_token     TEXT UNIQUE,          -- bearer token for app participants
+    last_seen     REAL,                 -- NULL = offline
+    archived_at   REAL,
+    created_at    REAL NOT NULL
+);
+
+-- One harness conversation maps to one participant (resume keeps it, fork makes a new one).
+CREATE TABLE IF NOT EXISTS harness_sessions (
+    harness            TEXT NOT NULL,
+    session_id         TEXT NOT NULL,
+    participant_id     TEXT NOT NULL REFERENCES participants(id),
+    parent_session_id  TEXT,
+    cwd                TEXT NOT NULL DEFAULT '',
+    created_at         REAL NOT NULL,
+    PRIMARY KEY (harness, session_id)
+);
+
+-- A running MCP shim (one per harness process). Its token authenticates tool calls.
+CREATE TABLE IF NOT EXISTS shims (
+    token           TEXT PRIMARY KEY,
+    harness         TEXT NOT NULL,
+    host            TEXT NOT NULL,
+    ancestors       TEXT NOT NULL,      -- JSON list of PIDs, nearest first
+    participant_id  TEXT REFERENCES participants(id),
+    last_seen       REAL NOT NULL,
+    created_at      REAL NOT NULL
+);
+
+-- A session-start hook that arrived before its shim registered.
+CREATE TABLE IF NOT EXISTS pending_bindings (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    harness         TEXT NOT NULL,
+    host            TEXT NOT NULL,
+    ancestors       TEXT NOT NULL,
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    created_at      REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL CHECK (kind IN ('dm', 'channel')),
+    name        TEXT UNIQUE,            -- channels only, e.g. 'general'
+    dm_key      TEXT UNIQUE,            -- DMs only: sorted 'a|b'
+    created_at  REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_members (
+    conversation_id  INTEGER NOT NULL REFERENCES conversations(id),
+    participant_id   TEXT NOT NULL REFERENCES participants(id),
+    PRIMARY KEY (conversation_id, participant_id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id     INTEGER NOT NULL REFERENCES conversations(id),
+    sender_id           TEXT NOT NULL REFERENCES participants(id),
+    body                TEXT NOT NULL,
+    requested_delivery  TEXT NOT NULL,
+    granted_delivery    TEXT NOT NULL,
+    downgrade_reason    TEXT,
+    chain_id            TEXT,
+    created_at          REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_id, id);
+
+CREATE TABLE IF NOT EXISTS read_state (
+    participant_id        TEXT NOT NULL REFERENCES participants(id),
+    conversation_id       INTEGER NOT NULL REFERENCES conversations(id),
+    last_read_message_id  INTEGER NOT NULL,
+    PRIMARY KEY (participant_id, conversation_id)
+);
+"""
+
+
+class Database:
+    def __init__(self, path: str | Path):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(SCHEMA)
+        self.lock = threading.RLock()
+
+    def close(self) -> None:
+        self.conn.close()
