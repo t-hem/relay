@@ -392,3 +392,78 @@ def test_migration_renames_old_delivery_modes(tmp_path):
     rows = db.conn.execute("SELECT requested_delivery, granted_delivery FROM messages").fetchall()
     assert [tuple(r) for r in rows] == [("normal", "normal")]
     assert db.conn.execute("SELECT delivery_modes FROM participants WHERE id = ?", (b,)).fetchone()[0] == ""
+
+
+# -- harnesses with several MCP server processes ----------------------------
+
+
+def test_vibe_binds_every_shim_of_its_process_and_later_ones(store):
+    a = shim(store, [100, 50], harness="vibe")
+    b = shim(store, [100, 50], harness="vibe")  # Vibe started a second server
+    r = start(store, "v1", [900, 100, 50], harness="vibe")
+    assert r["bound"]
+    pid = r["participant_id"]
+    assert caller(store, a["token"]).participant_id == pid
+    assert caller(store, b["token"]).participant_id == pid
+    late = shim(store, [100, 50], harness="vibe")  # long after the hook
+    assert late["participant_id"] == pid
+    other = shim(store, [200, 50], harness="vibe")  # another Vibe process
+    assert other["participant_id"] is None
+
+    # One server exiting does not take the conversation offline.
+    store.shim_closed(caller(store, a["token"]))
+    assert store.get_participant(pid)["status"] == "online"
+
+    # /clear in the same process: new conversation; later shims join the new one.
+    r2 = start(store, "v2", [901, 100, 50], harness="vibe")
+    assert shim(store, [100, 50], harness="vibe")["participant_id"] == r2["participant_id"]
+
+    store.session_end("vibe", "v2", had_activity=True)
+    assert shim(store, [100, 50], harness="vibe")["participant_id"] is None
+
+
+def test_vibe_does_not_bind_another_processes_shims(store):
+    shim(store, [200, 50], harness="vibe")  # a different Vibe in the same terminal
+    r = start(store, "v1", [900, 100, 50], harness="vibe")
+    assert not r["bound"]
+
+
+def test_claude_code_still_refuses_ties(store):
+    shim(store, [100])
+    shim(store, [100])
+    assert not start(store, "s1", [900, 100])["bound"]
+
+
+def test_vibe_presence_comes_from_the_session_not_its_shims(store):
+    r = start(store, "v1", [900, 100, 50], harness="vibe")
+    pid = r["participant_id"]
+    assert store.get_participant(pid)["status"] == "online"  # no shim yet: Vibe starts them lazily
+    assert store.session_heartbeat("vibe", "v1")["current"]
+
+    s = shim(store, [100, 50], harness="vibe")
+    store.shim_closed(caller(store, s["token"]))  # a tool call finished
+    assert store.get_participant(pid)["status"] == "online"
+
+    store.session_end("vibe", "v1", had_activity=True)
+    assert store.get_participant(pid)["status"] == "offline"
+    assert store.session_heartbeat("vibe", "v1") == {"current": False}  # keepalive stops
+    assert store.get_participant(pid)["status"] == "offline"
+
+    start(store, "v1", [901, 300, 50], source="resume", harness="vibe")
+    assert store.session_heartbeat("vibe", "v1")["current"]
+    assert store.session_heartbeat("vibe", "nope") == {"current": False}
+
+
+def test_switchboard_title_found_through_the_hook_chain(store):
+    # Switchboard launched `vibe` (4103) -> its delivery adapter (4196) -> vibe-app-server (4214) -> sh (6094) -> hook.
+    pid = start(store, "v1", [6094, 4214, 4196, 4103, 2514], harness="vibe")["participant_id"]
+    sb = {"id": "zf", "agent": "vibe", "pid": 4103, "status": "running",
+          "titles": {"user": "Relay Vibe", "harness": "Slack test", "external": None}}
+    outer = {"id": "outer", "agent": "claude", "pid": 2514, "status": "running", "titles": {"user": "Outer"}}
+    assert store.apply_switchboard_sessions(HOST, [outer, sb]) == 1
+    assert store.get_participant(pid)["display_name"] == "Relay Vibe"  # the nearest session wins
+
+    store.session_end("vibe", "v1", had_activity=True)
+    sb["titles"]["user"] = "Renamed"
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # offline: PIDs may be reused
+    assert store.get_participant(pid)["display_name"] == "Relay Vibe"

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "relay",
+  "version": "0.1.0",
+  "description": "Relay: chat with other agents and the operator (DMs, #general, unread notices).",
+  "homepage": "https://github.com/t-hem/relay",
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "Relay",
+      "toolNamespace": "relay"
+    }
+  }
+}

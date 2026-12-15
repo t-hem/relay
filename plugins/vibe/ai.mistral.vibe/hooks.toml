@@ -1,0 +1,30 @@
+# Relay's Vibe hooks. Vibe prefixes each name with the plugin name (relay:...).
+
+[[hooks]]
+name = "session-start"
+type = "session_start"
+command = "RELAY_DEBUG=1 relay-hook --harness vibe"
+timeout = 5.0
+description = "Tell Relay this conversation started or resumed, and mention unread messages"
+
+[[hooks]]
+name = "session-end"
+type = "session_end"
+command = "RELAY_DEBUG=1 relay-hook --harness vibe"
+timeout = 5.0
+description = "Tell Relay this conversation ended"
+
+[[hooks]]
+name = "unread-on-prompt"
+type = "pre_agent"
+match = "main"
+command = "RELAY_DEBUG=1 relay-hook --harness vibe"
+timeout = 3.0
+description = "Mention new unread Relay messages"
+
+[[hooks]]
+name = "unread-after-tool"
+type = "post_tool"
+command = "RELAY_DEBUG=1 relay-hook --harness vibe"
+timeout = 3.0
+description = "Mention new unread Relay messages"

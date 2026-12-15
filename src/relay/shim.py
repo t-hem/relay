@@ -53,7 +53,7 @@ class RelayClient:
                 json={
                     "harness": self.harness,
                     "host": procs.hostname(),
-                    "ancestors": procs.ancestors(),
+                    "ancestors": procs.ancestors(self.harness),
                     "resume_participant_id": self.participant_id,
                 },
             )
@@ -65,7 +65,7 @@ class RelayClient:
                 event="registered",
                 claude_pid=os.environ.get("CLAUDE_PID"),
                 session_env=os.environ.get("CLAUDE_CODE_SESSION_ID"),
-                ancestors=procs.ancestors(),
+                ancestors=procs.ancestors(self.harness),
                 participant_id=data["participant_id"],
             )
             self.token, self.participant_id = data["token"], data["participant_id"] or self.participant_id
@@ -101,6 +101,7 @@ class RelayClient:
             await asyncio.sleep(config.HEARTBEAT_INTERVAL)
 
     async def close(self) -> None:
+        procs.debug_log("shim", harness=self.harness, event="closing", registered=bool(self.token))
         if self.token and not self.app_token:
             try:
                 await self.http.delete("/v1/shims/me", headers={"Authorization": f"Bearer {self.token}"})

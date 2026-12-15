@@ -72,6 +72,17 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(4)}"
 
 
+# Harnesses that start several MCP server processes for one conversation (Vibe
+# starts a new one now and then). A process of these runs one main conversation
+# at a time, so every shim under it belongs to that conversation. Elsewhere a
+# tie between shims stays ambiguous and nothing is bound.
+MULTI_SHIM_HARNESSES = frozenset({"vibe"})
+# Harnesses whose MCP servers run only while a tool is in use (Vibe), so a shim
+# is no sign of life. Their hook leaves a process that calls session_heartbeat
+# while the conversation is open, and a shim closing does not take them offline.
+HOOK_PRESENCE_HARNESSES = frozenset({"vibe"})
+
+
 def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
     """The nearest process both lists descend from, within MAX_ANCESTOR_DEPTH of each."""
     shim_near = shim_ancestors[:MAX_ANCESTOR_DEPTH]
@@ -276,12 +287,23 @@ class Store:
             for p in pending:
                 if common_harness_pid(json.loads(p["ancestors"]), ancestors) is None:
                     continue
+                if p["sticky"]:
+                    # A later shim of a multi-shim harness joins the session, but only if
+                    # its own parent is in the hook's chain: a shared terminal is not enough.
+                    if ancestors and ancestors[0] in json.loads(p["ancestors"])[:MAX_ANCESTOR_DEPTH]:
+                        self._attach(c, token, p["participant_id"], now, json.loads(p["ancestors"]))
+                        break
+                    continue
                 # Only claim it if no other live shim matches this hook equally well.
                 if self._find_shim(c, harness, host, json.loads(p["ancestors"])) == token:
                     self._attach(c, token, p["participant_id"], now, json.loads(p["ancestors"]))
                     c.execute("DELETE FROM pending_bindings WHERE id = ?", (p["id"],))
                 break
         return {"token": token, "participant_id": self._shim_participant(token)}
+
+    def _shim_ancestors(self, c: Any, token: str) -> list[int]:
+        row = c.execute("SELECT ancestors FROM shims WHERE token = ?", (token,)).fetchone()
+        return json.loads(row["ancestors"]) if row else []
 
     def _shim_participant(self, token: str) -> str | None:
         row = self._one("SELECT participant_id FROM shims WHERE token = ?", (token,))
@@ -350,21 +372,51 @@ class Store:
                 c.execute("UPDATE participants SET host = ?, archived_at = NULL WHERE id = ?", (host, pid))
                 if model:
                     c.execute("UPDATE participants SET model = ? WHERE id = ?", (model, pid))
+            c.execute(
+                "UPDATE harness_sessions SET ended_at = NULL WHERE harness = ? AND session_id = ?",
+                (harness, session_id),
+            )
+            if harness in HOOK_PRESENCE_HARNESSES:
+                c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, pid))
+            c.execute("UPDATE participants SET hook_ancestors = ? WHERE id = ?", (json.dumps(ancestors), pid))
             modes = ",".join(m for m in (delivery_modes or []) if m == "immediate")
             c.execute(
                 "UPDATE participants SET harness_profile = ?, delivery_modes = ? WHERE id = ?", (profile, modes, pid)
             )
 
-            shim = self._find_shim(c, harness, host, ancestors)
-            if shim is not None:
-                self._attach(c, shim, pid, now, ancestors)
-            else:
+            if harness in MULTI_SHIM_HARNESSES:
+                near = ancestors[:MAX_ANCESTOR_DEPTH]
+                tokens = [
+                    t for t in self._find_shims(c, harness, host, ancestors)
+                    if (a := self._shim_ancestors(c, t)) and a[0] in near  # a child of this process
+                ]
+                for token in tokens:
+                    self._attach(c, token, pid, now, ancestors)
+                # This process now runs this conversation: forget what it ran before.
+                for old in c.execute(
+                    "SELECT id, ancestors FROM pending_bindings WHERE harness = ? AND host = ? AND sticky = 1",
+                    (harness, host),
+                ).fetchall():
+                    if common_harness_pid(json.loads(old["ancestors"]), ancestors) is not None:
+                        c.execute("DELETE FROM pending_bindings WHERE id = ?", (old["id"],))
                 c.execute(
-                    "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at, sticky)"
+                    " VALUES (?, ?, ?, ?, ?, 1)",
                     (harness, host, json.dumps(ancestors), pid, now),
                 )
-        return {"participant_id": pid, "created": created, "source": source, "bound": shim is not None}
+                bound = bool(tokens)
+            else:
+                shim = self._find_shim(c, harness, host, ancestors)
+                if shim is not None:
+                    self._attach(c, shim, pid, now, ancestors)
+                else:
+                    c.execute(
+                        "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at)"
+                        " VALUES (?, ?, ?, ?, ?)",
+                        (harness, host, json.dumps(ancestors), pid, now),
+                    )
+                bound = shim is not None
+        return {"participant_id": pid, "created": created, "source": source, "bound": bound}
 
     def _find_shim(self, c: Any, harness: str, host: str, ancestors: list[int]) -> str | None:
         """The one live shim sharing the hook's nearest ancestor, or None.
@@ -372,6 +424,11 @@ class Store:
         If several shims tie, refuse to guess: binding the wrong conversation
         would let one agent read another's inbox.
         """
+        best = self._find_shims(c, harness, host, ancestors)
+        return best[0] if len(best) == 1 else None
+
+    def _find_shims(self, c: Any, harness: str, host: str, ancestors: list[int]) -> list[str]:
+        """Every live shim sharing the hook's nearest ancestor (all under the same process)."""
         cutoff = _now() - self.presence_timeout
         rows = c.execute(
             "SELECT token, ancestors FROM shims WHERE harness = ? AND host = ? AND last_seen >= ?",
@@ -388,7 +445,7 @@ class Store:
                 best_rank, best = rank, [r["token"]]
             elif rank == best_rank:
                 best.append(r["token"])
-        return best[0] if len(best) == 1 else None
+        return best
 
     @_changes_presence
     def session_end(
@@ -410,6 +467,11 @@ class Store:
             if row is None:
                 return {"archived": False}
             pid = row["participant_id"]
+            c.execute(
+                "UPDATE harness_sessions SET ended_at = ? WHERE harness = ? AND session_id = ?",
+                (_now(), harness, session_id),
+            )
+            c.execute("DELETE FROM pending_bindings WHERE participant_id = ?", (pid,))
             c.execute("UPDATE shims SET participant_id = NULL WHERE participant_id = ?", (pid,))
             c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (pid,))
             if had_activity is False and not self._has_relay_activity(c, pid):
@@ -439,6 +501,24 @@ class Store:
             self._emit("participants", {})
         return {"participant_id": caller.participant_id}
 
+    def session_heartbeat(self, harness: str, session_id: str) -> dict[str, Any]:
+        """Keep a conversation online from its hook's side. `current` turns false once the
+        session has ended (or was archived), which tells the caller to stop."""
+        now = _now()
+        with self.tx() as c:
+            row = c.execute(
+                "SELECT p.*, h.ended_at FROM harness_sessions h JOIN participants p ON p.id = h.participant_id"
+                " WHERE h.harness = ? AND h.session_id = ?",
+                (harness, session_id),
+            ).fetchone()
+            if row is None or row["ended_at"] is not None or row["archived_at"] is not None:
+                return {"current": False}
+            came_online = not self._is_online(row, now)
+            c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, row["id"]))
+        if came_online:
+            self._emit("participants", {})
+        return {"current": True, "participant_id": row["id"]}
+
     def touch_human(self) -> None:
         """Keep Thomas online while a web UI tab is open."""
         self.heartbeat(Caller(participant_id=HUMAN_ID))
@@ -449,7 +529,13 @@ class Store:
             raise RelayError("not a shim token")
         with self.tx() as c:
             c.execute("DELETE FROM shims WHERE token = ?", (caller.shim_token,))
-            if caller.participant_id:
+            others = c.execute(
+                "SELECT 1 FROM shims WHERE participant_id = ? AND last_seen >= ?",
+                (caller.participant_id, _now() - self.presence_timeout),
+            ).fetchone()
+            harness = c.execute("SELECT harness FROM participants WHERE id = ?", (caller.participant_id,)).fetchone()
+            hook_presence = harness is not None and harness["harness"] in HOOK_PRESENCE_HARNESSES
+            if caller.participant_id and others is None and not hook_presence:
                 c.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (caller.participant_id,))
 
     def sweep(self) -> None:
@@ -457,7 +543,13 @@ class Store:
         cutoff = _now() - self.presence_timeout
         with self.tx() as c:
             dropped = c.execute("DELETE FROM shims WHERE last_seen < ?", (cutoff,)).rowcount
-            c.execute("DELETE FROM pending_bindings WHERE created_at < ?", (cutoff,))
+            c.execute("DELETE FROM pending_bindings WHERE created_at < ? AND sticky = 0", (cutoff,))
+            # A sticky binding lasts while its conversation has a live shim.
+            c.execute(
+                "DELETE FROM pending_bindings WHERE sticky = 1 AND created_at < ? AND participant_id NOT IN"
+                " (SELECT participant_id FROM shims WHERE participant_id IS NOT NULL)",
+                (cutoff,),
+            )
         if dropped:
             self._emit("participants", {})
 
@@ -678,22 +770,36 @@ class Store:
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Copy Switchboard session titles onto the participants they belong to.
 
-        A Switchboard session reports its harness PID; a bound shim knows the same PID.
-        Titles are kept on the participant, so an agent keeps its name after it goes
-        offline. Returns how many participants changed.
+        A Switchboard session reports the PID it launched. That is the harness PID a
+        bound shim knows, or (when the harness sits behind wrappers, like Vibe under
+        Switchboard's delivery adapter) one of the processes above the session-start
+        hook; the nearest one wins. Only online participants are matched, since PIDs
+        get reused. Titles are kept on the participant, so an agent keeps its name
+        after it goes offline. Returns how many participants changed.
         """
         by_pid = {s["pid"]: s for s in sessions if s.get("pid") and s.get("status", "running") == "running"}
         changed = 0
+        now = _now()
         with self.tx() as c:
-            rows = c.execute(
+            matches: dict[str, tuple[int, Any, dict[str, Any]]] = {}  # participant -> (rank, row, sb)
+            for r in c.execute(
                 "SELECT s.harness_pid, p.* FROM shims s JOIN participants p ON p.id = s.participant_id"
                 " WHERE s.host = ? AND s.harness_pid IS NOT NULL",
                 (host,),
-            ).fetchall()
-            for r in rows:
-                sb = by_pid.get(r["harness_pid"])
-                if sb is None:
+            ).fetchall():
+                if (sb := by_pid.get(r["harness_pid"])) is not None:
+                    matches[r["id"]] = (0, r, sb)
+            for r in c.execute(
+                "SELECT * FROM participants WHERE host = ? AND hook_ancestors IS NOT NULL AND kind = 'agent'", (host,)
+            ).fetchall():
+                if r["id"] in matches or not self._is_online(r, now):
                     continue
+                chain = json.loads(r["hook_ancestors"])[:MAX_ANCESTOR_DEPTH]
+                for rank, pid in enumerate(chain):
+                    if (sb := by_pid.get(pid)) is not None:
+                        matches[r["id"]] = (rank, r, sb)
+                        break
+            for _, r, sb in matches.values():
                 titles = sb.get("titles") or {}
                 new = (
                     sb.get("id"),

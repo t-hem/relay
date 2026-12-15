@@ -165,6 +165,10 @@ def create_app(
     def session_end(body: SessionEnd) -> dict[str, Any]:
         return store.session_end(body.harness, body.session_id, body.reason, body.had_activity)
 
+    @app.post("/v1/sessions/heartbeat")
+    def session_heartbeat(body: SessionRef) -> dict[str, Any]:
+        return store.session_heartbeat(body.harness, body.session_id)
+
     @app.post("/v1/sessions/inbox")
     def session_inbox(body: SessionRef) -> dict[str, Any]:
         return store.inbox_notice(body.harness, body.session_id)

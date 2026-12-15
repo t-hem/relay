@@ -121,9 +121,19 @@ class Database:
             "delivery_modes": "TEXT NOT NULL DEFAULT ''",
             # Highest unread message already mentioned in an unread notice.
             "notified_message_id": "INTEGER NOT NULL DEFAULT 0",
+            # Process chain of the latest session-start hook, nearest first (JSON), to find
+            # the Switchboard session running it.
+            "hook_ancestors": "TEXT",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves
+        },
+        "harness_sessions": {
+            "ended_at": "REAL",                 # set by session_end, cleared by session_start
+        },
+        "pending_bindings": {
+            # Kept for the whole session, so shims that start later join it (see MULTI_SHIM_HARNESSES).
+            "sticky": "INTEGER NOT NULL DEFAULT 0",
         },
     }
 

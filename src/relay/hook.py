@@ -15,14 +15,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
+import time
 import urllib.request
 
 from . import config
 
 START_EVENTS = ("SessionStart", "session_start")
 END_EVENTS = ("SessionEnd", "session_end")
-PAUSE_EVENTS = ("UserPromptSubmit", "PostToolUse")
+# Claude Code: UserPromptSubmit, PostToolUse. Vibe: pre_agent, post_tool.
+PAUSE_EVENTS = ("UserPromptSubmit", "PostToolUse", "pre_agent", "post_tool")
 
 
 def post(path: str, body: dict, timeout: float) -> dict:
@@ -53,7 +56,7 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             source=payload.get("source"),
             model=payload.get("model"),
             claude_pid=os.environ.get("CLAUDE_PID"),
-            ancestors=procs.ancestors(),
+            ancestors=procs.ancestors(harness),
             payload_keys=sorted(payload),
         )
         model = payload.get("model") or ""
@@ -64,14 +67,16 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             "host": procs.hostname(),
             "session_id": session_id,
             "source": payload.get("source", "startup"),
-            "ancestors": procs.ancestors(),
+            "ancestors": procs.ancestors(harness),
             "cwd": payload.get("cwd") or os.getcwd(),
             "model": model,
             "parent_session_id": payload.get("parent_session_id"),
-            "profile": profile(),
+            "profile": profile(harness),
             "delivery_modes": delivery,
         }
         procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
+        if harness in KEEPALIVE_HARNESSES:
+            start_keepalive(harness, session_id)
         return inbox(harness, session_id)
     if event in END_EVENTS:
         from . import procs
@@ -83,11 +88,70 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             "had_activity": had_activity(payload),
         }
         procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"],
+                        transcript_path=payload.get("transcript_path"),
                         response=post("/v1/sessions/end", body, timeout=3))
         return None
     if event in PAUSE_EVENTS:
         return inbox(harness, session_id)
     return None
+
+
+# Harnesses whose MCP servers run only during a tool call, so nothing else shows
+# that the conversation is open (Relay's HOOK_PRESENCE_HARNESSES).
+KEEPALIVE_HARNESSES = {"vibe": ("vibe",)}  # harness -> process name prefixes
+
+
+def harness_process(harness: str) -> int | None:
+    """The harness process this hook runs under, found by name."""
+    import psutil
+
+    prefixes = KEEPALIVE_HARNESSES.get(harness, ())
+    try:
+        proc = psutil.Process(os.getpid()).parent()
+        for _ in range(6):
+            if proc is None:
+                return None
+            if proc.name().startswith(prefixes):
+                return proc.pid
+            proc = proc.parent()
+    except psutil.Error:
+        pass
+    return None
+
+
+def start_keepalive(harness: str, session_id: str) -> None:
+    """Leave a detached process that keeps the conversation online while it is open."""
+    from . import procs
+
+    pid = harness_process(harness)
+    procs.debug_log("hook", keepalive_for=pid, session_id=session_id)
+    if pid is None:
+        return
+    subprocess.Popen(
+        [sys.executable, "-m", "relay.hook", "--harness", harness, "--keepalive", session_id, "--watch-pid", str(pid)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,  # outlives the hook and the harness's process group signals
+    )
+
+
+def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
+    """Heartbeat until the harness process exits or Relay says the session is over."""
+    interval = config.PRESENCE_TIMEOUT / 3
+    while True:
+        try:
+            os.kill(watch_pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        try:
+            if not post("/v1/sessions/heartbeat", {"harness": harness, "session_id": session_id}, timeout=3).get(
+                "current", True
+            ):
+                return
+        except Exception:
+            pass  # Relay restarting or unreachable: keep trying
+        time.sleep(interval)
 
 
 def inbox(harness: str, session_id: str) -> str | None:
@@ -103,12 +167,17 @@ def render(harness: str, event: str, context: str) -> str:
     """The hook output that puts `context` in front of the agent."""
     if harness == "claude-code":
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
+    if harness == "vibe":
+        # system_message is the line the user sees; additional_context goes to the model only.
+        return json.dumps({"system_message": context.split(" (")[0] + ".",
+                           "hook_specific_output": {"additional_context": context}})
     return context
 
 
-def profile() -> str:
-    """Which account of the harness this is: Claude Code's config folder, if not the default."""
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "").rstrip("/")
+def profile(harness: str = "claude-code") -> str:
+    """Which account of the harness this is: its config folder, if not the default."""
+    var = {"claude-code": "CLAUDE_CONFIG_DIR", "vibe": "VIBE_HOME"}.get(harness, "")
+    config_dir = os.environ.get(var, "").rstrip("/") if var else ""
     if not config_dir:
         return ""
     return os.path.basename(config_dir).lstrip(".")
@@ -118,15 +187,32 @@ def had_activity(payload: dict) -> bool | None:
     """Whether anything happened in the harness conversation, or None if we can't tell.
 
     Claude Code writes a conversation's transcript only once something is said in
-    it, so a session opened just to /resume another has no transcript file.
+    it, so a session opened just to /resume another has no transcript file. Vibe
+    gives a session folder, saved only once something is said in it; its
+    listing-summary.json carries the first prompt and token usage.
     """
     path = payload.get("transcript_path")
     if not path:
         return None
+    if os.path.isdir(path) or payload.get("hook_event_name") == "session_end":
+        return _vibe_session_activity(path)
     try:
         return os.path.getsize(path) > 0
     except OSError:
         return False
+
+
+def _vibe_session_activity(folder: str) -> bool | None:
+    if not os.path.exists(folder):
+        return False
+    try:
+        with open(os.path.join(folder, "listing-summary.json")) as f:
+            session = json.load(f)["entry"]["session"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if session.get("preview") or (session.get("tokenUsage") or {}).get("totalTokens"):
+        return True
+    return None
 
 
 def main() -> None:
@@ -134,7 +220,12 @@ def main() -> None:
     parser.add_argument("--harness", required=True)
     parser.add_argument("--delivery", action="append", default=[],
                         help="an extra delivery mode this plugin supports, e.g. immediate (repeatable)")
+    parser.add_argument("--keepalive", metavar="SESSION_ID", help=argparse.SUPPRESS)
+    parser.add_argument("--watch-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.keepalive:
+        keepalive(args.harness, args.keepalive, args.watch_pid)
+        return
     try:
         payload = json.load(sys.stdin)
         context = report(args.harness, payload, args.delivery)
@@ -143,3 +234,7 @@ def main() -> None:
     except Exception as e:  # never break the harness
         print(f"relay-hook: {e}", file=sys.stderr)
     sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
