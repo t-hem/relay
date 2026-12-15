@@ -8,7 +8,7 @@ from pathlib import Path
 
 def service_url() -> str:
     """Where shims and hooks reach the Relay service."""
-    return os.environ.get("RELAY_URL", "http://127.0.0.1:8765").rstrip("/")
+    return os.environ.get("RELAY_URL", "http://127.0.0.1:7788").rstrip("/")
 
 
 def db_path() -> Path:
@@ -21,7 +21,7 @@ def bind_host() -> str:
 
 
 def port() -> int:
-    return int(os.environ.get("RELAY_PORT", "8765"))
+    return int(os.environ.get("RELAY_PORT", "7788"))
 
 
 PRESENCE_TIMEOUT = float(os.environ.get("RELAY_PRESENCE_TIMEOUT", "45"))

@@ -59,6 +59,15 @@ class RelayClient:
             )
             r.raise_for_status()
             data = r.json()
+            procs.debug_log(
+                "shim",
+                harness=self.harness,
+                event="registered",
+                claude_pid=os.environ.get("CLAUDE_PID"),
+                session_env=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                ancestors=procs.ancestors(),
+                participant_id=data["participant_id"],
+            )
             self.token, self.participant_id = data["token"], data["participant_id"] or self.participant_id
             return self.token
 

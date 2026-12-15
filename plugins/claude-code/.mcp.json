@@ -2,7 +2,13 @@
   "mcpServers": {
     "relay": {
       "command": "relay-shim",
-      "args": ["--harness", "claude-code"]
+      "args": [
+        "--harness",
+        "claude-code"
+      ],
+      "env": {
+        "RELAY_DEBUG": "1"
+      }
     }
   }
 }

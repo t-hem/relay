@@ -24,6 +24,17 @@ def report(harness: str, payload: dict) -> None:
     if not session_id:
         return
     url = config.service_url()
+    procs.debug_log(
+        "hook",
+        harness=harness,
+        event=event,
+        session_id=session_id,
+        source=payload.get("source"),
+        model=payload.get("model"),
+        claude_pid=os.environ.get("CLAUDE_PID"),
+        ancestors=procs.ancestors(),
+        payload_keys=sorted(payload),
+    )
     if event in ("SessionStart", "session_start"):
         model = payload.get("model") or ""
         if isinstance(model, dict):  # some harnesses send {"id": ..., "display_name": ...}
@@ -38,7 +49,8 @@ def report(harness: str, payload: dict) -> None:
             "model": model,
             "parent_session_id": payload.get("parent_session_id"),
         }
-        httpx.post(f"{url}/v1/sessions/start", json=body, timeout=3)
+        r = httpx.post(f"{url}/v1/sessions/start", json=body, timeout=3)
+        procs.debug_log("hook", response=r.status_code, body=r.text[:300])
     elif event in ("SessionEnd", "session_end"):
         body = {"harness": harness, "session_id": session_id, "reason": payload.get("reason", "")}
         httpx.post(f"{url}/v1/sessions/end", json=body, timeout=3)

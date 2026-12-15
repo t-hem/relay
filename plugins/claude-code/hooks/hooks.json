@@ -1,10 +1,10 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "relay-hook --harness claude-code", "timeout": 5 }] }
+      { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 5 }] }
     ],
     "SessionEnd": [
-      { "hooks": [{ "type": "command", "command": "relay-hook --harness claude-code", "timeout": 5 }] }
+      { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 5 }] }
     ]
   }
 }

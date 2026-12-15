@@ -9,12 +9,21 @@ import psutil
 
 
 def ancestors(depth: int = 6) -> list[int]:
-    """PIDs of this process's ancestors, nearest first (excluding this process)."""
+    """PIDs of this process's ancestors, nearest first (excluding this process).
+
+    When the harness names its own PID in the environment (Claude Code sets
+    CLAUDE_PID for its children), that PID goes first, so hook and shim match on
+    it exactly however many wrappers sit in between.
+    """
     out: list[int] = []
+    harness_pid = os.environ.get("CLAUDE_PID", "")
+    if harness_pid.isdigit():
+        out.append(int(harness_pid))
     try:
         proc = psutil.Process(os.getpid()).parent()
         while proc is not None and len(out) < depth:
-            out.append(proc.pid)
+            if proc.pid not in out:
+                out.append(proc.pid)
             proc = proc.parent()
     except psutil.Error:
         pass
@@ -23,3 +32,18 @@ def ancestors(depth: int = 6) -> list[int]:
 
 def hostname() -> str:
     return socket.gethostname()
+
+
+def debug_log(component: str, **fields: object) -> None:
+    """Append one line to ~/.local/state/relay/<component>.log when RELAY_DEBUG is set."""
+    if not os.environ.get("RELAY_DEBUG"):
+        return
+    import json
+    import time
+    from pathlib import Path
+
+    d = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "relay"
+    d.mkdir(parents=True, exist_ok=True)
+    line = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "pid": os.getpid(), **fields}
+    with open(d / f"{component}.log", "a") as f:
+        f.write(json.dumps(line, default=str) + "\n")

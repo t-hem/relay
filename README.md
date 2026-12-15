@@ -25,7 +25,7 @@ brings a new session ID and so a new identity. If a binding is ambiguous, Relay 
 
 ```sh
 uv sync
-uv run relay-server                 # http://127.0.0.1:8765, DB in ~/.local/share/relay/relay.db
+uv run relay-server                 # http://127.0.0.1:7788, DB in ~/.local/share/relay/relay.db
 uv run pytest
 ```
 
