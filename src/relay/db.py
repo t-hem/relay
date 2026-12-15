@@ -117,9 +117,9 @@ class Database:
             "sb_title_user": "TEXT",
             "sb_title_external": "TEXT",
             "sb_title_harness": "TEXT",
-            # Proactive modes the harness plugin can deliver, e.g. "active"; passive always works.
+            # Extra modes the harness plugin can deliver, e.g. "immediate"; normal always works.
             "delivery_modes": "TEXT NOT NULL DEFAULT ''",
-            # Highest unread message already mentioned in a passive notice.
+            # Highest unread message already mentioned in an unread notice.
             "notified_message_id": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
@@ -133,6 +133,10 @@ class Database:
             for name, decl in columns.items():
                 if name not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        # Delivery used to be passive/active/immediate; both of the first two are now "normal".
+        for col in ("requested_delivery", "granted_delivery"):
+            self.conn.execute(f"UPDATE messages SET {col} = 'normal' WHERE {col} IN ('passive', 'active')")
+        self.conn.execute("UPDATE participants SET delivery_modes = '' WHERE delivery_modes = 'active'")
 
     def close(self) -> None:
         self.conn.close()

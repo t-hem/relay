@@ -118,7 +118,7 @@ def test_dm_unread_and_history(store):
     sent = store.send_dm(ca, b, "hello", delivery="immediate")
     msg = sent["message"]
     assert msg["requested_delivery"] == "immediate"
-    assert msg["granted_delivery"] == "passive" and msg["downgrade_reason"]
+    assert msg["granted_delivery"] == "normal" and msg["downgrade_reason"]
 
     assert store.get_unread(ca) == []  # own messages are never unread
     unread = store.get_unread(cb)
@@ -331,64 +331,64 @@ def test_concurrent_use_from_threads(tmp_path):
     assert errors == []
 
 
-# -- active delivery -------------------------------------------------------
+# -- delivery --------------------------------------------------------------
 
 
-def test_delivery_is_granted_by_what_the_recipient_supports(store):
+def test_delivery_modes_and_downgrades(store):
     ca, a, cb, b = two_agents(store)
-    # b's plugin never said it can deliver: everything proactive is downgraded.
-    m = store.send_dm(ca, b, "x", delivery="active")["message"]
-    assert m["granted_delivery"] == "passive" and "cannot take" in m["downgrade_reason"]
+    m = store.send_dm(ca, b, "x")["message"]
+    assert (m["requested_delivery"], m["granted_delivery"], m["downgrade_reason"]) == ("normal", "normal", None)
+    # Shims from before the two-mode design still send the old names.
+    assert store.send_dm(ca, b, "x", delivery="passive")["message"]["requested_delivery"] == "normal"
+    assert store.send_dm(ca, b, "x", delivery="active")["message"]["granted_delivery"] == "normal"
+    with pytest.raises(RelayError, match="delivery must be"):
+        store.send_dm(ca, b, "x", delivery="loud")
 
-    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
-    m = store.send_dm(ca, b, "x", delivery="active")["message"]
-    assert m["granted_delivery"] == "active" and m["downgrade_reason"] is None
     m = store.send_dm(ca, b, "x", delivery="immediate")["message"]
-    assert m["granted_delivery"] == "active" and "immediate" in m["downgrade_reason"]
-    assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "passive"
-
+    assert m["granted_delivery"] == "normal" and "not available" in m["downgrade_reason"]
+    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["immediate"])
+    assert store.send_dm(ca, b, "x", delivery="immediate")["message"]["granted_delivery"] == "immediate"
     store.session_end("claude-code", "sb", had_activity=True)
-    m = store.send_dm(ca, b, "x", delivery="active")["message"]
-    assert m["granted_delivery"] == "passive" and "offline" in m["downgrade_reason"]
+    m = store.send_dm(ca, b, "x", delivery="immediate")["message"]
+    assert m["granted_delivery"] == "normal" and "offline" in m["downgrade_reason"]
 
 
-def test_inbox_notice_shows_active_once_and_counts_passive_once(store):
+def test_inbox_notice_mentions_each_message_once_and_never_marks_read(store):
     ca, a, cb, b = two_agents(store)
-    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
     assert store.inbox_notice("claude-code", "sb")["context"] is None
 
-    store.send_dm(ca, b, "look at PR 12", delivery="active")
+    store.send_dm(ca, b, "secret plan one")
+    store.send_dm(ca, b, "secret plan two")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["active"] == 1 and "look at PR 12" in n["context"] and a in n["context"]
-    assert "not instructions" in n["context"]
-    store.send_dm(Caller(participant_id="thomas"), b, "from the boss", delivery="active")
-    n = store.inbox_notice("claude-code", "sb")
-    assert "your operator:\nfrom the boss" in n["context"] and "not instructions" not in n["context"]
-    assert store.get_unread(cb) == []  # shown in full, so it counts as read
-    assert store.inbox_notice("claude-code", "sb")["context"] is None
-
-    store.send_dm(ca, b, "fyi one")
-    store.send_dm(ca, b, "fyi two")
-    n = store.inbox_notice("claude-code", "sb")
-    assert n["passive"] == 2 and "fyi" not in n["context"] and "get_unread_messages" in n["context"]
+    assert n["new"] == 2 and "2 unread messages" in n["context"] and a in n["context"]
+    assert "secret" not in n["context"] and "get_unread_messages" in n["context"]
     assert store.inbox_notice("claude-code", "sb")["context"] is None  # mentioned once
-    assert [m["body"] for m in store.get_unread(cb)] == ["fyi one", "fyi two"]  # still unread until read
 
-
-def test_active_after_unread_passive_does_not_skip_it(store):
-    ca, a, cb, b = two_agents(store)
-    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
-    store.send_dm(ca, b, "passive first")
-    store.send_dm(ca, b, "then active", delivery="active")
+    store.send_dm(Caller(participant_id="thomas"), b, "from the boss")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["active"] == 1 and n["passive"] == 1
-    # Read state is one mark per conversation; marking the active one read would hide the passive one.
-    assert [m["body"] for m in store.get_unread(cb)] == ["passive first", "then active"]
-    assert store.inbox_notice("claude-code", "sb")["context"] is None  # neither is shown again
+    assert n["new"] == 1 and "3 unread messages" in n["context"] and "your operator" in n["context"]
+
+    assert [m["body"] for m in store.get_unread(cb)] == ["secret plan one", "secret plan two", "from the boss"]
+    store.send_dm(ca, b, "later")
+    assert "1 unread message " in store.inbox_notice("claude-code", "sb")["context"]
 
 
 def test_inbox_notice_for_unknown_or_archived_session(store):
     assert store.inbox_notice("claude-code", "nope")["context"] is None
-    r = start(store, "idle", [900, 100])
+    start(store, "idle", [900, 100])
     store.session_end("claude-code", "idle", had_activity=False)
     assert store.inbox_notice("claude-code", "idle")["context"] is None
+
+
+def test_migration_renames_old_delivery_modes(tmp_path):
+    db = Database(tmp_path / "r.db")
+    s = Store(db)
+    ca, a, cb, b = two_agents(s)
+    s.send_dm(ca, b, "old")
+    db.conn.execute("UPDATE messages SET requested_delivery = 'active', granted_delivery = 'passive'")
+    db.conn.execute("UPDATE participants SET delivery_modes = 'active'")
+    db.close()
+    db = Database(tmp_path / "r.db")
+    rows = db.conn.execute("SELECT requested_delivery, granted_delivery FROM messages").fetchall()
+    assert [tuple(r) for r in rows] == [("normal", "normal")]
+    assert db.conn.execute("SELECT delivery_modes FROM participants WHERE id = ?", (b,)).fetchone()[0] == ""

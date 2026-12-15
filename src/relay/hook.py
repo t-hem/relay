@@ -2,10 +2,10 @@
 
 Reads the harness's hook JSON on stdin and always exits 0, so a missing or
 broken Relay never disturbs the harness. On session start and at pauses
-(a prompt submitted, a tool finished) it prints any Relay messages for the
-agent in the harness's context format, and nothing otherwise.
+(a prompt submitted, a tool finished) it prints a one-line notice of new unread
+Relay messages in the harness's context format, and nothing otherwise.
 
-    relay-hook --harness claude-code [--delivery active]
+    relay-hook --harness claude-code [--delivery immediate]
 
 Runs after every tool call, so it sticks to the standard library on that path.
 """
@@ -95,8 +95,7 @@ def inbox(harness: str, session_id: str) -> str | None:
     if result.get("context") and os.environ.get("RELAY_DEBUG"):
         from . import procs
 
-        procs.debug_log("hook", session_id=session_id, shown_active=result.get("active"),
-                        noticed_passive=result.get("passive"))
+        procs.debug_log("hook", session_id=session_id, new=result.get("new"), unread=result.get("unread"))
     return result.get("context")
 
 
@@ -134,7 +133,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--harness", required=True)
     parser.add_argument("--delivery", action="append", default=[],
-                        help="a proactive mode this plugin delivers, e.g. active (repeatable)")
+                        help="an extra delivery mode this plugin supports, e.g. immediate (repeatable)")
     args = parser.parse_args()
     try:
         payload = json.load(sys.stdin)

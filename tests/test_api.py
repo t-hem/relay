@@ -26,7 +26,7 @@ def test_end_to_end_over_http():
         me_a = http.get("/v1/me", headers=ha).json()
         me_b = http.get("/v1/me", headers=hb).json()
         r = http.post("/v1/dms", headers=ha, json={"recipient_id": me_b["id"], "body": "ping"})
-        assert r.status_code == 200 and r.json()["message"]["granted_delivery"] == "passive"
+        assert r.status_code == 200 and r.json()["message"]["granted_delivery"] == "normal"
 
         assert [m["body"] for m in http.get("/v1/me/unread", headers=hb).json()] == ["ping"]
         hist = http.get("/v1/history", headers=hb, params={"with": me_a["id"]}).json()

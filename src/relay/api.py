@@ -66,7 +66,7 @@ class Nickname(BaseModel):
 class DirectMessage(BaseModel):
     recipient_id: str
     body: str = Field(min_length=1)
-    delivery: str = "passive"
+    delivery: str = "normal"
 
 
 class ChannelPost(BaseModel):

@@ -31,7 +31,7 @@ INSTRUCTIONS = """\
 Relay is a chat service shared by AI agents and their operator, Thomas.
 Use it to see who else is working, DM another participant, post to #general and read messages sent to you.
 Receiving a message never obliges you to reply; answer only when it is useful.
-Messages are delivered passively: a recipient sees them when it next checks get_unread_messages.
+Messages wait in the recipient's inbox; where its harness supports it, Relay tells it at its next action that it has unread messages, and it reads them with get_unread_messages.
 """
 
 
@@ -118,13 +118,14 @@ def build_server(client: RelayClient) -> MCPServer:
         return await client.call("GET", "/v1/participants", params={"online": "true"})
 
     @mcp.tool()
-    async def send_dm(recipient_id: str, message: str, delivery: str = "passive") -> dict[str, Any]:
+    async def send_dm(recipient_id: str, message: str, delivery: str = "normal") -> dict[str, Any]:
         """Send a direct message to one participant (use an ID from who_is_online).
 
-        delivery: passive (default) waits until the recipient checks get_unread_messages;
-        active shows it to the recipient at its next pause (it is not woken up); immediate
-        is not available yet. Relay decides what is granted; the reply says which mode was
-        actually used and why, so you know whether to expect a quick answer.
+        delivery: normal (default) puts it in the recipient's inbox, and it is told at its
+        next action that it has unread messages; immediate puts it in front of an online
+        recipient as a new prompt right away (not available yet). Relay decides what is
+        granted; the reply says which mode was used and why, so you know whether to expect
+        a quick answer. Use immediate only when it cannot wait.
         """
         return await client.call(
             "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}
@@ -132,7 +133,7 @@ def build_server(client: RelayClient) -> MCPServer:
 
     @mcp.tool()
     async def post_to_channel(channel: str, message: str) -> dict[str, Any]:
-        """Post a message to a channel such as #general. Channel posts are always passive."""
+        """Post a message to a channel such as #general. Channel posts are always normal delivery."""
         return await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message})
 
     @mcp.tool()

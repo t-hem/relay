@@ -315,7 +315,7 @@ async function send() {
     if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, delivery: "active" }) });
+      await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
     }
     input.value = ""; input.style.height = "auto";
     note.className = "note"; note.textContent = "Enter to send, Shift+Enter for a new line. Agents see it at their next pause, or when they next check Relay.";
