@@ -467,3 +467,31 @@ def test_switchboard_title_found_through_the_hook_chain(store):
     sb["titles"]["user"] = "Renamed"
     assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # offline: PIDs may be reused
     assert store.get_participant(pid)["display_name"] == "Relay Vibe"
+
+
+def test_codex_resume_seen_by_switchboard_binds_before_any_hook(store):
+    # Switchboard's adapter (4000) -> codex app-server (4001) -> relay-shim.
+    s = shim(store, [4001, 4000, 2514], harness="codex")
+    sb = {"id": "sbx", "agent": "codex", "pid": 4000, "status": "running", "cwd": "/home/t/proj",
+          "conversation": {"harness": "codex", "profile": "", "id": "thread-empty"}, "titles": {}}
+    store.apply_switchboard_sessions(HOST, [sb])
+    empty = caller(store, s["token"]).participant_id
+    assert empty is not None and store.get_participant(empty)["status"] == "online"
+
+    # /resume of an older thread: no hook fires until the next message, Switchboard sees it now.
+    old = store.session_start("codex", HOST, "thread-old", "startup", [9, 4001, 4000], model="gpt")["participant_id"]
+    store.session_end("codex", "thread-old", had_activity=True)
+    sb["conversation"]["id"] = "thread-old"
+    store.apply_switchboard_sessions(HOST, [sb])
+    assert caller(store, s["token"]).participant_id == old
+    assert store.get_participant(old)["status"] == "online"
+    assert store.get_participant(empty)["status"] == "archived"  # never reported by a hook, never used Relay
+
+    # Nothing changes while the terminal keeps showing the same thread.
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 0
+
+    # Another harness's sessions are left to their hooks.
+    claude = {"id": "sbc", "agent": "claude", "pid": 5000, "status": "running",
+              "conversation": {"harness": "claude", "id": "c1"}, "titles": {}}
+    store.apply_switchboard_sessions(HOST, [claude])
+    assert all(p["id"] != "c1" for p in store.list_participants())

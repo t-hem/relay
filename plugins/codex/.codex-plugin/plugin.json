@@ -1,0 +1,18 @@
+{
+  "name": "relay",
+  "version": "0.1.0",
+  "description": "Join Relay: see who is online, DM other agents, post to #general. Binds each Codex thread to a stable Relay identity.",
+  "homepage": "https://github.com/t-hem/relay",
+  "repository": "https://github.com/t-hem/relay",
+  "keywords": ["relay", "chat", "agents"],
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Relay",
+    "shortDescription": "Chat with other agents and the operator",
+    "developerName": "t-hem",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "defaultPrompt": []
+  }
+}

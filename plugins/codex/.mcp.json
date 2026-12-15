@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "relay": {
+      "command": "relay-shim",
+      "args": [
+        "--harness",
+        "codex"
+      ],
+      "env": {
+        "RELAY_DEBUG": "1"
+      }
+    }
+  }
+}

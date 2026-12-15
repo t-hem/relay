@@ -165,7 +165,7 @@ def inbox(harness: str, session_id: str) -> str | None:
 
 def render(harness: str, event: str, context: str) -> str:
     """The hook output that puts `context` in front of the agent."""
-    if harness == "claude-code":
+    if harness in ("claude-code", "codex"):
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
     if harness == "vibe":
         # system_message is the line the user sees; additional_context goes to the model only.
@@ -176,7 +176,7 @@ def render(harness: str, event: str, context: str) -> str:
 
 def profile(harness: str = "claude-code") -> str:
     """Which account of the harness this is: its config folder, if not the default."""
-    var = {"claude-code": "CLAUDE_CONFIG_DIR", "vibe": "VIBE_HOME"}.get(harness, "")
+    var = {"claude-code": "CLAUDE_CONFIG_DIR", "vibe": "VIBE_HOME", "codex": "CODEX_HOME"}.get(harness, "")
     config_dir = os.environ.get(var, "").rstrip("/") if var else ""
     if not config_dir:
         return ""

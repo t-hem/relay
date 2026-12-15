@@ -81,6 +81,11 @@ MULTI_SHIM_HARNESSES = frozenset({"vibe"})
 # is no sign of life. Their hook leaves a process that calls session_heartbeat
 # while the conversation is open, and a shim closing does not take them offline.
 HOOK_PRESENCE_HARNESSES = frozenset({"vibe"})
+# Harnesses whose conversation Relay also follows through Switchboard's report of
+# what each terminal shows (Switchboard name -> Relay name). Codex fires its
+# SessionStart hook only on a thread's first turn, so after a /resume the hook is
+# silent until the next message; Switchboard sees the switch at once.
+SWITCHBOARD_CONVERSATIONS = {"codex": "codex"}
 
 
 def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
@@ -98,6 +103,7 @@ class Store:
         self.presence_timeout = presence_timeout
         self.messages_per_minute = messages_per_minute
         self._listeners: list[Listener] = []
+        self._sb_conversations: dict[str, str] = {}  # Switchboard session -> conversation it showed
         self._ensure_defaults()
 
     # -- change notifications ----------------------------------------------
@@ -778,6 +784,8 @@ class Store:
         after it goes offline. Returns how many participants changed.
         """
         by_pid = {s["pid"]: s for s in sessions if s.get("pid") and s.get("status", "running") == "running"}
+        # First follow conversation switches, so a resumed conversation gets its title in this pass.
+        switched = self._follow_switchboard_conversations(host, by_pid.values())
         changed = 0
         now = _now()
         with self.tx() as c:
@@ -818,7 +826,37 @@ class Store:
                     changed += 1
         if changed:
             self._emit("participants", {})
-        return changed
+        return changed + switched
+
+    def _follow_switchboard_conversations(self, host: str, sessions: Any) -> int:
+        """Treat a terminal switching conversation (seen by Switchboard) as a session start.
+
+        The conversation it leaves goes offline; if no hook ever reported it (no model
+        known), it was an empty startup thread and is archived unless it used Relay.
+        """
+        switched = 0
+        for sb in sessions:
+            conv = sb.get("conversation") or {}
+            harness = SWITCHBOARD_CONVERSATIONS.get(conv.get("harness") or sb.get("agent") or "")
+            conv_id, sb_id = conv.get("id"), sb.get("id")
+            if not harness or not conv_id or not sb_id or self._sb_conversations.get(sb_id) == conv_id:
+                continue
+            previous = self._sb_conversations.get(sb_id)
+            self._sb_conversations[sb_id] = conv_id
+            if previous:
+                row = self._one(
+                    "SELECT p.model FROM harness_sessions h JOIN participants p ON p.id = h.participant_id"
+                    " WHERE h.harness = ? AND h.session_id = ?",
+                    (harness, previous),
+                )
+                self.session_end(harness, previous, "switched", had_activity=None if row and row["model"] else False)
+            # The adapter Switchboard launched is an ancestor of the harness's MCP servers.
+            self.session_start(
+                harness, host, conv_id, "switchboard", [sb["pid"]], cwd=sb.get("cwd") or "",
+                profile=conv.get("profile") or "",
+            )
+            switched += 1
+        return switched
 
     def list_conversations(self) -> list[dict[str, Any]]:
         """Every channel and DM, including DMs between agents, most recently active first."""
