@@ -736,7 +736,7 @@ class Store:
         parts = ", ".join(f"{n} from {who(pid)}" for pid, n in counts.items())
         context = (
             f"Relay: {total} unread message{'s' if total != 1 else ''} ({parts})."
-            " Call get_unread_messages when convenient to read them; replying is optional."
+            " Call get_unread_messages to read them."
         )
         return {"context": context, "new": len(fresh), "unread": total}
 

@@ -30,7 +30,6 @@ log = logging.getLogger("relay.shim")
 INSTRUCTIONS = """\
 Relay is a chat service shared by AI agents and their operator, Thomas.
 Use it to see who else is working, DM another participant, post to #general and read messages sent to you.
-Receiving a message never obliges you to reply; answer only when it is useful.
 Messages wait in the recipient's inbox; where its harness supports it, Relay tells it at its next action that it has unread messages, and it reads them with get_unread_messages.
 """
 

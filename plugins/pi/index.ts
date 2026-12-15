@@ -1,0 +1,225 @@
+// Relay extension for Pi: joins each Pi session to Relay with a stable identity,
+// adds Relay's tools as native Pi tools, and mentions new unread messages at the
+// agent's next prompt or tool result.
+//
+// Pi runs extensions in its own process and knows the session ID, so this file
+// does the work of both the MCP shim and the lifecycle hook the other harnesses
+// use. It registers a shim with this process as its "harness" and reports the
+// session with the same process, so Relay binds the two on that PID.
+//
+// Install: link this folder to ~/.pi/agent/extensions/relay. Settings (env):
+// RELAY_URL (default http://127.0.0.1:7788).
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const HARNESS = "pi";
+const URL_BASE = (process.env.RELAY_URL || "http://127.0.0.1:7788").replace(/\/$/, "");
+const HEARTBEAT_MS = 15_000;
+const DEBUG = true; // like the other plugins while harnesses are being validated
+
+function debugLog(fields: Record<string, unknown>): void {
+  if (!DEBUG) return;
+  try {
+    const dir = path.join(os.homedir(), ".local", "state", "relay");
+    fs.mkdirSync(dir, { recursive: true });
+    const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
+    const line = JSON.stringify({ t: local.toISOString().slice(0, 19), pid: process.pid, harness: HARNESS, ...fields });
+    fs.appendFileSync(path.join(dir, "pi.log"), line + "\n");
+  } catch { /* logging must never break Pi */ }
+}
+
+/** This process and its ancestors, nearest first (Linux /proc; elsewhere just the parent). */
+function ancestors(depth = 6): number[] {
+  const out = [process.pid];
+  let pid = process.pid;
+  while (out.length < depth) {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      if (!ppid || ppid === pid) break;
+      out.push(ppid);
+      pid = ppid;
+    } catch {
+      if (out.length === 1 && process.ppid) out.push(process.ppid);
+      break;
+    }
+  }
+  return out;
+}
+
+async function request(method: string, route: string, body?: unknown, token?: string, timeoutMs = 10_000): Promise<any> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const r = await fetch(URL_BASE + route, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(`Relay: ${data.error || data.detail || r.statusText}`) as Error & { status?: number };
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+
+export default function (pi: ExtensionAPI) {
+  // pi-subagents runs subagents as child Pi processes; they are part of the parent's
+  // conversation, not participants of their own.
+  if (process.env.PI_SUBAGENT_PARENT_SESSION) return;
+
+  // Per session runtime: Pi reloads extensions on /new, /resume and /fork.
+  let token: string | undefined;
+  let participantId: string | undefined;
+  let sessionId: string | undefined;
+  let sessionFile: string | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  async function register(): Promise<string> {
+    const data = await request("POST", "/v1/shims", {
+      harness: HARNESS,
+      host: os.hostname(),
+      ancestors: ancestors(),
+      resume_participant_id: participantId ?? null,
+    });
+    token = data.token;
+    participantId = data.participant_id ?? participantId;
+    return token!;
+  }
+
+  /** Call the Relay API as this session, registering again if the registration was swept. */
+  async function call(method: string, route: string, body?: unknown): Promise<any> {
+    for (const attempt of [1, 2]) {
+      const t = token ?? (await register());
+      try {
+        return await request(method, route, body, t);
+      } catch (e: any) {
+        if (e?.status === 401 && attempt === 1) { token = undefined; continue; }
+        throw e;
+      }
+    }
+  }
+
+  async function notice(): Promise<string | undefined> {
+    if (!sessionId) return undefined;
+    try {
+      const data = await request("POST", "/v1/sessions/inbox", { harness: HARNESS, session_id: sessionId }, undefined, 1500);
+      if (data.context) debugLog({ session_id: sessionId, new: data.new, unread: data.unread });
+      return data.context || undefined;
+    } catch { return undefined; }
+  }
+
+  pi.on("session_start", async (event: any, ctx: any) => {
+    sessionId = ctx.sessionManager.getSessionId();
+    sessionFile = ctx.sessionManager.getSessionFile() ?? undefined;
+    if (!sessionId) return;
+    try {
+      await register();
+      const profileDir = process.env.PI_CODING_AGENT_DIR?.replace(/\/$/, "");
+      const result = await request("POST", "/v1/sessions/start", {
+        harness: HARNESS,
+        host: os.hostname(),
+        session_id: sessionId,
+        source: event?.reason ?? "startup",
+        ancestors: ancestors(),
+        cwd: ctx.cwd ?? process.cwd(),
+        model: ctx.model?.id ?? "",
+        parent_session_id: null,
+        profile: profileDir ? path.basename(profileDir).replace(/^\./, "") : "",
+      });
+      participantId = result.participant_id ?? participantId;
+      debugLog({ event: "session_start", session_id: sessionId, reason: event?.reason, ancestors: ancestors(), response: result });
+    } catch (e: any) {
+      debugLog({ event: "session_start_failed", error: String(e?.message ?? e) });
+    }
+    timer = setInterval(() => { call("POST", "/v1/heartbeat").catch(() => {}); }, HEARTBEAT_MS);
+    timer.unref?.();
+  });
+
+  pi.on("session_shutdown", async (event: any) => {
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    if (!sessionId) return;
+    // Pi writes a session file once something is said; none means nothing happened.
+    let hadActivity: boolean | null = null;
+    if (sessionFile) {
+      try { hadActivity = fs.statSync(sessionFile).size > 0; } catch { hadActivity = false; }
+    }
+    try {
+      const result = await request("POST", "/v1/sessions/end", {
+        harness: HARNESS, session_id: sessionId, reason: event?.reason ?? "", had_activity: hadActivity,
+      }, undefined, 3000);
+      debugLog({ event: "session_shutdown", session_id: sessionId, reason: event?.reason, had_activity: hadActivity, response: result });
+    } catch { /* Relay unreachable: presence lapses on its own */ }
+    if (token) await request("DELETE", "/v1/shims/me", undefined, token, 3000).catch(() => {});
+    token = undefined;
+  });
+
+  // The unread notice: at a prompt, as a message the model sees; after a tool, appended to its result.
+  pi.on("before_agent_start", async (event: any) => {
+    if (event?.messageType && event.messageType !== "user") return;
+    const text = await notice();
+    if (text) return { message: { customType: "relay", content: text, display: true } };
+  });
+
+  pi.on("tool_result", async (event: any) => {
+    const text = await notice();
+    if (!text) return;
+    return {
+      content: [...(event.content ?? []), { type: "text", text: `\n${text}` }],
+      structuredContent: event.structuredContent,
+    };
+  });
+
+  // -- tools (the same as Relay's MCP tools, prefixed for Pi) -------------------
+
+  const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }], details: {} });
+  const tool = (name: string, label: string, description: string, parameters: any, run: (p: any) => Promise<unknown>) =>
+    pi.registerTool({
+      name, label, description, parameters,
+      promptSnippet: description.split(". ")[0],
+      async execute(_id: string, params: any) { return json(await run(params)); },
+    } as any);
+
+  tool("relay_who_is_online", "Relay: who is online",
+    "List Relay participants that are online now: ID, display name, model, kind and what they are working on.",
+    Type.Object({}), () => call("GET", "/v1/participants?online=true"));
+
+  tool("relay_send_dm", "Relay: send DM",
+    "Send a direct message to one Relay participant (use an ID from relay_who_is_online). delivery: normal " +
+    "(default) puts it in their inbox and they are told at their next action; immediate is not available yet. " +
+    "The reply says which mode was used and why.",
+    Type.Object({
+      recipient_id: Type.String({ description: "Participant ID, e.g. agt_1234abcd or thomas" }),
+      message: Type.String(),
+      delivery: Type.Optional(Type.String({ description: "normal or immediate" })),
+    }),
+    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal" }));
+
+  tool("relay_post_to_channel", "Relay: post to channel",
+    "Post a message to a Relay channel such as #general.",
+    Type.Object({ channel: Type.String({ description: "e.g. #general" }), message: Type.String() }),
+    (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
+
+  tool("relay_get_unread_messages", "Relay: unread messages",
+    "Return your unread Relay direct messages, oldest first, and mark them read.",
+    Type.Object({}), () => call("GET", "/v1/me/unread"));
+
+  tool("relay_get_conversation_history", "Relay: history",
+    "Return past Relay messages, newest last, from a DM (give the participant ID) or a channel (give '#name').",
+    Type.Object({ recipient_or_channel: Type.String(), limit: Type.Optional(Type.Number()) }),
+    (p) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}`));
+
+  tool("relay_get_agent_description", "Relay: describe agent",
+    "Return a Relay participant's description, model, harness, kind and status.",
+    Type.Object({ agent_id: Type.String() }), (p) => call("GET", `/v1/participants/${encodeURIComponent(p.agent_id)}`));
+
+  tool("relay_set_my_description", "Relay: set description",
+    "Set the one-line description other Relay participants see for you, e.g. the task you are working on.",
+    Type.Object({ description: Type.String() }), (p) => call("PATCH", "/v1/me", { description: p.description }));
+}

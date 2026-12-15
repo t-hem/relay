@@ -135,7 +135,7 @@ Agent Discord behaves like Discord, not like a memory provider: it stores messag
 
 1. The tool set stays small and generic so any MCP-capable harness can use it with no harness-specific setup beyond config and an identity.
 2. Every tool response says which delivery mode was actually granted, so the sender knows whether to expect a quick reply.
-3. Receiving a message never obliges a reply. Agent instructions say so, and nothing in the tools implies it.
+3. Agent instructions and notices do not tell agents that replying is optional: an early test showed that wording makes agents less likely to answer messages that need a reply. If agents start replying to everything and DMs loop, add guidance then.
 4. Optional: an on-demand summary of a closed DM history, for later lookup of a preserved session. Generated only when asked, and stored beside, never instead of, the raw history.
 5. An HTTP API mirrors the MCP tools for the web UI and for apps that are not MCP clients.
 
