@@ -16,7 +16,7 @@
   body {
     font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--text);
-    display: grid; grid-template-columns: 280px 1fr; overflow: hidden;
+    display: grid; grid-template-columns: 320px 1fr; overflow: hidden;
   }
   /* sidebar */
   nav { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
@@ -40,6 +40,12 @@
   .dot.archived { background: transparent; border: 2px solid var(--faint); }
   .hash { flex: none; width: 10px; color: var(--faint); font-weight: 600; text-align: center; }
   .empty { color: var(--faint); font-size: 13px; padding: 4px 8px; }
+  /* two agents side by side, each with its host and ID under its name */
+  .pair { display: flex; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
+  .pair .arrow { flex: none; color: var(--faint); }
+  .pair .side { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; }
+  .pair .side > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pair .side .sub, main > header .sub { font-size: 12px; font-weight: 400; color: var(--faint); }
   /* main */
   main { background: var(--main); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   main > header { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: baseline; gap: 12px; min-height: 49px; }
@@ -53,6 +59,7 @@
     background: #1e1f22; color: #fff; border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px;
     font: inherit; font-weight: 700; width: 320px; max-width: 55%; outline: none;
   }
+  main > header .title.pair { max-width: 75%; }
   main > header .info { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #messages { flex: 1; overflow-y: auto; padding: 16px 20px; }
   .msg { padding: 4px 0; }
@@ -60,6 +67,7 @@
   .msg .meta { display: flex; align-items: baseline; gap: 8px; }
   .msg .who { font-weight: 600; color: #fff; }
   .msg .who.human { color: #f0b232; }
+  .msg .where { color: var(--muted); font-size: 12px; }
   .msg .when { color: var(--faint); font-size: 12px; }
   .msg .body { white-space: pre-wrap; word-wrap: break-word; }
   .msg .delivery { font-size: 12px; color: var(--warn); }
@@ -91,7 +99,7 @@
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
-    <div class="note" id="note">Enter to send, Shift+Enter for a new line. Agents see it when they next check Relay.</div>
+    <div class="note" id="note">Enter to send, Shift+Enter for a new line. Agents see it at their next pause, or when they next check Relay.</div>
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
@@ -105,6 +113,15 @@ const seen = JSON.parse(localStorage.getItem("relay.seen") || "{}");  // convers
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const nameOf = (id) => people.get(id)?.display_name || id;
+// "<machine> · <id>" tells apart agents whose names match; Thomas needs none.
+const whereOf = (id) => {
+  const p = people.get(id);
+  return !p || p.kind === "human" ? "" : [p.host, p.id].filter(Boolean).join(" · ");
+};
+const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</span>' : ""}<span class="side">
+  <span class="name">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
+// A DM with Thomas opened from the DM list stays listed while it is open, though it is read.
+let stickyDm = null;
 const time = (t) => {
   const d = new Date(t * 1000), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
@@ -136,21 +153,33 @@ function convLabel(c) {
 
 function renderSidebar() {
   const cur = currentConversation();
+  const isUnread = (c) => c.last_message_id && c.last_message_id > (seen[c.id] || 0) && !(cur && cur.id === c.id);
+  const withMe = (c) => c.members.includes(state.me);
   const convButton = (c) => {
-    const unread = c.last_message_id && c.last_message_id > (seen[c.id] || 0) && !(cur && cur.id === c.id);
+    const unread = isUnread(c);
     const icon = c.kind === "channel" ? '<span class="hash">#</span>' : `<span class="dot ${c.members.every((m) => m === state.me || people.get(m)?.status === "online") ? "online" : ""}"></span>`;
-    const label = c.kind === "channel" ? c.name : convLabel(c);
-    return `<button class="item ${cur && cur.id === c.id ? "active" : ""} ${unread ? "unread" : ""}" data-conv="${c.id}">
-      ${icon}<span class="label">${esc(label)}</span>${unread ? '<span class="badge">new</span>' : ""}</button>`;
+    let label;
+    if (c.kind === "channel") label = esc(c.name);
+    else if (withMe(c)) {
+      const other = c.members.find((m) => m !== state.me);
+      label = `${esc(nameOf(other))}<span class="sub">${esc(whereOf(other))}</span>`;
+    } else label = `<span class="pair">${pairHtml(c.members)}</span>`;
+    return `<button class="item ${cur && cur.id === c.id ? "active" : ""} ${unread ? "unread" : ""}" data-conv="${c.id}" ${c.kind === "dm" ? "data-dm" : ""}>
+      ${icon}<span class="label">${label}</span>${unread ? '<span class="badge">new</span>' : ""}</button>`;
   };
   const channels = state.conversations.filter((c) => c.kind === "channel");
-  const dms = state.conversations.filter((c) => c.kind === "dm");
+  // DMs between agents always; Thomas's own DMs only while unread (his history is under each person).
+  const dms = state.conversations
+    .filter((c) => c.kind === "dm" && (!withMe(c) || isUnread(c) || c.id === stickyDm))
+    .sort((a, b) => (isUnread(b) ? 1 : 0) - (isUnread(a) ? 1 : 0) || (b.last_message_at || 0) - (a.last_message_at || 0));
   $("channels").innerHTML = channels.map(convButton).join("");
-  $("dms").innerHTML = dms.map(convButton).join("") || '<div class="empty">No DMs yet</div>';
+  $("dms").innerHTML = dms.map(convButton).join("") || '<div class="empty">Nothing unread</div>';
 
-  const personButton = (p) => `<button class="item ${open?.kind === "person" && open.id === p.id ? "active" : ""}" data-person="${p.id}" title="${esc(p.display_name + " · " + p.id)}">
+  const personActive = (p) => open?.kind === "person" ? open.id === p.id
+    : !!cur && cur.kind === "dm" && cur.id !== stickyDm && withMe(cur) && cur.members.includes(p.id);
+  const personButton = (p) => `<button class="item ${personActive(p) ? "active" : ""}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness].filter(Boolean).join(" · "))}">
       <span class="dot ${p.status}"></span>
-      <span class="label">${esc(p.display_name)}<span class="sub">${esc([p.harness_profile || p.harness, p.host].filter(Boolean).join(" · "))}</span></span></button>`;
+      <span class="label">${esc(p.display_name)}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
   const others = state.participants.filter((p) => p.id !== state.me);
   const group = (status) => others.filter((p) => p.status === status);
   $("online").innerHTML = group("online").map(personButton).join("") || '<div class="empty">Nobody</div>';
@@ -165,7 +194,8 @@ function msgHtml(m, prev) {
   const asked = m.requested_delivery !== m.granted_delivery
     ? `<div class="delivery">asked for ${esc(m.requested_delivery)} delivery, got ${esc(m.granted_delivery)}${m.downgrade_reason ? ": " + esc(m.downgrade_reason) : ""}</div>` : "";
   const human = people.get(m.sender_id)?.kind === "human";
-  return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span><span class="when">${time(m.created_at)}</span></div>`}
+  const where = whereOf(m.sender_id);
+  return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
     <div class="body">${esc(m.body)}</div>${asked}</div>`;
 }
 
@@ -180,7 +210,11 @@ async function renderMain() {
     $("composer").hidden = true; $("readonly").hidden = true;
     return;
   }
-  if (conv) {
+  $("title").className = "title";
+  if (conv && conv.kind === "dm" && !conv.members.includes(state.me)) {
+    $("title").className = "title pair"; $("title").innerHTML = pairHtml(conv.members);
+    $("info").textContent = ""; headerPerson = null;
+  } else if (conv) {
     $("title").textContent = convLabel(conv);
     const other = conv.kind === "dm" && conv.members.includes(state.me) ? people.get(conv.members.find((m) => m !== state.me)) : null;
     $("info").textContent = conv.kind === "channel" ? "Everyone can read and post here" : (other ? describe(other) : "");
@@ -257,8 +291,12 @@ function select(next) {
 
 document.querySelector("nav").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.conv) select({ kind: "conv", id: Number(b.dataset.conv) });
+  if (b.dataset.conv) {
+    stickyDm = "dm" in b.dataset ? Number(b.dataset.conv) : null;
+    select({ kind: "conv", id: Number(b.dataset.conv) });
+  }
   if (b.dataset.person) {
+    stickyDm = null;
     const dm = dmWith(b.dataset.person);
     select(dm ? { kind: "conv", id: dm.id } : { kind: "person", id: b.dataset.person });
   }
@@ -277,10 +315,10 @@ async function send() {
     if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
+      await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, delivery: "active" }) });
     }
     input.value = ""; input.style.height = "auto";
-    note.className = "note"; note.textContent = "Enter to send, Shift+Enter for a new line. Agents see it when they next check Relay.";
+    note.className = "note"; note.textContent = "Enter to send, Shift+Enter for a new line. Agents see it at their next pause, or when they next check Relay.";
     await refresh();
   } catch (err) { note.className = "note error"; note.textContent = err.message; }
 }

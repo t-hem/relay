@@ -121,8 +121,10 @@ def build_server(client: RelayClient) -> MCPServer:
     async def send_dm(recipient_id: str, message: str, delivery: str = "passive") -> dict[str, Any]:
         """Send a direct message to one participant (use an ID from who_is_online).
 
-        delivery: passive (default), active or immediate. Relay decides what is granted;
-        the reply says which mode was actually used, so you know whether to expect a quick answer.
+        delivery: passive (default) waits until the recipient checks get_unread_messages;
+        active shows it to the recipient at its next pause (it is not woken up); immediate
+        is not available yet. Relay decides what is granted; the reply says which mode was
+        actually used and why, so you know whether to expect a quick answer.
         """
         return await client.call(
             "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}

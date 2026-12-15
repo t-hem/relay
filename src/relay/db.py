@@ -117,6 +117,10 @@ class Database:
             "sb_title_user": "TEXT",
             "sb_title_external": "TEXT",
             "sb_title_harness": "TEXT",
+            # Proactive modes the harness plugin can deliver, e.g. "active"; passive always works.
+            "delivery_modes": "TEXT NOT NULL DEFAULT ''",
+            # Highest unread message already mentioned in a passive notice.
+            "notified_message_id": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves

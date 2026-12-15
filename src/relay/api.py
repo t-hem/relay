@@ -33,6 +33,12 @@ class SessionStart(BaseModel):
     model: str = ""
     parent_session_id: str | None = None
     profile: str = ""
+    delivery_modes: list[str] = []
+
+
+class SessionRef(BaseModel):
+    harness: str
+    session_id: str
 
 
 class SessionEnd(BaseModel):
@@ -158,6 +164,10 @@ def create_app(
     @app.post("/v1/sessions/end")
     def session_end(body: SessionEnd) -> dict[str, Any]:
         return store.session_end(body.harness, body.session_id, body.reason, body.had_activity)
+
+    @app.post("/v1/sessions/inbox")
+    def session_inbox(body: SessionRef) -> dict[str, Any]:
+        return store.inbox_notice(body.harness, body.session_id)
 
     @app.post("/v1/apps")
     def register_app(body: AppRegistration) -> dict[str, Any]:

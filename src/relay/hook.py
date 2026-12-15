@@ -1,9 +1,13 @@
-"""Harness lifecycle hook: reports session start and end to the Relay service.
+"""Harness hook: reports session start and end to Relay, and shows new messages.
 
-Reads the harness's hook JSON on stdin. Always exits 0 and prints nothing, so a
-missing or broken Relay never disturbs the harness.
+Reads the harness's hook JSON on stdin and always exits 0, so a missing or
+broken Relay never disturbs the harness. On session start and at pauses
+(a prompt submitted, a tool finished) it prints any Relay messages for the
+agent in the harness's context format, and nothing otherwise.
 
-    relay-hook --harness claude-code
+    relay-hook --harness claude-code [--delivery active]
+
+Runs after every tool call, so it sticks to the standard library on that path.
 """
 
 from __future__ import annotations
@@ -12,30 +16,46 @@ import argparse
 import json
 import os
 import sys
+import urllib.request
 
-import httpx
+from . import config
 
-from . import config, procs
+START_EVENTS = ("SessionStart", "session_start")
+END_EVENTS = ("SessionEnd", "session_end")
+PAUSE_EVENTS = ("UserPromptSubmit", "PostToolUse")
 
 
-def report(harness: str, payload: dict) -> None:
+def post(path: str, body: dict, timeout: float) -> dict:
+    req = urllib.request.Request(
+        config.service_url() + path,
+        data=json.dumps(body).encode(),
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
+    """Tell Relay about the event; return context to show the agent, if any."""
     event = payload.get("hook_event_name", "")
     session_id = payload.get("session_id")
     if not session_id:
-        return
-    url = config.service_url()
-    procs.debug_log(
-        "hook",
-        harness=harness,
-        event=event,
-        session_id=session_id,
-        source=payload.get("source"),
-        model=payload.get("model"),
-        claude_pid=os.environ.get("CLAUDE_PID"),
-        ancestors=procs.ancestors(),
-        payload_keys=sorted(payload),
-    )
-    if event in ("SessionStart", "session_start"):
+        return None
+    if event in START_EVENTS:
+        from . import procs  # psutil: only needed here
+
+        procs.debug_log(
+            "hook",
+            harness=harness,
+            event=event,
+            session_id=session_id,
+            source=payload.get("source"),
+            model=payload.get("model"),
+            claude_pid=os.environ.get("CLAUDE_PID"),
+            ancestors=procs.ancestors(),
+            payload_keys=sorted(payload),
+        )
         model = payload.get("model") or ""
         if isinstance(model, dict):  # some harnesses send {"id": ..., "display_name": ...}
             model = model.get("display_name") or model.get("id") or ""
@@ -49,18 +69,42 @@ def report(harness: str, payload: dict) -> None:
             "model": model,
             "parent_session_id": payload.get("parent_session_id"),
             "profile": profile(),
+            "delivery_modes": delivery,
         }
-        r = httpx.post(f"{url}/v1/sessions/start", json=body, timeout=3)
-        procs.debug_log("hook", response=r.status_code, body=r.text[:300])
-    elif event in ("SessionEnd", "session_end"):
+        procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
+        return inbox(harness, session_id)
+    if event in END_EVENTS:
+        from . import procs
+
         body = {
             "harness": harness,
             "session_id": session_id,
             "reason": payload.get("reason", ""),
             "had_activity": had_activity(payload),
         }
-        r = httpx.post(f"{url}/v1/sessions/end", json=body, timeout=3)
-        procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"], body=r.text[:300])
+        procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"],
+                        response=post("/v1/sessions/end", body, timeout=3))
+        return None
+    if event in PAUSE_EVENTS:
+        return inbox(harness, session_id)
+    return None
+
+
+def inbox(harness: str, session_id: str) -> str | None:
+    result = post("/v1/sessions/inbox", {"harness": harness, "session_id": session_id}, timeout=1.5)
+    if result.get("context") and os.environ.get("RELAY_DEBUG"):
+        from . import procs
+
+        procs.debug_log("hook", session_id=session_id, shown_active=result.get("active"),
+                        noticed_passive=result.get("passive"))
+    return result.get("context")
+
+
+def render(harness: str, event: str, context: str) -> str:
+    """The hook output that puts `context` in front of the agent."""
+    if harness == "claude-code":
+        return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
+    return context
 
 
 def profile() -> str:
@@ -89,9 +133,14 @@ def had_activity(payload: dict) -> bool | None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--harness", required=True)
+    parser.add_argument("--delivery", action="append", default=[],
+                        help="a proactive mode this plugin delivers, e.g. active (repeatable)")
     args = parser.parse_args()
     try:
-        report(args.harness, json.load(sys.stdin))
+        payload = json.load(sys.stdin)
+        context = report(args.harness, payload, args.delivery)
+        if context:
+            print(render(args.harness, payload.get("hook_event_name", ""), context))
     except Exception as e:  # never break the harness
         print(f"relay-hook: {e}", file=sys.stderr)
     sys.exit(0)

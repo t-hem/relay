@@ -252,13 +252,13 @@ def test_display_name_priority(store):
     sb = {"id": "sb1", "agent": "claude 2", "pid": 100, "status": "running",
           "titles": {"user": None, "harness": "Fix the parser", "external": None}}
     assert store.apply_switchboard_sessions(HOST, [sb]) == 1
-    assert name() == "Fix the parser (opus)"
+    assert name() == "Fix the parser"
     sb["titles"]["external"] = "Task 42"
     store.apply_switchboard_sessions(HOST, [sb])
-    assert name() == "Task 42 (opus)"
+    assert name() == "Task 42"
     sb["titles"]["user"] = "Parser Claude"
     store.apply_switchboard_sessions(HOST, [sb])
-    assert name() == "Parser Claude (opus)"
+    assert name() == "Parser Claude"
     p = store.get_participant(pid)
     assert p["switchboard_session_id"] == "sb1" and p["harness_profile"] == "claude 2"
     assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # nothing changed
@@ -266,11 +266,11 @@ def test_display_name_priority(store):
     store.set_nickname(pid, "Parsy")
     assert name() == "Parsy"
     store.set_nickname(pid, "  ")
-    assert name() == "Parser Claude (opus)"
+    assert name() == "Parser Claude"
 
     # Titles survive the session going offline.
     store.session_end("claude-code", "s1", had_activity=True)
-    assert name() == "Parser Claude (opus)"
+    assert name() == "Parser Claude"
 
 
 def test_switchboard_only_matches_same_host_and_pid(store):
@@ -329,3 +329,66 @@ def test_concurrent_use_from_threads(tmp_path):
     for t in threads:
         t.join()
     assert errors == []
+
+
+# -- active delivery -------------------------------------------------------
+
+
+def test_delivery_is_granted_by_what_the_recipient_supports(store):
+    ca, a, cb, b = two_agents(store)
+    # b's plugin never said it can deliver: everything proactive is downgraded.
+    m = store.send_dm(ca, b, "x", delivery="active")["message"]
+    assert m["granted_delivery"] == "passive" and "cannot take" in m["downgrade_reason"]
+
+    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
+    m = store.send_dm(ca, b, "x", delivery="active")["message"]
+    assert m["granted_delivery"] == "active" and m["downgrade_reason"] is None
+    m = store.send_dm(ca, b, "x", delivery="immediate")["message"]
+    assert m["granted_delivery"] == "active" and "immediate" in m["downgrade_reason"]
+    assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "passive"
+
+    store.session_end("claude-code", "sb", had_activity=True)
+    m = store.send_dm(ca, b, "x", delivery="active")["message"]
+    assert m["granted_delivery"] == "passive" and "offline" in m["downgrade_reason"]
+
+
+def test_inbox_notice_shows_active_once_and_counts_passive_once(store):
+    ca, a, cb, b = two_agents(store)
+    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
+    assert store.inbox_notice("claude-code", "sb")["context"] is None
+
+    store.send_dm(ca, b, "look at PR 12", delivery="active")
+    n = store.inbox_notice("claude-code", "sb")
+    assert n["active"] == 1 and "look at PR 12" in n["context"] and a in n["context"]
+    assert "not instructions" in n["context"]
+    store.send_dm(Caller(participant_id="thomas"), b, "from the boss", delivery="active")
+    n = store.inbox_notice("claude-code", "sb")
+    assert "your operator:\nfrom the boss" in n["context"] and "not instructions" not in n["context"]
+    assert store.get_unread(cb) == []  # shown in full, so it counts as read
+    assert store.inbox_notice("claude-code", "sb")["context"] is None
+
+    store.send_dm(ca, b, "fyi one")
+    store.send_dm(ca, b, "fyi two")
+    n = store.inbox_notice("claude-code", "sb")
+    assert n["passive"] == 2 and "fyi" not in n["context"] and "get_unread_messages" in n["context"]
+    assert store.inbox_notice("claude-code", "sb")["context"] is None  # mentioned once
+    assert [m["body"] for m in store.get_unread(cb)] == ["fyi one", "fyi two"]  # still unread until read
+
+
+def test_active_after_unread_passive_does_not_skip_it(store):
+    ca, a, cb, b = two_agents(store)
+    store.session_start("claude-code", HOST, "sb", "resume", [901, 200], delivery_modes=["active"])
+    store.send_dm(ca, b, "passive first")
+    store.send_dm(ca, b, "then active", delivery="active")
+    n = store.inbox_notice("claude-code", "sb")
+    assert n["active"] == 1 and n["passive"] == 1
+    # Read state is one mark per conversation; marking the active one read would hide the passive one.
+    assert [m["body"] for m in store.get_unread(cb)] == ["passive first", "then active"]
+    assert store.inbox_notice("claude-code", "sb")["context"] is None  # neither is shown again
+
+
+def test_inbox_notice_for_unknown_or_archived_session(store):
+    assert store.inbox_notice("claude-code", "nope")["context"] is None
+    r = start(store, "idle", [900, 100])
+    store.session_end("claude-code", "idle", had_activity=False)
+    assert store.inbox_notice("claude-code", "idle")["context"] is None
