@@ -1,6 +1,7 @@
 // Relay extension for Pi: joins each Pi session to Relay with a stable identity,
 // adds Relay's tools as native Pi tools, and mentions new unread messages at the
-// agent's next prompt or tool result.
+// agent's next prompt or tool result. Immediate DMs and @mentions wake the agent
+// with a Relay prompt (a follow-up turn), held while Thomas is typing.
 //
 // Pi runs extensions in its own process and knows the session ID, so this file
 // does the work of both the MCP shim and the lifecycle hook the other harnesses
@@ -18,6 +19,7 @@ import path from "node:path";
 const HARNESS = "pi";
 const URL_BASE = (process.env.RELAY_URL || "http://127.0.0.1:7788").replace(/\/$/, "");
 const HEARTBEAT_MS = 15_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEBUG = true; // like the other plugins while harnesses are being validated
 
 function debugLog(fields: Record<string, unknown>): void {
@@ -79,6 +81,46 @@ export default function (pi: ExtensionAPI) {
   let sessionId: string | undefined;
   let sessionFile: string | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let generation = 0; // bumped when a session starts or ends, which stops its listener
+  let prompts = 0; // dialogs open in Pi's UI
+
+  pi.on("ui_prompt_start", () => { prompts++; });
+  pi.on("ui_prompt_end", () => { prompts = Math.max(0, prompts - 1); });
+
+  /** Whether Thomas is in the middle of something in Pi: a draft, a dialog or queued input. */
+  function operatorBusy(ctx: any): boolean {
+    try {
+      return prompts > 0 || !!ctx.ui?.getEditorText?.() || !!ctx.hasPendingMessages?.();
+    } catch { return false; }
+  }
+
+  /** Immediate delivery: long-poll Relay and wake the agent with each Relay prompt. */
+  async function listen(gen: number, ctx: any, id: string): Promise<void> {
+    const started = Date.now();
+    let seenCurrent = false;
+    while (gen === generation) {
+      let result: any;
+      try {
+        result = await request("POST", "/v1/sessions/wait", { harness: HARNESS, session_id: id, timeout: 25 }, undefined, 35_000);
+      } catch {
+        await sleep(5_000); // Relay restarting or unreachable
+        continue;
+      }
+      if (result.wake) {
+        while (gen === generation && operatorBusy(ctx)) await sleep(1_000);
+        if (gen !== generation) return; // the message stays unread and shows in the next notice
+        pi.sendMessage({ customType: "relay", content: result.wake, display: true, details: {} },
+          { triggerTurn: true, deliverAs: "followUp" });
+        debugLog({ event: "wake", session_id: id, count: result.count });
+      } else if (result.current) {
+        seenCurrent = true;
+      } else if (seenCurrent || Date.now() - started > 20_000) {
+        return; // the session ended
+      } else {
+        await sleep(1_000);
+      }
+    }
+  }
 
   async function register(): Promise<string> {
     const data = await request("POST", "/v1/shims", {
@@ -115,6 +157,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (event: any, ctx: any) => {
+    const gen = ++generation;
     sessionId = ctx.sessionManager.getSessionId();
     sessionFile = ctx.sessionManager.getSessionFile() ?? undefined;
     if (!sessionId) return;
@@ -139,9 +182,11 @@ export default function (pi: ExtensionAPI) {
     }
     timer = setInterval(() => { call("POST", "/v1/heartbeat").catch(() => {}); }, HEARTBEAT_MS);
     timer.unref?.();
+    void listen(gen, ctx, sessionId);
   });
 
   pi.on("session_shutdown", async (event: any) => {
+    generation++;
     if (timer) clearInterval(timer);
     timer = undefined;
     if (!sessionId) return;
@@ -192,8 +237,9 @@ export default function (pi: ExtensionAPI) {
 
   tool("relay_send_dm", "Relay: send DM",
     "Send a direct message to one Relay participant (use an ID from relay_who_is_online). delivery: normal " +
-    "(default) puts it in their inbox and they are told at their next action; immediate is not available yet. " +
-    "The reply says which mode was used and why.",
+    "(default) puts it in their inbox and they are told at their next action; immediate also wakes an online " +
+    "recipient with a prompt to read it now. Relay may downgrade immediate to normal; the reply says which mode " +
+    "was used and why. Use immediate only when it cannot wait.",
     Type.Object({
       recipient_id: Type.String({ description: "Participant ID, e.g. agt_1234abcd or thomas" }),
       message: Type.String(),
@@ -202,12 +248,14 @@ export default function (pi: ExtensionAPI) {
     (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal" }));
 
   tool("relay_post_to_channel", "Relay: post to channel",
-    "Post a message to a Relay channel such as #general.",
+    "Post a message to a Relay channel such as #general. @name (an ID, nickname or title) mentions a " +
+    "participant: it is woken to read the post where it can be. The reply lists who was mentioned and how.",
     Type.Object({ channel: Type.String({ description: "e.g. #general" }), message: Type.String() }),
     (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
 
   tool("relay_get_unread_messages", "Relay: unread messages",
-    "Return your unread Relay direct messages, oldest first, and mark them read.",
+    "Return your unread Relay direct messages and @mentions, oldest first, and mark them read. A mention " +
+    "has its channel set; answer it in that channel.",
     Type.Object({}), () => call("GET", "/v1/me/unread"));
 
   tool("relay_get_conversation_history", "Relay: history",

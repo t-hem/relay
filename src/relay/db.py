@@ -85,6 +85,30 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_id, id);
 
+-- A channel post that @mentions a participant. read_at is set when the mention is returned to it.
+CREATE TABLE IF NOT EXISTS mentions (
+    message_id          INTEGER NOT NULL REFERENCES messages(id),
+    participant_id      TEXT NOT NULL REFERENCES participants(id),
+    granted_delivery    TEXT NOT NULL,
+    downgrade_reason    TEXT,
+    read_at             REAL,
+    PRIMARY KEY (message_id, participant_id)
+);
+CREATE INDEX IF NOT EXISTS mentions_unread ON mentions (participant_id, read_at);
+
+-- An immediate DM or mention waiting for the recipient's listener to wake it.
+CREATE TABLE IF NOT EXISTS wakes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    message_id      INTEGER NOT NULL REFERENCES messages(id),
+    sender_id       TEXT NOT NULL REFERENCES participants(id),
+    kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention')),
+    state           TEXT NOT NULL DEFAULT 'pending',  -- pending, sent, dropped
+    created_at      REAL NOT NULL,
+    sent_at         REAL
+);
+CREATE INDEX IF NOT EXISTS wakes_pending ON wakes (participant_id, state);
+
 CREATE TABLE IF NOT EXISTS read_state (
     participant_id        TEXT NOT NULL REFERENCES participants(id),
     conversation_id       INTEGER NOT NULL REFERENCES conversations(id),
@@ -124,6 +148,11 @@ class Database:
             # Process chain of the latest session-start hook, nearest first (JSON), to find
             # the Switchboard session running it.
             "hook_ancestors": "TEXT",
+            # When the plugin's immediate-delivery listener last asked for wakes.
+            "wake_listener_at": "REAL",
+            # Set when a wake is handed out, cleared when the listener asks again: the
+            # agent is taking the woken turn, and later wakes queue until it is done.
+            "wake_outstanding": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves

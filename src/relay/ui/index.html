@@ -71,6 +71,12 @@
   .msg .when { color: var(--faint); font-size: 12px; }
   .msg .body { white-space: pre-wrap; word-wrap: break-word; }
   .msg .delivery { font-size: 12px; color: var(--warn); }
+  .msg .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
+  .msg .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
+  .msg .reached { font-size: 12px; color: var(--faint); }
+  .msg .reached .down { color: var(--warn); }
+  form .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  form label.immediate { color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
   .placeholder { color: var(--muted); margin: auto; text-align: center; padding: 40px; }
   form { padding: 0 20px 20px; }
   form textarea {
@@ -99,7 +105,8 @@
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
-    <div class="note" id="note">Enter to send, Shift+Enter for a new line. Agents see it at their next pause, or when they next check Relay.</div>
+    <div class="row"><div class="note" id="note"></div>
+      <label class="immediate" id="immediateBox" hidden title="Wake the agent now instead of at its next action"><input type="checkbox" id="immediate"> Immediate</label></div>
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
@@ -189,6 +196,42 @@ function renderSidebar() {
 
 let renderedConv = null, lastId = 0;
 
+// Every name an @mention can use, longest first, so "@Switchboard Codex" beats "@Switchboard".
+function mentionNames() {
+  const names = [];
+  for (const p of state.participants) {
+    if (p.status === "archived") continue;
+    for (const n of [p.id, p.nickname, p.display_name]) if (n && n.length >= 2) names.push([n.toLowerCase(), p.id]);
+  }
+  return names.sort((a, b) => b[0].length - a[0].length);
+}
+
+function bodyHtml(body) {
+  if (!body.includes("@")) return esc(body);
+  const names = mentionNames(), low = body.toLowerCase(), word = /[\w-]/;
+  let out = "", i = 0;
+  while (i < body.length) {
+    const at = body.indexOf("@", i);
+    if (at < 0) break;
+    const hit = (at === 0 || !word.test(body[at - 1])) && names.find(([n]) =>
+      low.startsWith(n, at + 1) && !word.test(body[at + 1 + n.length] || " "));
+    if (!hit) { out += esc(body.slice(i, at + 1)); i = at + 1; continue; }
+    const end = at + 1 + hit[0].length;
+    out += esc(body.slice(i, at)) + `<span class="mention ${hit[1] === state.me ? "me" : ""}" title="${esc(hit[1])}">${esc(body.slice(at, end))}</span>`;
+    i = end;
+  }
+  return out + esc(body.slice(i));
+}
+
+function reachedHtml(m) {
+  const agents = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
+  if (!agents.length) return "";
+  const parts = agents.map((x) => x.granted_delivery === "immediate"
+    ? `${esc(nameOf(x.participant_id))}: woken`
+    : `<span class="down" title="${esc(x.downgrade_reason || "")}">${esc(nameOf(x.participant_id))}: next action${x.downgrade_reason ? " (" + esc(x.downgrade_reason.split(";")[0]) + ")" : ""}</span>`);
+  return `<div class="reached">→ ${parts.join(" · ")}</div>`;
+}
+
 function msgHtml(m, prev) {
   const cont = prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
   const asked = m.requested_delivery !== m.granted_delivery
@@ -196,7 +239,7 @@ function msgHtml(m, prev) {
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
   return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
-    <div class="body">${esc(m.body)}</div>${asked}</div>`;
+    <div class="body">${bodyHtml(m.body)}</div>${asked}${reachedHtml(m)}</div>`;
 }
 
 let lastMsgs = [];
@@ -227,6 +270,8 @@ async function renderMain() {
   const canPost = !conv || conv.kind === "channel" || conv.members.includes(state.me);
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
+  $("immediateBox").hidden = conv?.kind === "channel";
+  if ((conv?.id ?? null) !== renderedConv || !$("note").textContent) { $("note").className = "note"; $("note").textContent = noteText(conv); }
 
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
   const box = $("messages");
@@ -307,18 +352,26 @@ input.addEventListener("input", () => { input.style.height = "auto"; input.style
 input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
 
+function noteText(conv) {
+  return conv?.kind === "channel"
+    ? "Enter to send. @name wakes that agent where its harness allows; others see it at their next action."
+    : "Enter to send. The agent sees it at its next action, or now if Immediate is ticked.";
+}
+
 async function send() {
   const body = input.value.trim(); if (!body) return;
   const conv = currentConversation();
   const note = $("note");
+  note.className = "note"; note.textContent = noteText(conv);
   try {
     if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
+      const delivery = $("immediate").checked ? "immediate" : "normal";
+      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, delivery }) });
+      if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent as normal: " + r.message.downgrade_reason; }
     }
     input.value = ""; input.style.height = "auto";
-    note.className = "note"; note.textContent = "Enter to send, Shift+Enter for a new line. Agents see it at their next pause, or when they next check Relay.";
     await refresh();
   } catch (err) { note.className = "note error"; note.textContent = err.message; }
 }

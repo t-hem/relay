@@ -6,6 +6,7 @@ broken Relay never disturbs the harness. On session start and at pauses
 Relay messages in the harness's context format, and nothing otherwise.
 
     relay-hook --harness claude-code [--delivery immediate]
+    relay-hook --harness claude-code --listen   # immediate delivery (Claude Code asyncRewake)
 
 Runs after every tool call, so it sticks to the standard library on that path.
 """
@@ -154,6 +155,60 @@ def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
         time.sleep(interval)
 
 
+def listen(harness: str, payload: dict) -> int:
+    """Immediate-delivery listener, run as a Claude Code `asyncRewake` hook on SessionStart
+    and Stop. Long-polls Relay and, when an immediate DM or mention arrives, exits 2 with
+    the Relay prompt on stderr, which wakes the conversation with it (or queues it behind
+    the current turn). The next Stop starts a new listener. One per conversation: a
+    second one exits at once.
+    """
+    import fcntl
+    from pathlib import Path
+
+    session_id = payload.get("session_id")
+    if not session_id or payload.get("agent_id"):  # subagents share the parent's conversation
+        return 0
+    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "relay"
+    state.mkdir(parents=True, exist_ok=True)
+    lock_path = state / f"listen-{harness}-{session_id}.lock"
+    lock = open(lock_path, "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    try:
+        return _listen(harness, session_id)
+    finally:
+        # Relay hands each wake out once, so a rare second listener racing this unlink is harmless.
+        lock_path.unlink(missing_ok=True)
+
+
+def _listen(harness: str, session_id: str) -> int:
+    parent = os.getppid()
+    started = time.monotonic()
+    seen_current = False
+    while os.getppid() == parent:  # the harness exited: stop
+        try:
+            result = post("/v1/sessions/wait", {"harness": harness, "session_id": session_id, "timeout": 25}, 35)
+        except Exception:
+            time.sleep(5)  # Relay restarting or unreachable
+            continue
+        if result.get("wake"):
+            if os.environ.get("RELAY_DEBUG"):
+                from . import procs
+
+                procs.debug_log("hook", session_id=session_id, wake=result.get("count"))
+            print(result["wake"], file=sys.stderr)
+            return 2
+        if result.get("current"):
+            seen_current = True
+        elif seen_current or time.monotonic() - started > 20:
+            return 0  # the session ended (the start hook runs beside this one, so allow it time)
+        else:
+            time.sleep(1)
+    return 0
+
+
 def inbox(harness: str, session_id: str) -> str | None:
     result = post("/v1/sessions/inbox", {"harness": harness, "session_id": session_id}, timeout=1.5)
     if result.get("context") and os.environ.get("RELAY_DEBUG"):
@@ -220,12 +275,20 @@ def main() -> None:
     parser.add_argument("--harness", required=True)
     parser.add_argument("--delivery", action="append", default=[],
                         help="an extra delivery mode this plugin supports, e.g. immediate (repeatable)")
+    parser.add_argument("--listen", action="store_true", help="wait for immediate messages (asyncRewake hook)")
     parser.add_argument("--keepalive", metavar="SESSION_ID", help=argparse.SUPPRESS)
     parser.add_argument("--watch-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.keepalive:
         keepalive(args.harness, args.keepalive, args.watch_pid)
         return
+    if args.listen:
+        try:
+            code = listen(args.harness, json.load(sys.stdin))
+        except Exception as e:
+            print(f"relay-hook: {e}", file=sys.stderr)
+            code = 0
+        sys.exit(code)
     try:
         payload = json.load(sys.stdin)
         context = report(args.harness, payload, args.delivery)

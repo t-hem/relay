@@ -1,13 +1,21 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 5 }] }
+      { "hooks": [
+        { "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 5 },
+        { "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code --listen", "asyncRewake": true, "timeout": 604800 }
+      ] }
     ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 3 }] }
     ],
     "PostToolUse": [
       { "matcher": "*", "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 3 }] }
+    ],
+    "Stop": [
+      { "hooks": [
+        { "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code --listen", "asyncRewake": true, "timeout": 604800 }
+      ] }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness claude-code", "timeout": 5 }] }

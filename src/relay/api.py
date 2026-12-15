@@ -41,6 +41,12 @@ class SessionRef(BaseModel):
     session_id: str
 
 
+class SessionWait(BaseModel):
+    harness: str
+    session_id: str
+    timeout: float = 25.0
+
+
 class SessionEnd(BaseModel):
     harness: str
     session_id: str
@@ -172,6 +178,17 @@ def create_app(
     @app.post("/v1/sessions/inbox")
     def session_inbox(body: SessionRef) -> dict[str, Any]:
         return store.inbox_notice(body.harness, body.session_id)
+
+    @app.post("/v1/sessions/wait")
+    async def session_wait(body: SessionWait) -> dict[str, Any]:
+        """Long poll for a plugin's immediate-delivery listener: returns as soon as there
+        is something to wake the agent with, the session ends, or `timeout` passes."""
+        deadline = asyncio.get_running_loop().time() + max(0.0, min(body.timeout, 55.0))
+        while True:
+            result = await asyncio.to_thread(store.wake_check, body.harness, body.session_id)
+            if result["wake"] or not result["current"] or asyncio.get_running_loop().time() >= deadline:
+                return result
+            await asyncio.sleep(1.0)
 
     @app.post("/v1/apps")
     def register_app(body: AppRegistration) -> dict[str, Any]:

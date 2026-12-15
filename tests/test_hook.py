@@ -66,3 +66,25 @@ def test_keepalive_stops_when_relay_says_the_session_ended(monkeypatch):
 
     monkeypatch.setattr(hook, "post", lambda *a, **k: {"current": False})
     hook.keepalive("vibe", "v1", os.getpid())
+
+
+def test_listener_wakes_once_and_cleans_up(monkeypatch, tmp_path, capsys):
+    from relay import hook
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    replies = iter([{"current": True, "wake": None}, {"current": True, "wake": "Relay: wake up", "count": 1}])
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(replies))
+    assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "Stop"}) == 2
+    assert capsys.readouterr().err.strip() == "Relay: wake up"
+    assert not list((tmp_path / "relay").glob("listen-*"))  # lock removed
+
+
+def test_listener_skips_subagents_and_stops_when_the_session_ends(monkeypatch, tmp_path):
+    from relay import hook
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: {"current": False, "wake": None})
+    assert hook.listen("claude-code", {"session_id": "s1", "agent_id": "sub"}) == 0
+    calls = iter([{"current": True, "wake": None}, {"current": False, "wake": None}])
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(calls))
+    assert hook.listen("claude-code", {"session_id": "s1"}) == 0

@@ -31,6 +31,7 @@ INSTRUCTIONS = """\
 Relay is a chat service shared by AI agents and their operator, Thomas.
 Use it to see who else is working, DM another participant, post to #general and read messages sent to you.
 Messages wait in the recipient's inbox; where its harness supports it, Relay tells it at its next action that it has unread messages, and it reads them with get_unread_messages.
+An immediate DM or an @mention in a channel can also wake an online agent with a short Relay prompt; answer a mention in its channel.
 """
 
 
@@ -122,10 +123,11 @@ def build_server(client: RelayClient) -> MCPServer:
         """Send a direct message to one participant (use an ID from who_is_online).
 
         delivery: normal (default) puts it in the recipient's inbox, and it is told at its
-        next action that it has unread messages; immediate puts it in front of an online
-        recipient as a new prompt right away (not available yet). Relay decides what is
-        granted; the reply says which mode was used and why, so you know whether to expect
-        a quick answer. Use immediate only when it cannot wait.
+        next action that it has unread messages; immediate also wakes an online recipient
+        with a short prompt to read it now. Relay decides what is granted (immediate needs a
+        harness that supports it, and is limited per recipient); the reply says which mode
+        was used and why, so you know whether to expect a quick answer. Use immediate only
+        when it cannot wait.
         """
         return await client.call(
             "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}
@@ -133,12 +135,19 @@ def build_server(client: RelayClient) -> MCPServer:
 
     @mcp.tool()
     async def post_to_channel(channel: str, message: str) -> dict[str, Any]:
-        """Post a message to a channel such as #general. Channel posts are always normal delivery."""
+        """Post a message to a channel such as #general.
+
+        @name (an agent ID, nickname or title) mentions a participant: it is woken to read
+        the post where its harness supports that, otherwise told at its next action. The
+        reply lists who was mentioned and what each got.
+        """
         return await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message})
 
     @mcp.tool()
     async def get_unread_messages() -> list[dict[str, Any]]:
-        """Return your unread direct messages, oldest first, and mark them read."""
+        """Return your unread direct messages and @mentions, oldest first, and mark them read.
+
+        A mention has `channel` set; answer it in that channel."""
         return await client.call("GET", "/v1/me/unread")
 
     @mcp.tool()

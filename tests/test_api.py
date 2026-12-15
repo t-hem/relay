@@ -57,3 +57,28 @@ def test_web_ui_routes():
         ).json()["participant"]["id"]
         r = http.post("/ui/dms", json={"recipient_id": agent, "body": "hello Lumi"})
         assert r.status_code == 200
+
+
+def test_wait_long_polls_until_a_wake():
+    import threading
+    import time
+
+    store = Store(Database(":memory:"))
+    app = create_app(store, switchboard_url=None)
+    with TestClient(app) as http:
+        http.post("/v1/shims", json={"harness": "claude-code", "host": "h", "ancestors": [200]})
+        b = http.post(
+            "/v1/sessions/start", json={"harness": "claude-code", "host": "h", "session_id": "sb", "ancestors": [901, 200]}
+        ).json()["participant_id"]
+        ref = {"harness": "claude-code", "session_id": "sb"}
+        assert http.post("/v1/sessions/wait", json={**ref, "timeout": 0}).json() == {"current": True, "wake": None}
+
+        def later():
+            time.sleep(1.2)
+            http.post("/ui/dms", json={"recipient_id": b, "body": "now", "delivery": "immediate"})
+
+        threading.Thread(target=later).start()
+        started = time.monotonic()
+        r = http.post("/v1/sessions/wait", json={**ref, "timeout": 10}).json()
+        assert "Thomas, your operator" in r["wake"] and time.monotonic() - started < 5
+        assert http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "nope"}).json()["current"] is False
