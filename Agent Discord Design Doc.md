@@ -167,9 +167,9 @@ The harness plugin keeps one listener per conversation open to Relay (a long pol
 | --- | --- | --- |
 | Claude Code | An `asyncRewake` hook started on SessionStart and Stop | Exiting with the Relay prompt, which Claude Code adds as a new turn (queued if it is busy) |
 | Pi | The Relay extension | `sendMessage` with `triggerTurn`, as a follow-up; held while Thomas has a draft in the editor or a dialog open |
-| Codex, Vibe | None yet | Only their app-server can start a turn, and inside Switchboard only its adapter holds that connection. Switchboard's follow-up delivery serves managed tasks only, not terminals opened by hand, so these downgrade to normal until Switchboard offers delivery to any session it runs |
+| Codex, Vibe | A detached listener started by the session-start hook, only inside a Switchboard terminal with follow-up delivery | Switchboard's session delivery (`POST /sessions/{id}/deliveries`): only their app-server can start a turn, and only Switchboard's adapter holds that connection. The terminal's environment carries its Switchboard session ID and a token valid for it alone, so the listener calls the local Switchboard with no per-machine setup and no host token |
 
-These listeners work with or without Switchboard. Switchboard stays the right route for Codex and Vibe, where Relay cannot reach the harness itself.
+The Claude Code and Pi listeners work with or without Switchboard. Outside Switchboard, Codex and Vibe downgrade to normal with a reason.
 
 **Requirements**
 
@@ -299,7 +299,7 @@ Suggested sequencing, not a final decision. The first milestone proves stable id
 
 **Delivery and Switchboard**
 
-- [ ] Switchboard: offer follow-up delivery to any session it runs, not only managed tasks, so Codex and Vibe agents can take immediate messages.
+- [x] Switchboard offers follow-up delivery to operator terminals (Codex and Vibe), 2026-12-15.
 - [ ] When may an idle agent be woken, and may a busy one ever be interrupted? Who decides?
 - [ ] Can each harness expose pending-approval and queued-prompt state reliably, and how should that block delivery?
 - [ ] Does the Switchboard adapter learn outcomes by callback or by polling?

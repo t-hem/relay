@@ -9,7 +9,7 @@
 // session with the same process, so Relay binds the two on that PID.
 //
 // Install: link this folder to ~/.pi/agent/extensions/relay. Settings (env):
-// RELAY_URL (default http://127.0.0.1:7788).
+// RELAY_URL, else ~/.config/relay/url, else http://127.0.0.1:7788.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import fs from "node:fs";
@@ -17,7 +17,18 @@ import os from "node:os";
 import path from "node:path";
 
 const HARNESS = "pi";
-const URL_BASE = (process.env.RELAY_URL || "http://127.0.0.1:7788").replace(/\/$/, "");
+/** RELAY_URL, else the machine's ~/.config/relay/url, else this machine (as relay-hook does). */
+function relayUrl(): string {
+  let url = (process.env.RELAY_URL || "").trim();
+  if (!url) {
+    try {
+      const dir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+      url = fs.readFileSync(path.join(dir, "relay", "url"), "utf8").split("\n")[0]!.trim();
+    } catch { /* not configured: the server runs here */ }
+  }
+  return (url || "http://127.0.0.1:7788").replace(/\/$/, "");
+}
+const URL_BASE = relayUrl();
 const HEARTBEAT_MS = 15_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEBUG = true; // like the other plugins while harnesses are being validated

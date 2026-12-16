@@ -540,7 +540,7 @@ def test_codex_and_vibe_downgrade_with_their_own_reason(store):
     shim(store, [300], harness="codex")
     c = start(store, "sc", [902, 300], harness="codex")["participant_id"]
     m = store.send_dm(ca, c, "x", delivery="immediate")["message"]
-    assert m["granted_delivery"] == "normal" and "not available for codex agents" in m["downgrade_reason"]
+    assert m["granted_delivery"] == "normal" and "only in a Switchboard terminal" in m["downgrade_reason"]
 
 
 def test_immediate_limits_per_pair_and_thomas_is_exempt(store):

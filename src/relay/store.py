@@ -32,7 +32,8 @@ MAX_ANCESTOR_DEPTH = 4
 IMMEDIATE_WINDOW = 600.0
 IMMEDIATE_PER_PAIR = 4
 IMMEDIATE_PER_SENDER = 12
-# Harnesses whose plugin cannot start a turn on its own; they need Switchboard to.
+# Harnesses whose plugin cannot start a turn on its own: only Switchboard can, through its
+# follow-up delivery, so their listener runs only inside a Switchboard terminal.
 NO_WAKE_HARNESSES = frozenset({"codex", "vibe"})
 INBOX_SUFFIX = "; it waits in their inbox and they are told at their next action"
 _WORD = re.compile(r"[\w-]")
@@ -626,7 +627,10 @@ class Store:
         )
         if not listening:
             if row["harness"] in NO_WAKE_HARNESSES:
-                return "normal", f"immediate delivery is not available for {row['harness']} agents yet{INBOX_SUFFIX}"
+                return "normal", (
+                    f"immediate delivery reaches {row['harness']} agents only in a Switchboard terminal with"
+                    f" follow-up delivery{INBOX_SUFFIX}"
+                )
             return "normal", f"the recipient is not listening for immediate delivery right now{INBOX_SUFFIX}"
         if sender != HUMAN_ID:
             since = now - IMMEDIATE_WINDOW

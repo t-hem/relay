@@ -78,6 +78,8 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
         procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
         if harness in KEEPALIVE_HARNESSES:
             start_keepalive(harness, session_id)
+        if harness in SWITCHBOARD_WAKE_HARNESSES and os.environ.get("SWITCHBOARD_DELIVERY_TOKEN"):
+            start_switchboard_listener(harness, session_id)
         return inbox(harness, session_id)
     if event in END_EVENTS:
         from . import procs
@@ -100,13 +102,16 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
 # Harnesses whose MCP servers run only during a tool call, so nothing else shows
 # that the conversation is open (Relay's HOOK_PRESENCE_HARNESSES).
 KEEPALIVE_HARNESSES = {"vibe": ("vibe",)}  # harness -> process name prefixes
+# Harnesses only Switchboard can start a turn in: inside a Switchboard terminal with
+# follow-up delivery, a detached listener hands Relay's wakes to the local Switchboard.
+SWITCHBOARD_WAKE_HARNESSES = {"vibe": ("vibe",), "codex": ("codex",)}
 
 
 def harness_process(harness: str) -> int | None:
     """The harness process this hook runs under, found by name."""
     import psutil
 
-    prefixes = KEEPALIVE_HARNESSES.get(harness, ())
+    prefixes = KEEPALIVE_HARNESSES.get(harness) or SWITCHBOARD_WAKE_HARNESSES.get(harness, ())
     try:
         proc = psutil.Process(os.getpid()).parent()
         for _ in range(6):
@@ -133,6 +138,40 @@ def start_keepalive(harness: str, session_id: str) -> None:
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,  # outlives the hook and the harness's process group signals
     )
+
+
+def start_switchboard_listener(harness: str, session_id: str) -> None:
+    """Leave a detached listener that wakes this conversation through Switchboard."""
+    from . import procs
+
+    pid = harness_process(harness)
+    procs.debug_log("hook", switchboard_listener_for=pid, session_id=session_id,
+                    switchboard_session=os.environ.get("SWITCHBOARD_SESSION_ID"))
+    if pid is None:
+        return
+    subprocess.Popen(
+        [sys.executable, "-m", "relay.hook", "--harness", harness, "--listen-switchboard", session_id,
+         "--watch-pid", str(pid)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,  # the inherited environment carries the Switchboard session and token
+    )
+
+
+def deliver_to_switchboard(wake: str) -> dict:
+    """Queue Relay's prompt as a follow-up turn in this Switchboard terminal."""
+    import uuid
+
+    origin = os.environ["SWITCHBOARD_DELIVERY_ORIGIN"].rstrip("/")
+    session = os.environ["SWITCHBOARD_SESSION_ID"]
+    req = urllib.request.Request(
+        f"{origin}/sessions/{session}/deliveries",
+        data=json.dumps({"content": wake, "mode": "immediate", "idempotencyKey": f"relay-{uuid.uuid4()}"}).encode(),
+        headers={"content-type": "application/json",
+                 "authorization": "Bearer " + os.environ["SWITCHBOARD_DELIVERY_TOKEN"]},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read() or b"{}")
 
 
 def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
@@ -162,12 +201,51 @@ def listen(harness: str, payload: dict) -> int:
     the current turn). The next Stop starts a new listener. One per conversation: a
     second one exits at once.
     """
-    import fcntl
-    from pathlib import Path
-
     session_id = payload.get("session_id")
     if not session_id or payload.get("agent_id"):  # subagents share the parent's conversation
         return 0
+
+    def wake(text: str) -> bool:
+        print(text, file=sys.stderr)
+        return True  # stop: exiting is what wakes Claude Code
+
+    parent = os.getppid()
+    return 2 if _locked_listen(harness, session_id, wake, lambda: os.getppid() == parent) else 0
+
+
+def listen_switchboard(harness: str, session_id: str, watch_pid: int) -> None:
+    """Detached listener for a harness in a Switchboard terminal: each wake becomes a
+    Switchboard follow-up delivery, and listening goes on until the harness exits or
+    Relay ends the conversation."""
+
+    def wake(text: str) -> bool:
+        from . import procs
+
+        try:
+            receipt = deliver_to_switchboard(text)
+            procs.debug_log("hook", session_id=session_id, switchboard_delivery=receipt.get("state"),
+                            reason=receipt.get("reason"))
+        except Exception as e:  # the message is still unread in Relay; the notice covers it
+            procs.debug_log("hook", session_id=session_id, switchboard_delivery_error=str(e))
+        return False
+
+    def alive() -> bool:
+        try:
+            os.kill(watch_pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+
+    _locked_listen(harness, session_id, wake, alive)
+
+
+def _locked_listen(harness: str, session_id: str, wake, alive) -> bool:
+    """Run one listener per conversation (a lock file); True if it ended by waking."""
+    import fcntl
+    from pathlib import Path
+
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "relay"
     state.mkdir(parents=True, exist_ok=True)
     lock_path = state / f"listen-{harness}-{session_id}.lock"
@@ -175,19 +253,18 @@ def listen(harness: str, payload: dict) -> int:
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return 0
+        return False
     try:
-        return _listen(harness, session_id)
+        return _listen(harness, session_id, wake, alive)
     finally:
         # Relay hands each wake out once, so a rare second listener racing this unlink is harmless.
         lock_path.unlink(missing_ok=True)
 
 
-def _listen(harness: str, session_id: str) -> int:
-    parent = os.getppid()
+def _listen(harness: str, session_id: str, wake, alive) -> bool:
     started = time.monotonic()
     seen_current = False
-    while os.getppid() == parent:  # the harness exited: stop
+    while alive():
         try:
             result = post("/v1/sessions/wait", {"harness": harness, "session_id": session_id, "timeout": 25}, 35)
         except Exception:
@@ -198,15 +275,16 @@ def _listen(harness: str, session_id: str) -> int:
                 from . import procs
 
                 procs.debug_log("hook", session_id=session_id, wake=result.get("count"))
-            print(result["wake"], file=sys.stderr)
-            return 2
-        if result.get("current"):
+            if wake(result["wake"]):
+                return True
+            seen_current = True
+        elif result.get("current"):
             seen_current = True
         elif seen_current or time.monotonic() - started > 20:
-            return 0  # the session ended (the start hook runs beside this one, so allow it time)
+            return False  # the session ended (the start hook runs beside this one, so allow it time)
         else:
             time.sleep(1)
-    return 0
+    return False
 
 
 def inbox(harness: str, session_id: str) -> str | None:
@@ -277,10 +355,14 @@ def main() -> None:
                         help="an extra delivery mode this plugin supports, e.g. immediate (repeatable)")
     parser.add_argument("--listen", action="store_true", help="wait for immediate messages (asyncRewake hook)")
     parser.add_argument("--keepalive", metavar="SESSION_ID", help=argparse.SUPPRESS)
+    parser.add_argument("--listen-switchboard", metavar="SESSION_ID", help=argparse.SUPPRESS)
     parser.add_argument("--watch-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.keepalive:
         keepalive(args.harness, args.keepalive, args.watch_pid)
+        return
+    if args.listen_switchboard:
+        listen_switchboard(args.harness, args.listen_switchboard, args.watch_pid)
         return
     if args.listen:
         try:

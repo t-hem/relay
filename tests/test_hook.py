@@ -88,3 +88,52 @@ def test_listener_skips_subagents_and_stops_when_the_session_ends(monkeypatch, t
     calls = iter([{"current": True, "wake": None}, {"current": False, "wake": None}])
     monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(calls))
     assert hook.listen("claude-code", {"session_id": "s1"}) == 0
+
+
+def test_switchboard_listener_delivers_each_wake_and_keeps_listening(monkeypatch, tmp_path):
+    import os
+
+    from relay import hook
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    replies = iter([
+        {"current": True, "wake": "Relay: one", "count": 1},
+        {"current": True, "wake": None},
+        {"current": True, "wake": "Relay: two", "count": 1},
+        {"current": False, "wake": None},
+    ])
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(replies))
+    sent = []
+    monkeypatch.setattr(hook, "deliver_to_switchboard", lambda text: sent.append(text) or {"state": "queued"})
+    hook.listen_switchboard("codex", "thread-1", os.getpid())
+    assert sent == ["Relay: one", "Relay: two"]
+
+
+def test_switchboard_listener_starts_only_in_a_switchboard_terminal(monkeypatch):
+    from relay import hook
+
+    started = []
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: {})
+    monkeypatch.setattr(hook, "start_switchboard_listener", lambda h, s: started.append((h, s)))
+    monkeypatch.setattr("relay.procs.ancestors", lambda harness: [1])
+    payload = {"hook_event_name": "SessionStart", "session_id": "t1"}
+    monkeypatch.delenv("SWITCHBOARD_DELIVERY_TOKEN", raising=False)
+    hook.report("codex", payload, [])
+    assert started == []
+    monkeypatch.setenv("SWITCHBOARD_DELIVERY_TOKEN", "tok")
+    hook.report("codex", payload, [])
+    hook.report("claude-code", payload, [])
+    assert started == [("codex", "t1")]
+
+
+def test_service_url_from_env_then_machine_file(monkeypatch, tmp_path):
+    from relay import config
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("RELAY_URL", raising=False)
+    assert config.service_url() == "http://127.0.0.1:7788"
+    (tmp_path / "relay").mkdir()
+    (tmp_path / "relay" / "url").write_text("https://relay.example.ts.net:8446/\n")
+    assert config.service_url() == "https://relay.example.ts.net:8446"
+    monkeypatch.setenv("RELAY_URL", "http://other:1")
+    assert config.service_url() == "http://other:1"
