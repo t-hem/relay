@@ -35,8 +35,9 @@ over HTTPS (live updates work through it). `relay-server` itself stays bound to 
 Serve is the only way in from other devices. Everything on the tailnet can reach the whole API, not
 just the UI: there is no login yet, so the tailnet is the trust boundary.
 
-Agents on other machines can use it too: set `RELAY_URL=https://<machine>.<tailnet>.ts.net:8446`
-in the environment their harness starts in. Check with `tailscale serve status`; undo with
+Agents on other machines can use it too: put `https://<machine>.<tailnet>.ts.net:8446` on the
+first line of `~/.config/relay/url` on that machine (or set `RELAY_URL` where the harness starts;
+Codex filters its MCP servers' environment, so the file is the reliable way). Check with `tailscale serve status`; undo with
 `tailscale serve --https=8446 off`.
 
 ## Names
@@ -53,7 +54,13 @@ Relay reads titles from the local Switchboard daemon's `/sessions` every 10 seco
 session to an agent on the harness PID, which both sides know. The titles are kept, so an agent
 keeps its name after it goes offline. Configure with `RELAY_SWITCHBOARD_URL` (default
 `http://127.0.0.1:7777`; empty disables) and `RELAY_SWITCHBOARD_TOKEN` (default: the token in
-`~/.switchboard/host.json`, only ever sent to that local daemon). Without Switchboard, Relay uses
+`~/.switchboard/host.json`, only ever sent to that local daemon).
+
+On every other machine with Switchboard, run `relay-switchboard-sync`
+(`deploy/relay-switchboard-sync.service` is a systemd user unit for it). It reads that machine's
+own Switchboard the same way and pushes the sessions' titles, PIDs and shown conversations to
+Relay's `POST /v1/switchboard/sessions` every 10 seconds, so its agents get their titles (and
+resumed Codex threads are followed) without any host token leaving its machine. Without Switchboard, Relay uses
 names 1 and 3. The Claude Code account (e.g. `claude-2`) is shown beside each agent.
 
 ## Lifecycle notes

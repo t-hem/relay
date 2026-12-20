@@ -54,6 +54,11 @@ class SessionEnd(BaseModel):
     had_activity: bool | None = None
 
 
+class SwitchboardSessions(BaseModel):
+    host: str
+    sessions: list[dict[str, Any]]
+
+
 class AppRegistration(BaseModel):
     app_key: str
     description: str
@@ -189,6 +194,12 @@ def create_app(
             if result["wake"] or not result["current"] or asyncio.get_running_loop().time() >= deadline:
                 return result
             await asyncio.sleep(1.0)
+
+    @app.post("/v1/switchboard/sessions")
+    def switchboard_sessions(body: SwitchboardSessions) -> dict[str, Any]:
+        """Another machine's Switchboard sessions, pushed by its relay-switchboard-sync."""
+        changed = store.apply_switchboard_sessions(body.host, switchboard.slim(body.sessions))
+        return {"changed": changed}
 
     @app.post("/v1/apps")
     def register_app(body: AppRegistration) -> dict[str, Any]:

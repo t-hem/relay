@@ -82,3 +82,27 @@ def test_wait_long_polls_until_a_wake():
         r = http.post("/v1/sessions/wait", json={**ref, "timeout": 10}).json()
         assert "Thomas, your operator" in r["wake"] and time.monotonic() - started < 5
         assert http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "nope"}).json()["current"] is False
+
+
+def test_another_machine_pushes_its_switchboard_titles():
+    store = Store(Database(":memory:"))
+    app = create_app(store, switchboard_url=None)
+    with TestClient(app) as http:
+        http.post("/v1/shims", json={"harness": "claude-code", "host": "far", "ancestors": [200]})
+        pid = http.post(
+            "/v1/sessions/start", json={"harness": "claude-code", "host": "far", "session_id": "s", "ancestors": [901, 200]}
+        ).json()["participant_id"]
+        session = {"id": "sb1", "pid": 200, "status": "running", "agent": "claude",
+                   "titles": {"user": "Debt-Management Claude"}, "env": {"SECRET": "x"}}
+        assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0}
+        assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1}
+        assert store.get_participant(pid)["display_name"] == "Debt-Management Claude"
+
+
+def test_slim_keeps_only_what_titles_need():
+    from relay.switchboard import slim
+
+    [s] = slim([{"id": "a", "pid": 1, "env": {"K": "v"}, "titles": {"user": "T", "x": 1},
+                 "conversation": {"id": "c", "harness": "codex", "path": "/p"}}])
+    assert "env" not in s and s["titles"] == {"user": "T", "external": None, "harness": None}
+    assert s["conversation"] == {"harness": "codex", "id": "c", "profile": None}
