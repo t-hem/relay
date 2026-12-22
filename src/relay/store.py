@@ -128,6 +128,23 @@ def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> 
     return None
 
 
+# How far up the hook's chain the process it shares with a shim may sit, outside Vibe: the
+# harness itself, first (Claude Code's CLAUDE_PID) or behind the shell that ran the hook.
+# Anything higher is a process above several harnesses (a terminal server, Switchboard's
+# daemon), which a sibling conversation's shim, maybe one still closing, shares too.
+HARNESS_RANK = 1
+
+
+def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
+    """The harness process a hook and a shim share, or None if they belong to different ones."""
+    pid = common_harness_pid(hook_ancestors, shim_ancestors)
+    if pid is None:
+        return None
+    if harness not in MULTI_SHIM_HARNESSES and hook_ancestors.index(pid) > HARNESS_RANK:
+        return None
+    return pid
+
+
 class Store(RestoreMixin, IdentityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
@@ -338,7 +355,7 @@ class Store(RestoreMixin, IdentityMixin):
                 (harness, host),
             ).fetchall()
             for p in pending:
-                if common_harness_pid(json.loads(p["ancestors"]), ancestors) is None:
+                if harness_match(harness, json.loads(p["ancestors"]), ancestors) is None:
                     continue
                 if p["sticky"]:
                     # A later shim of a multi-shim harness joins the session, but only if
@@ -493,7 +510,7 @@ class Store(RestoreMixin, IdentityMixin):
         hook_near = ancestors[:MAX_ANCESTOR_DEPTH]
         best_rank, best = len(hook_near), []
         for r in rows:
-            pid = common_harness_pid(ancestors, json.loads(r["ancestors"]))
+            pid = harness_match(harness, ancestors, json.loads(r["ancestors"]))
             if pid is None:
                 continue
             rank = hook_near.index(pid)

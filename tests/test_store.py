@@ -58,6 +58,20 @@ def test_two_sessions_in_one_terminal_server_stay_apart(store):
     assert caller(store, b["token"]).participant_id == rb["participant_id"]
 
 
+def test_a_closing_sibling_shim_under_the_same_daemon_is_not_taken(store):
+    # Two Claudes under Switchboard's terminal host (8086): the other one (300) has just
+    # exited, but its shim is still listed. This one's hook (CLAUDE_PID 100, then sh 101)
+    # reports before its own shim starts: it must wait for it, not take the sibling's.
+    other = start(store, "other", [300, 301, 8086, 7796, 1])
+    sibling = shim(store, [300, 8086, 7796, 1])
+    assert sibling["participant_id"] == other["participant_id"]
+    r = start(store, "s1", [100, 101, 8086, 7796, 1], source="resume")
+    assert not r["bound"]
+    assert caller(store, sibling["token"]).participant_id == other["participant_id"]
+    own = shim(store, [100, 8086, 7796, 1])
+    assert own["participant_id"] == r["participant_id"]
+
+
 def test_resume_keeps_identity_fork_gets_new_one(store):
     first = start(store, "s1", [900, 100])
     # New process, resumed conversation: same session ID, same identity.
