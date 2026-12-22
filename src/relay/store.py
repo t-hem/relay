@@ -94,9 +94,19 @@ MULTI_SHIM_HARNESSES = frozenset({"vibe"})
 # while the conversation is open, and a shim closing does not take them offline.
 HOOK_PRESENCE_HARNESSES = frozenset({"vibe"})
 # Harnesses whose conversation Relay also follows through Switchboard's report of
-# what each terminal shows (Switchboard name -> Relay name). Codex fires its
-# SessionStart hook only on a thread's first turn, so after a /resume the hook is
-# silent until the next message; Switchboard sees the switch at once.
+# what each terminal shows (Switchboard name -> Relay name).
+#
+# Codex 0.177.4 defers SessionStart until the first inference
+# turn, including after /resume. Relying exclusively on that
+# hook leaves restored sessions unidentified while idle.
+#
+# Monitoring open rollout files also fails because Codex
+# retains handles to previously active conversations.
+#
+# Switchboard's app-server adapter exposes the active thread
+# immediately, so we use that as our source of truth.
+#
+# Investigation: t-hem/Switchboard@d5dfefbf
 SWITCHBOARD_CONVERSATIONS = {"codex": "codex"}
 
 

@@ -276,6 +276,103 @@ Anything other than delivered falls back to the inbox, so no message is lost.
 
 Telling idle from busy, a pending tool approval, a queued prompt or other modal UI needs one adapter per harness on the Switchboard side. This is an existing Switchboard difficulty, not something Agent Discord solves. Until a harness supports it, its sessions report unsupported and fall back to normal.
 
+## Session restoration (Keep active)
+
+Proposed 2026-12-21. Thomas marks a participant **Keep active** in Relay. Whenever its terminal is gone (a host reboot, a crash, `/exit`, the terminal closed in Switchboard, anything), the agent comes back in the same harness conversation, under the same account, with its existing Relay identity and unread messages. The terminal waits idle until it receives work: no synthetic startup message. The only way to keep such an agent down is to turn Keep active off, which takes effect at once (it is stored in Relay's database and read on every check, so no restart is needed).
+
+Identity rules stay as they are: a harness conversation ID maps to one participant, resuming it reuses that participant, and a new conversation gets a new identity even in the same folder (two agents can share a checkout; two Claude accounts can share a memory file without sharing a conversation).
+
+### Ownership
+
+| Component | Responsibility |
+| --- | --- |
+| Relay | Stores the Keep active preference, the target host and the last verified launch details per participant. Decides when to ask for a restore and shows failures. |
+| Switchboard | Checks live terminals, resolves the local account and MCP settings, launches or reconnects the PTY, and reports the conversation it actually opened. |
+| Harness | Keeps the transcript and resumes it from its own session store. |
+
+Application behaviour stays in Switchboard's configuration (for example which Job Finder MCP calls mean a task is done). Restoring a terminal never replays a submitted job or turns a completed task into a cancelled one. One-shot workers and managed tasks are left out of automatic restoration by default.
+
+### How a restore reaches the right machine
+
+Relay cannot call another machine's Switchboard: host tokens never leave their machine. Each host's Switchboard is driven by something already running there:
+
+- **The Relay server's machine:** the in-process Switchboard poller.
+- **Every other machine:** `relay-switchboard-sync`. The response to each sessions push carries the restore requests pending for that host. The sync makes them against its local daemon and reports the outcome with the next push, which also carries the inventory Relay verifies against.
+
+A restore request, as Relay hands it to the host (field names illustrative):
+
+```json
+{
+  "restore_id": "rst_…",
+  "participant_id": "agt_b08eff06",
+  "agent": "claude 2",
+  "harness": "claude",
+  "conversation_id": "723095bc-fda0-4092-b563-9aaf099ac014",
+  "cwd": "/home/tom/projects/relay",
+  "label": "Relay Claude-2"
+}
+```
+
+`agent` is the Switchboard agent name Relay already records (`sb_agent`), so Switchboard resolves the account (`CLAUDE_CONFIG_DIR`, Vibe home, MCP settings) locally and no secrets go into Relay's records. Relay also keeps the harness profile it saw (`harness_profile`) to check the result. Terminal IDs and PIDs can change on every launch; names and titles can change freely.
+
+### Recovery sequence
+
+1. **Record the target.** When Keep active is turned on, save the verified conversation ID, harness, Switchboard agent, folder and host. If Thomas switches threads in that terminal, the preference stays with the original participant.
+2. **Wait for the host.** On Relay startup or lost presence, wait for a fresh inventory from that host. A stale heartbeat alone is not evidence that the process died. If the host isn't reporting, show "Waiting for host".
+3. **Check for a live match.** Match host, harness, profile and conversation ID. A surviving tmux session is reconnected, not relaunched. If a terminal is starting or its conversation is not known yet, wait for it to be identified before launching another.
+4. **Resume once.** Requests for the same target are serialized on the host: the restore ID becomes Switchboard's `idempotencyKey`, so a repeated request returns the existing launch. Launches after a reboot are staggered.
+5. **Verify.** Compare the conversation Switchboard reports for the new terminal, and the Relay participant it binds to, with the requested pair. On a mismatch, a missing transcript, an ambiguous binding or an account prompt, stop and show "Needs attention". Never substitute the latest conversation or quietly start a fresh one.
+6. **Check wake readiness separately.** Report whether immediate delivery has a listener. A correctly restored idle terminal may be online with only normal delivery. Queued messages are kept, and a healthy process is never restarted just to fix its listener.
+
+Transient failures are retried with growing delays up to a cap; after that, the last error is shown with a manual retry. If Relay restarts while a host is launching a terminal, it reconciles that host's inventory before retrying.
+
+### Operator controls
+
+| Action | Behaviour |
+| --- | --- |
+| Enable Keep active | Restore whenever the terminal is gone, whatever ended it. |
+| Disable Keep active | Leave a running terminal alone; no further automatic launches. To shut an agent down for good, turn this off first, then close its terminal. |
+| Restart | Resume the same conversation once; the Keep active setting is unchanged. |
+| Retire | Turn off restoration and archive the participant, keeping its history. |
+
+Keep active and wake policy are independent: a restored agent can sit at its prompt without being woken by general chat.
+
+### Interactive resume commands
+
+Launched in the original folder with the original account, session store and MCP configuration, passing the full ID. Checked against the installed CLIs on 2026-12-21.
+
+| Harness | Command | Notes |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude --resume <id>` | The right account and config directory (`claude-2` sets `CLAUDE_CONFIG_DIR`). Never `--fork-session`. |
+| [Codex](https://developers.openai.com/codex/cli/reference) | `codex resume <id>` | The interactive command. Switchboard's app-server adapter must keep working with it; check the thread the adapter reports. |
+| [Vibe](https://docs.mistral.ai/vibe/code/cli/work-with-cli) | `vibe --resume <id>` | The full UUID. Switchboard's delivery gate already accepts exactly `--resume <id>`. |
+| [Pi](https://docs.pi.dev/latest/cli) | `pi --session <id>` | A transcript path also works. Bare `--resume` opens a picker; `--session-id` can create a new session. |
+
+### Switchboard changes needed
+
+`POST /sessions` already starts operator sessions that are not tasks (`agent`, `cwd`, `label`, `extraArgs`, `idempotencyKey`). What it lacks:
+
+1. **A resume field:** `resume: { conversationId }` on an operator session. Switchboard builds the harness's own arguments from the table above, refuses harnesses it has no mapping for, sends no initial prompt, and keeps follow-up delivery and title observation on (Codex through its adapter). Passing raw `extraArgs` would make every caller learn each harness's syntax and wouldn't validate the ID.
+2. **The conversation actually opened:** `Session.conversation` already reports harness, profile and ID for all four harnesses once known. The restore checks it against the request.
+
+Why a terminal ended does not matter: with Keep active on, every exit is restored.
+### Codex workaround to preserve
+
+The comment beside `SWITCHBOARD_CONVERSATIONS` in `src/relay/store.py` records why Relay follows Codex threads through Switchboard rather than its hook, with the version tested, so it can be retested after upgrades. [Original Switchboard investigation](https://github.com/t-hem/Switchboard/blob/d5dfefbfe7d2ae16d6bb9dd9e6ebc6fd185d0ba7/FOLLOW-UP-DELIVERY.md#L91-L115) · [Relay's thread-following change](https://github.com/t-hem/relay/commit/d4dd9054abd30aa641e86c6bf981b4bac42dab96)
+
+The adapter identifies the thread at once and Relay learns of it at the next sync. Relay's thread-following calls the store's session-start logic, which is not the same as running the harness hook that starts the wake listener.
+
+**Open question:** can a cold-restored Codex terminal receive an immediate DM before its first user turn? Its listener is started by the hook, which Codex defers to that turn, so probably not today. Test before changing anything. One fix: start or rebind the listener when the adapter confirms the active thread, making sure the old thread's listener cannot deliver into the new one. Another: have each host's sync deliver Codex and Vibe wakes itself, since Relay knows each participant's Switchboard session. That works without any hook, but needs a long poll to stay fast.
+
+### Acceptance checks
+
+- [ ] For each harness, resume a saved conversation containing a known earlier exchange. Confirm the same participant, account, folder, history and MCP tools before sending new work.
+- [ ] Restore a Codex thread without typing into the terminal. Send an immediate DM from another participant, inspect the delivery receipt, and confirm exactly one wake on the intended thread. Repeat after a thread switch in the terminal.
+- [ ] Restart Relay while tmux stays alive. Simulate a missed heartbeat and duplicate restore requests. Confirm one terminal per target.
+- [ ] Reboot a host with several selected agents and one unselected agent. Only the selected conversations return, and unread messages survive.
+- [ ] End one selected agent with `/exit`, close another's terminal in Switchboard and kill a third. All three return. Turn Keep active off for one (without restarting Relay) and close it: it stays down. A crash loop reaches the retry cap.
+- [ ] Try a missing transcript and a wrong account. Each shows a visible failure, with no replacement identity and no replayed job.
+
 ## First milestone
 
 Suggested sequencing, not a final decision. The first milestone proves stable identity and normal chat before any proactive delivery.
