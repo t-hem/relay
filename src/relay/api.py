@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 
 from . import config, procs, switchboard
 from .db import Database
-from .store import HUMAN_ID, Caller, RelayError, Store
+from .identity import IdentityError
+from .store import HUMAN_ID, Caller, RelayError, Store, Unauthorized
 
 
 class ShimRegistration(BaseModel):
@@ -39,6 +40,19 @@ class SessionStart(BaseModel):
 class SessionRef(BaseModel):
     harness: str
     session_id: str
+
+
+class InboxRequest(SessionRef):
+    turn: bool = False   # a prompt was submitted: a real turn
+    start: bool = False  # session start, resume, clear or compaction
+
+
+class NameClaim(BaseModel):
+    name: str
+
+
+class Username(BaseModel):
+    username: str | None = None
 
 
 class SessionWait(BaseModel):
@@ -168,9 +182,34 @@ def create_app(
     async def relay_error(request: Request, exc: RelayError) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
-    def caller(authorization: Annotated[str | None, Header()] = None) -> Caller:
+    @app.exception_handler(IdentityError)
+    async def identity_error(request: Request, exc: IdentityError) -> JSONResponse:
+        body: dict[str, Any] = {"error": str(exc), "code": exc.code}
+        if exc.identity is not None:
+            body["self"] = exc.identity
+        return JSONResponse(body, status_code=exc.status)
+
+    def caller(request: Request, authorization: Annotated[str | None, Header()] = None) -> Caller:
         token = authorization.removeprefix("Bearer ").strip() if authorization else None
-        return store.authenticate(token)
+        me = store.authenticate(token)
+        request.state.caller = me
+        return me
+
+    @app.middleware("http")
+    async def caller_identity(request: Request, call_next: Any) -> Any:
+        """Every response to an authenticated caller says who that caller is, so the MCP
+        server can show it beside each tool result (X-Relay-Identity, compact JSON)."""
+        response = await call_next(request)
+        me = getattr(request.state, "caller", None)
+        if me is None and request.url.path.startswith("/v1/") and request.headers.get("authorization"):
+            try:  # routes without the caller dependency, such as the participant list
+                token = request.headers["authorization"].removeprefix("Bearer ").strip()
+                me = await asyncio.to_thread(store.authenticate, token)
+            except Unauthorized:
+                me = None
+        if me is not None:
+            response.headers["X-Relay-Identity"] = await asyncio.to_thread(store.identity_json, me.participant_id)
+        return response
 
     Me = Annotated[Caller, Depends(caller)]
 
@@ -198,8 +237,8 @@ def create_app(
         return store.session_heartbeat(body.harness, body.session_id)
 
     @app.post("/v1/sessions/inbox")
-    def session_inbox(body: SessionRef) -> dict[str, Any]:
-        return store.inbox_notice(body.harness, body.session_id)
+    def session_inbox(body: InboxRequest) -> dict[str, Any]:
+        return store.inbox_notice(body.harness, body.session_id, turn=body.turn, start=body.start)
 
     @app.post("/v1/sessions/wait")
     async def session_wait(body: SessionWait) -> dict[str, Any]:
@@ -242,9 +281,26 @@ def create_app(
     def update_profile(body: Profile, me: Me) -> dict[str, Any]:
         return store.update_profile(me, body.description, body.model)
 
+    @app.get("/v1/me/identity")
+    def my_identity(me: Me) -> dict[str, Any]:
+        return store.identity(me.participant_id)
+
+    @app.post("/v1/me/name")
+    def set_my_name(body: NameClaim, me: Me) -> dict[str, Any]:
+        return store.set_my_name(me, body.name)
+
     @app.get("/v1/participants")
-    def participants(online: bool = False) -> list[dict[str, Any]]:
-        return store.list_participants(online_only=online)
+    def participants(online: bool = False, authorization: Annotated[str | None, Header()] = None) -> list[dict[str, Any]]:
+        rows = store.list_participants(online_only=online)
+        me = None
+        if authorization:
+            try:
+                me = store.authenticate(authorization.removeprefix("Bearer ").strip()).participant_id
+            except Unauthorized:
+                me = None
+        if me is not None:  # per request, never stored: each caller sees only itself as self
+            rows = [{**p, "is_self": p["id"] == me} for p in rows]
+        return rows
 
     @app.get("/v1/participants/{participant_id}")
     def participant(participant_id: str) -> dict[str, Any]:
@@ -297,6 +353,10 @@ def create_app(
     @app.patch("/ui/participants/{participant_id}")
     def ui_rename(participant_id: str, body: Nickname) -> dict[str, Any]:
         return store.set_nickname(participant_id, body.nickname)
+
+    @app.put("/ui/participants/{participant_id}/username")
+    def ui_username(participant_id: str, body: Username) -> dict[str, Any]:
+        return store.set_username(participant_id, body.username)
 
     @app.put("/ui/participants/{participant_id}/keep-active")
     def ui_keep_active(participant_id: str, body: KeepActive) -> dict[str, Any]:

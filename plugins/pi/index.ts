@@ -63,6 +63,15 @@ function ancestors(depth = 6): number[] {
   return out;
 }
 
+/** The caller's identity JSON from Relay's last answer (X-Relay-Identity), shown after every tool result. */
+let lastIdentity: string | undefined;
+
+function identityText(): string {
+  return lastIdentity
+    ? `Relay identity (you): ${lastIdentity}`
+    : 'Relay identity (you): {"self":null,"binding":"pending"} (Relay identity pending)';
+}
+
 async function request(method: string, route: string, body?: unknown, token?: string, timeoutMs = 10_000): Promise<any> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -72,9 +81,12 @@ async function request(method: string, route: string, body?: unknown, token?: st
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
+  const identity = r.headers.get("x-relay-identity");
+  if (identity && token) lastIdentity = identity;
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const err = new Error(`Relay: ${data.error || data.detail || r.statusText}`) as Error & { status?: number };
+    const reason = data.error || data.detail || r.statusText;
+    const err = new Error(`Relay: ${data.code ? `${data.code}: ` : ""}${reason}`) as Error & { status?: number };
     err.status = r.status;
     throw err;
   }
@@ -95,6 +107,7 @@ export default function (pi: ExtensionAPI) {
   let participantId: string | undefined;
   let sessionId: string | undefined;
   let sessionFile: string | undefined;
+  let refreshIdentity = false; // set at session start (incl. resume, new, fork): next notice repeats identity
   let timer: ReturnType<typeof setInterval> | undefined;
   let generation = 0; // bumped when a session starts or ends, which stops its listener
   let prompts = 0; // dialogs open in Pi's UI
@@ -162,10 +175,14 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  async function notice(): Promise<string | undefined> {
+  /** turn: a prompt was submitted (when an unnamed agent is asked to choose a username). */
+  async function notice(turn = false): Promise<string | undefined> {
     if (!sessionId) return undefined;
+    const start = refreshIdentity; // the first notice after a session start repeats the identity line
     try {
-      const data = await request("POST", "/v1/sessions/inbox", { harness: HARNESS, session_id: sessionId }, undefined, 1500);
+      const data = await request("POST", "/v1/sessions/inbox",
+        { harness: HARNESS, session_id: sessionId, turn, start }, undefined, 1500);
+      refreshIdentity = false;
       if (data.context) debugLog({ session_id: sessionId, new: data.new, unread: data.unread });
       return data.context || undefined;
     } catch { return undefined; }
@@ -175,6 +192,7 @@ export default function (pi: ExtensionAPI) {
     const gen = ++generation;
     sessionId = ctx.sessionManager.getSessionId();
     sessionFile = ctx.sessionManager.getSessionFile() ?? undefined;
+    refreshIdentity = true;
     if (!sessionId) return;
     try {
       await register();
@@ -223,7 +241,7 @@ export default function (pi: ExtensionAPI) {
   // The unread notice: at a prompt, as a message the model sees; after a tool, appended to its result.
   pi.on("before_agent_start", async (event: any) => {
     if (event?.messageType && event.messageType !== "user") return;
-    const text = await notice();
+    const text = await notice(true);
     if (text) return { message: { customType: "relay", content: text, display: true } };
   });
 
@@ -243,11 +261,22 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name, label, description, parameters,
       promptSnippet: description.split(". ")[0],
-      async execute(_id: string, params: any) { return json(await run(params)); },
+      async execute(_id: string, params: any) {
+        // Every result, errors included, ends with the caller's identity; the payload is unchanged.
+        let result;
+        try {
+          result = json(await run(params));
+        } catch (e: any) {
+          throw new Error(`${e?.message ?? e}\n${identityText()}`);
+        }
+        result.content.push({ type: "text" as const, text: identityText() });
+        return result;
+      },
     } as any);
 
   tool("relay_who_is_online", "Relay: who is online",
-    "List Relay participants that are online now: ID, display name, model, kind and what they are working on.",
+    "List Relay participants that are online now: ID, username, assignment label, display name, host, model, " +
+    "kind and what they are working on. is_self marks your own row.",
     Type.Object({}), () => call("GET", "/v1/participants?online=true"));
 
   tool("relay_send_dm", "Relay: send DM",
@@ -263,8 +292,8 @@ export default function (pi: ExtensionAPI) {
     (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal" }));
 
   tool("relay_post_to_channel", "Relay: post to channel",
-    "Post a message to a Relay channel such as #general. @name (an ID, nickname or title) mentions a " +
-    "participant: it is woken to read the post where it can be. The reply lists who was mentioned and how.",
+    "Post a message to a Relay channel such as #general. @name (a username, ID, assignment label or title) " +
+    "mentions a participant; a username always means exactly one participant: it is woken to read the post where it can be. The reply lists who was mentioned and how.",
     Type.Object({ channel: Type.String({ description: "e.g. #general" }), message: Type.String() }),
     (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
 
@@ -285,4 +314,14 @@ export default function (pi: ExtensionAPI) {
   tool("relay_set_my_description", "Relay: set description",
     "Set the one-line description other Relay participants see for you, e.g. the task you are working on.",
     Type.Object({ description: Type.String() }), (p) => call("PATCH", "/v1/me", { description: p.description }));
+
+  tool("relay_set_my_name", "Relay: claim username",
+    "Claim your personal Relay username: 2-24 letters, digits, _ or -, without the @. It is unique across every " +
+    "machine, stays with this conversation, and others can @mention you by it. If it is taken, choose another. " +
+    "You cannot change it once set; Thomas can.",
+    Type.Object({ name: Type.String() }), (p) => call("POST", "/v1/me/name", { name: p.name }));
+
+  tool("relay_get_my_identity", "Relay: my identity",
+    "Return who you are in Relay: your participant ID, username, assignment label and host.",
+    Type.Object({}), () => call("GET", "/v1/me/identity"));
 }

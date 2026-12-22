@@ -27,6 +27,8 @@ START_EVENTS = ("SessionStart", "session_start")
 END_EVENTS = ("SessionEnd", "session_end")
 # Claude Code: UserPromptSubmit, PostToolUse. Vibe: pre_agent, post_tool.
 PAUSE_EVENTS = ("UserPromptSubmit", "PostToolUse", "pre_agent", "post_tool")
+# A prompt was submitted: a real turn, when an unnamed agent is asked to choose a username.
+TURN_EVENTS = ("UserPromptSubmit", "pre_agent")
 
 
 def post(path: str, body: dict, timeout: float) -> dict:
@@ -80,7 +82,7 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             start_keepalive(harness, session_id)
         if harness in SWITCHBOARD_WAKE_HARNESSES and os.environ.get("SWITCHBOARD_DELIVERY_TOKEN"):
             start_switchboard_listener(harness, session_id)
-        return inbox(harness, session_id)
+        return inbox(harness, session_id, start=True)
     if event in END_EVENTS:
         from . import procs
 
@@ -95,7 +97,8 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
                         response=post("/v1/sessions/end", body, timeout=3))
         return None
     if event in PAUSE_EVENTS:
-        return inbox(harness, session_id)
+        turn = event in TURN_EVENTS and not payload.get("agent_id")  # not a subagent's
+        return inbox(harness, session_id, turn=turn)
     return None
 
 
@@ -305,8 +308,9 @@ def _listen(harness: str, session_id: str, wake, alive) -> bool:
     return False
 
 
-def inbox(harness: str, session_id: str) -> str | None:
-    result = post("/v1/sessions/inbox", {"harness": harness, "session_id": session_id}, timeout=1.5)
+def inbox(harness: str, session_id: str, turn: bool = False, start: bool = False) -> str | None:
+    body = {"harness": harness, "session_id": session_id, "turn": turn, "start": start}
+    result = post("/v1/sessions/inbox", body, timeout=1.5)
     if result.get("context") and os.environ.get("RELAY_DEBUG"):
         from . import procs
 

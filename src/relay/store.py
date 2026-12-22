@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from .db import Database
+from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label
 from .restore import RestoreMixin
 
 DELIVERY_MODES = ("normal", "immediate")
@@ -120,7 +121,7 @@ def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> 
     return None
 
 
-class Store(RestoreMixin):
+class Store(RestoreMixin, IdentityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -189,14 +190,19 @@ class Store(RestoreMixin):
 
     @staticmethod
     def display_name(row: Any) -> str:
-        """Thomas's nickname, else a Switchboard title (his, then the API's, then the
-        harness's), else description, model and ID so same-folder agents stay distinct.
-        Host and ID are shown next to every name by the UI, so titles stay bare."""
-        if row["nickname"]:
-            return row["nickname"]
-        for title in (row["sb_title_user"], row["sb_title_external"], row["sb_title_harness"]):
-            if title:
-                return title
+        """"<username> - <assignment label>" when both exist, else whichever does, else
+        description, model and ID so same-folder agents stay distinct. The label is
+        Thomas's override, else a Switchboard title (his, the API's, the harness's).
+        Host and ID are shown next to every name by the UI, so this stays bare."""
+        label, _ = assignment_label(row)
+        try:
+            username = row["username"]
+        except (KeyError, IndexError):
+            username = None
+        if username and label:
+            return f"{username} - {label}"
+        if username or label:
+            return username or label
         model = f" ({row['model']})" if row["model"] else ""
         if row["kind"] != "agent":
             return row["description"] or row["id"]
@@ -204,6 +210,8 @@ class Store(RestoreMixin):
 
     def _describe(self, row: Any, now: float, keep: Any = None, hosts: dict[str, float] | None = None) -> dict[str, Any]:
         name = self.display_name(row)
+        label, label_source = assignment_label(row)
+        inherited, inherited_source = inherited_label(row)
         if row["archived_at"] is not None:
             status = "archived"
         else:
@@ -216,6 +224,11 @@ class Store(RestoreMixin):
             "harness": row["harness"],
             "harness_profile": row["sb_agent"] or row["harness_profile"],
             "nickname": row["nickname"],
+            "username": row["username"],
+            "assignment_label": label,
+            "assignment_label_source": label_source,
+            "inherited_label": inherited,
+            "inherited_label_source": inherited_source,
             "switchboard_session_id": row["sb_session_id"],
             "host": row["host"],
             "kind": row["kind"],
@@ -265,6 +278,7 @@ class Store(RestoreMixin):
                     " VALUES (?, 'app', 'permanent', ?, ?, ?, ?, ?)",
                     (pid, description, model, app_key, token, _now()),
                 )
+            self.reserve_app_handle(c, pid, app_key)
         return {"participant": self.get_participant(pid), "token": token}
 
     # -- authentication -----------------------------------------------------
@@ -749,26 +763,31 @@ class Store(RestoreMixin):
         if "@" not in body:
             return []
         names: dict[str, set[str]] = {}
+        usernames: dict[str, set[str]] = {}  # unique handles: one participant each
         for r in c.execute("SELECT * FROM participants WHERE archived_at IS NULL"):
+            if r["username"]:
+                usernames[r["username"].lower()] = {r["id"]}
             for n in (r["id"], r["nickname"], r["sb_title_user"], r["sb_title_external"], r["sb_title_harness"]):
                 if n and len(n.strip()) >= 2:
                     names.setdefault(n.strip().lower(), set()).add(r["id"])
         low = body.lower()
-        found: list[tuple[int, int, set[str]]] = []
-        for name, pids in names.items():
-            needle = "@" + name
-            i = low.find(needle)
-            while i != -1:
-                end = i + len(needle)
-                starts_word = i == 0 or not _WORD.match(low[i - 1])
-                ends_word = end == len(low) or not _WORD.match(low[end])
-                if starts_word and ends_word:
-                    found.append((i, end, pids))
-                i = low.find(needle, i + 1)
-        found.sort(key=lambda f: (f[0], f[0] - f[1]))  # by position, longest first
+        found: list[tuple[int, int, bool, set[str]]] = []
+        for table, is_handle in ((usernames, True), (names, False)):
+            for name, pids in table.items():
+                needle = "@" + name
+                i = low.find(needle)
+                while i != -1:
+                    end = i + len(needle)
+                    starts_word = i == 0 or not _WORD.match(low[i - 1])
+                    ends_word = end == len(low) or not _WORD.match(low[end])
+                    if starts_word and ends_word:
+                        found.append((i, end, is_handle, pids))
+                    i = low.find(needle, i + 1)
+        # By position; at one @ a username wins outright, then the longest label.
+        found.sort(key=lambda f: (f[0], not f[2], f[0] - f[1]))
         out: list[str] = []
         taken_until = -1
-        for start, end, pids in found:
+        for start, end, _, pids in found:
             if start < taken_until:
                 continue
             taken_until = end
@@ -783,7 +802,7 @@ class Store(RestoreMixin):
         marks = ",".join("?" * len(ids))
         by_msg: dict[int, list[dict[str, Any]]] = {}
         for r in c.execute(
-            f"SELECT mn.*, p.nickname, p.sb_title_user, p.sb_title_external, p.sb_title_harness, p.description,"
+            f"SELECT mn.*, p.nickname, p.username, p.sb_title_user, p.sb_title_external, p.sb_title_harness, p.description,"
             f" p.model, p.kind, p.harness, p.id AS pid FROM mentions mn JOIN participants p ON p.id = mn.participant_id"
             f" WHERE mn.message_id IN ({marks}) ORDER BY mn.rowid",
             ids,
@@ -867,11 +886,14 @@ class Store(RestoreMixin):
             return f"{self.display_name(p)}, your operator"
         return f"{self.display_name(p)} ({' · '.join(x for x in (p['host'], p['id']) if x)})"
 
-    def inbox_notice(self, harness: str, session_id: str) -> dict[str, Any]:
+    def inbox_notice(self, harness: str, session_id: str, turn: bool = False, start: bool = False) -> dict[str, Any]:
         """What a harness hook should tell the agent at a pause: new unread DMs, by sender.
 
         Each message is mentioned once. Only the count is shown; the agent reads the
-        messages with get_unread_messages, which is what marks them read.
+        messages with get_unread_messages, which is what marks them read. Anything said
+        starts with the recipient's identity line. `turn` (a prompt was submitted) is when
+        an unnamed agent is asked to choose a username; `start` (session start, resume,
+        clear, compaction) always gets the identity line, to refresh it.
         """
         with self.tx() as c:
             row = c.execute(
@@ -882,10 +904,16 @@ class Store(RestoreMixin):
             if row is None or row["archived_at"] is not None:
                 return {"context": None, "new": 0, "unread": 0}
             me = row["id"]
+            header = self.identity_header(row)
+            ask = turn and self._wants_name(row)
+            if ask:
+                c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
+            extra = [self.naming_request(harness)] if ask else []
             rows = self._unread_rows(c, me)
             fresh = [r for r in rows if r["id"] > row["notified_message_id"]]  # not mentioned before
             if not fresh:
-                return {"context": None, "new": 0, "unread": len(rows)}
+                said = "\n".join([header, *extra]) if (extra or start) else None
+                return {"context": said, "new": 0, "unread": len(rows)}
             c.execute("UPDATE participants SET notified_message_id = ? WHERE id = ?", (fresh[-1]["id"], me))
             counts: dict[tuple[str, str | None], int] = {}
             for r in rows:
@@ -907,7 +935,7 @@ class Store(RestoreMixin):
             f"Relay: {total} unread message{'s' if total != 1 else ''} ({', '.join(parts)})."
             " Call get_unread_messages to read them."
         )
-        return {"context": context, "new": len(fresh), "unread": total}
+        return {"context": "\n".join([header, context, *extra]), "new": len(fresh), "unread": total}
 
     def wake_check(self, harness: str, session_id: str) -> dict[str, Any]:
         """One poll of a plugin's immediate-delivery listener.
@@ -952,7 +980,7 @@ class Store(RestoreMixin):
                     [w["message_id"] for w in live],
                 )
             }
-        lines = []
+        lines = [self.identity_header(row)]
         seen: set[tuple[str, str]] = set()
         for w in live:
             key = (w["sender_id"], w["kind"])

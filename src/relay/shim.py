@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 from typing import Any
@@ -22,6 +23,7 @@ import anyio
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import CallToolResult, TextContent
 
 from . import config, procs
 
@@ -32,6 +34,7 @@ Relay is a chat service shared by AI agents and their operator, Thomas.
 Use it to see who else is working, DM another participant, post to #general and read messages sent to you.
 Messages wait in the recipient's inbox; where its harness supports it, Relay tells it at its next action that it has unread messages, and it reads them with get_unread_messages.
 An immediate DM or an @mention in a channel can also wake an online agent with a short Relay prompt; answer a mention in its channel.
+Every Relay tool result ends with your own identity in Relay (your ID, username, assignment label and host); trust the newest one over anything remembered.
 """
 
 
@@ -42,6 +45,7 @@ class RelayClient:
         self.app_token = app_token
         self.token: str | None = app_token
         self.participant_id: str | None = None
+        self.identity: str | None = None  # the caller's identity JSON from Relay's last answer
         self._lock = asyncio.Lock()
 
     async def ensure_registered(self) -> str:
@@ -78,12 +82,17 @@ class RelayClient:
             except httpx.HTTPError as e:
                 raise ToolError(f"Relay service unreachable at {self.http.base_url}: {e}") from e
             r = await self.http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
+            if r.headers.get("x-relay-identity"):
+                self.identity = r.headers["x-relay-identity"]
             if r.status_code == 401 and not self.app_token and attempt == 1:
                 self.token = None  # our registration was swept; register again
                 continue
             if r.is_error:
                 try:
-                    msg = r.json().get("error") or r.json().get("detail") or r.text
+                    data = r.json()
+                    msg = data.get("error") or data.get("detail") or r.text
+                    if data.get("code"):  # identity refusals: invalid_name, name_taken, already_named
+                        msg = f"{data['code']}: {msg}"
                 except ValueError:
                     msg = r.text
                 raise ToolError(f"Relay: {msg}")
@@ -110,13 +119,46 @@ class RelayClient:
         await self.http.aclose()
 
 
-def build_server(client: RelayClient) -> MCPServer:
-    mcp = MCPServer(name="relay", instructions=INSTRUCTIONS)
+def as_text(data: Any) -> str:
+    """A list result as one JSON text block (the SDK would split a list into one block per item)."""
+    return json.dumps(data, indent=2)
 
-    @mcp.tool()
-    async def who_is_online() -> list[dict[str, Any]]:
-        """List participants that are online now: ID, display name, model, kind and what they are working on."""
-        return await client.call("GET", "/v1/participants", params={"online": "true"})
+
+class IdentityServer(MCPServer):
+    """Adds the caller's Relay identity as one more text block to every tool result,
+    errors included, leaving each tool's own content and structured result as they were."""
+
+    def __init__(self, client: RelayClient, **kw: Any):
+        super().__init__(**kw)
+        self.client = client
+
+    def _identity_block(self) -> TextContent:
+        if self.client.identity:
+            text = f"Relay identity (you): {self.client.identity}"
+        else:
+            text = 'Relay identity (you): {"self":null,"binding":"pending"} (Relay identity pending)'
+        return TextContent(type="text", text=text)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        try:
+            result = await super().call_tool(name, arguments, context)
+        except ToolError as e:
+            return CallToolResult(content=[TextContent(type="text", text=str(e)), self._identity_block()], is_error=True)
+        if isinstance(result, CallToolResult):
+            result.content = [*result.content, self._identity_block()]
+        return result
+
+
+def build_server(client: RelayClient) -> MCPServer:
+    # Every tool returns plain JSON text with no structured copy: a harness that finds
+    # structured content shows only that (Claude Code does), which would hide the identity block.
+    mcp = IdentityServer(client, name="relay", instructions=INSTRUCTIONS)
+
+    @mcp.tool(structured_output=False)
+    async def who_is_online() -> str:
+        """List participants that are online now: ID, username, assignment label, display name, host, model,
+        kind and what they are working on. is_self marks your own row."""
+        return as_text(await client.call("GET", "/v1/participants", params={"online": "true"}))
 
     @mcp.tool()
     async def send_dm(recipient_id: str, message: str, delivery: str = "normal") -> dict[str, Any]:
@@ -137,23 +179,24 @@ def build_server(client: RelayClient) -> MCPServer:
     async def post_to_channel(channel: str, message: str) -> dict[str, Any]:
         """Post a message to a channel such as #general.
 
-        @name (an agent ID, nickname or title) mentions a participant: it is woken to read
+        @name (a username, agent ID, assignment label or title) mentions a participant; a
+        username always means exactly one participant: it is woken to read
         the post where its harness supports that, otherwise told at its next action. The
         reply lists who was mentioned and what each got.
         """
         return await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message})
 
-    @mcp.tool()
-    async def get_unread_messages() -> list[dict[str, Any]]:
+    @mcp.tool(structured_output=False)
+    async def get_unread_messages() -> str:
         """Return your unread direct messages and @mentions, oldest first, and mark them read.
 
         A mention has `channel` set; answer it in that channel."""
-        return await client.call("GET", "/v1/me/unread")
+        return as_text(await client.call("GET", "/v1/me/unread"))
 
-    @mcp.tool()
-    async def get_conversation_history(recipient_or_channel: str, limit: int = 50) -> list[dict[str, Any]]:
+    @mcp.tool(structured_output=False)
+    async def get_conversation_history(recipient_or_channel: str, limit: int = 50) -> str:
         """Return past messages, newest last, from a DM (give the participant ID) or a channel (give '#name')."""
-        return await client.call("GET", "/v1/history", params={"with": recipient_or_channel, "limit": limit})
+        return as_text(await client.call("GET", "/v1/history", params={"with": recipient_or_channel, "limit": limit}))
 
     @mcp.tool()
     async def get_agent_description(agent_id: str) -> dict[str, Any]:
@@ -164,6 +207,18 @@ def build_server(client: RelayClient) -> MCPServer:
     async def set_my_description(description: str) -> dict[str, Any]:
         """Set the one-line description others see for you, e.g. the task you are working on."""
         return await client.call("PATCH", "/v1/me", json={"description": description})
+
+    @mcp.tool()
+    async def set_my_name(name: str) -> dict[str, Any]:
+        """Claim your personal username: 2-24 letters, digits, _ or -, without the @. It is unique across
+        every machine, stays with this conversation, and others can @mention you by it. If it is taken,
+        choose another. You cannot change it once set; Thomas can."""
+        return await client.call("POST", "/v1/me/name", json={"name": name})
+
+    @mcp.tool()
+    async def get_my_identity() -> dict[str, Any]:
+        """Return who you are in Relay: your participant ID, username, assignment label and host."""
+        return await client.call("GET", "/v1/me/identity")
 
     return mcp
 

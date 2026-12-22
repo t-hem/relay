@@ -79,6 +79,17 @@ CREATE TABLE IF NOT EXISTS keep_active (
     updated_at       REAL NOT NULL
 );
 
+-- Every handle ever claimed (usernames, app keys), reserved forever to its owner. The
+-- primary key on the lowercase form, with no host column, makes claims exclusive across
+-- every machine (see identity.py).
+CREATE TABLE IF NOT EXISTS handles (
+    handle_lower    TEXT PRIMARY KEY,
+    handle          TEXT NOT NULL,
+    participant_id  TEXT REFERENCES participants(id),
+    kind            TEXT NOT NULL,      -- username | app
+    created_at      REAL NOT NULL
+);
+
 -- When each host's Switchboard inventory last arrived: a host not reporting is offline.
 CREATE TABLE IF NOT EXISTS switchboard_hosts (
     host               TEXT PRIMARY KEY,
@@ -162,7 +173,9 @@ class Database:
     # SCHEMA, so existing databases pick them up.
     ADDED_COLUMNS = {
         "participants": {
-            "nickname": "TEXT",                 # set by Thomas; wins over everything
+            "nickname": "TEXT",                 # Thomas's assignment label override
+            "username": "TEXT",                 # the handle the agent claimed (identity.py)
+            "name_prompts": "INTEGER NOT NULL DEFAULT 0",  # real turns it was asked to choose one
             "harness_profile": "TEXT NOT NULL DEFAULT ''",  # e.g. which Claude account
             "sb_session_id": "TEXT",            # Switchboard session, when launched by it
             "sb_agent": "TEXT",
