@@ -263,6 +263,27 @@ reply lists each mention and what it got. `get_unread_messages` returns unread m
 DMs with `channel` set, and reading the channel's history also marks them read. Unmentioned channel
 posts are not part of the notice.
 
+## Switchboard tasks
+
+Switchboard task sessions (for example job-finder's) are not Relay participants. When
+`SWITCHBOARD_MCP_TOKEN` or `SWITCHBOARD_MCP_BINDING` is set, the hooks exit at once, the MCP
+server offers no tools and never registers, and the Pi extension does nothing
+(`TASK_ENV` in `src/relay/config.py`; the Pi extension checks the same two names).
+
+Why those two variables: Switchboard sets them only for a session launched with a task binding,
+which gives the task Switchboard's own MCP server (`receive_followup`, `report_result`), and
+for its delivery-check runs, which verify new harness versions. It never sets them for a
+terminal the operator opens. Those terminals get follow-up delivery through
+`SWITCHBOARD_DELIVERY_TOKEN` and the Codex/Vibe wrappers, with no MCP server, because adding
+one would cost Codex its shared background server (any `-c` override does) and add tool
+approval prompts. Both routes share one delivery queue; the MCP layer exists only because
+tasks must report results and may run with a restricted tool list.
+
+Before this rule, Switchboard's launch flags already kept most tasks out (Pi tasks with a tool
+list run with `--no-extensions`; Vibe tasks use a private `VIBE_HOME`), but Claude tasks would
+still have run Relay's hooks, and Codex tasks or Pi tasks without a tool list would have
+registered normally.
+
 ## Apps
 
 A non-harness participant such as Lumi registers once with `POST /v1/apps`

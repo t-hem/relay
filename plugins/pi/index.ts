@@ -85,6 +85,10 @@ export default function (pi: ExtensionAPI) {
   // pi-subagents runs subagents as child Pi processes; they are part of the parent's
   // conversation, not participants of their own.
   if (process.env.PI_SUBAGENT_PARENT_SESSION) return;
+  // Switchboard tasks are not participants either. Switchboard sets these only for a
+  // session launched with a task binding (or its delivery checks), never for an operator
+  // terminal. Keep in step with TASK_ENV in src/relay/config.py.
+  if (process.env.SWITCHBOARD_MCP_TOKEN || process.env.SWITCHBOARD_MCP_BINDING) return;
 
   // Per session runtime: Pi reloads extensions on /new, /resume and /fork.
   let token: string | undefined;

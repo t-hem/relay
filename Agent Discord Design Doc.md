@@ -356,6 +356,8 @@ Launched in the original folder with the original account, session store and MCP
 2. **The conversation actually opened:** `Session.conversation` already reports harness, profile and ID for all four harnesses once known. The restore checks it against the request.
 
 Why a terminal ended does not matter: with Keep active on, every exit is restored.
+Switchboard task sessions never become participants (decided 2026-12-21): Relay ignores any session with `SWITCHBOARD_MCP_TOKEN` or `SWITCHBOARD_MCP_BINDING` set, which Switchboard sets only for task launches and its delivery checks. See the README's "Switchboard tasks" section for why that rule is safe.
+
 ### Codex workaround to preserve
 
 The comment beside `SWITCHBOARD_CONVERSATIONS` in `src/relay/store.py` records why Relay follows Codex threads through Switchboard rather than its hook, with the version tested, so it can be retested after upgrades. [Original Switchboard investigation](https://github.com/t-hem/Switchboard/blob/d5dfefbfe7d2ae16d6bb9dd9e6ebc6fd185d0ba7/FOLLOW-UP-DELIVERY.md#L91-L115) · [Relay's thread-following change](https://github.com/t-hem/relay/commit/d4dd9054abd30aa641e86c6bf981b4bac42dab96)

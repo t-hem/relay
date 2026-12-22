@@ -170,3 +170,29 @@ def test_listener_stops_when_claude_dies_even_if_its_shell_lives(monkeypatch, tm
     monkeypatch.setenv("CLAUDE_PID", str(fake.pid))  # already gone
     monkeypatch.setattr(hook, "post", lambda *a, **k: {"current": True, "wake": None})
     assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "Stop"}) == 0
+
+
+def test_switchboard_tasks_are_ignored(monkeypatch, capsys):
+    import io
+    import sys
+
+    import pytest
+
+    from relay import config, hook
+
+    monkeypatch.setattr(hook, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("contacted Relay")))
+    for name in config.TASK_ENV:
+        monkeypatch.delenv("SWITCHBOARD_MCP_TOKEN", raising=False)
+        monkeypatch.delenv("SWITCHBOARD_MCP_BINDING", raising=False)
+        monkeypatch.setenv(name, "x")
+        assert config.in_switchboard_task()
+        monkeypatch.setattr(sys, "argv", ["relay-hook", "--harness", "codex"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO('{"hook_event_name": "SessionStart", "session_id": "t1"}'))
+        with pytest.raises(SystemExit) as e:
+            hook.main()
+        assert e.value.code == 0
+    assert capsys.readouterr().out == ""
+    monkeypatch.delenv("SWITCHBOARD_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("SWITCHBOARD_MCP_BINDING", raising=False)
+    monkeypatch.setenv("SWITCHBOARD_DELIVERY_TOKEN", "operator terminal")
+    assert not config.in_switchboard_task()

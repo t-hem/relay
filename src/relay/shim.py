@@ -169,6 +169,10 @@ def build_server(client: RelayClient) -> MCPServer:
 
 
 async def run(harness: str) -> None:
+    if config.in_switchboard_task():
+        # The harness still starts this server; give it nothing, and never register.
+        await MCPServer(name="relay", instructions="Relay is not available in Switchboard tasks.").run_stdio_async()
+        return
     client = RelayClient(harness, config.service_url(), os.environ.get("RELAY_TOKEN"))
     server = build_server(client)
     try:

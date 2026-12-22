@@ -26,6 +26,17 @@ def service_url() -> str:
     return (url or DEFAULT_URL).rstrip("/")
 
 
+# Switchboard tasks are not Relay participants. Switchboard sets these only for a session
+# launched with a task binding (its MCP server for receive_followup/report_result) and for
+# its delivery-check runs; never for an operator terminal, whose follow-up delivery uses
+# SWITCHBOARD_DELIVERY_TOKEN instead. See README "Switchboard tasks".
+TASK_ENV = ("SWITCHBOARD_MCP_TOKEN", "SWITCHBOARD_MCP_BINDING")
+
+
+def in_switchboard_task() -> bool:
+    return any(os.environ.get(name) for name in TASK_ENV)
+
+
 def db_path() -> Path:
     default = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "relay" / "relay.db"
     return Path(os.environ.get("RELAY_DB", default))

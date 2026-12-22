@@ -376,6 +376,10 @@ def main() -> None:
     parser.add_argument("--listen-switchboard", metavar="SESSION_ID", help=argparse.SUPPRESS)
     parser.add_argument("--watch-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    from .config import in_switchboard_task
+
+    if in_switchboard_task():  # tasks are not participants: no identity, notices or listeners
+        sys.exit(0)
     if args.keepalive:
         keepalive(args.harness, args.keepalive, args.watch_pid)
         return
