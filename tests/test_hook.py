@@ -196,3 +196,25 @@ def test_switchboard_tasks_are_ignored(monkeypatch, capsys):
     monkeypatch.delenv("SWITCHBOARD_MCP_BINDING", raising=False)
     monkeypatch.setenv("SWITCHBOARD_DELIVERY_TOKEN", "operator terminal")
     assert not config.in_switchboard_task()
+
+
+def test_vibe_reports_the_tools_of_the_plugin_snapshot_it_loaded(monkeypatch, tmp_path):
+    import json
+
+    from relay import config, hook
+
+    def snapshot(env):
+        d = tmp_path / str(len(list(tmp_path.iterdir())))
+        d.mkdir()
+        (d / "mcp.json").write_text(json.dumps({"mcpServers": {"relay": {"command": "relay-shim", "env": env}}}))
+        return str(d)
+
+    monkeypatch.setenv("PLUGIN_ROOT", snapshot({"RELAY_DEBUG": "1"}))  # a conversation from before the tools
+    assert hook.loaded_tools_revision("vibe") == 0
+    monkeypatch.setenv("PLUGIN_ROOT", snapshot({"RELAY_TOOLS_REVISION": "4"}))
+    assert hook.loaded_tools_revision("vibe") == config.TOOLS_REVISION
+    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "missing"))
+    assert hook.loaded_tools_revision("vibe") == 0
+    assert hook.loaded_tools_revision("claude-code") == config.TOOLS_REVISION  # reads the live server
+    monkeypatch.delenv("PLUGIN_ROOT")
+    assert hook.loaded_tools_revision("vibe") == config.TOOLS_REVISION

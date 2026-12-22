@@ -79,7 +79,7 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             "parent_session_id": payload.get("parent_session_id"),
             "profile": profile(harness),
             "delivery_modes": delivery,
-            "tools_revision": config.TOOLS_REVISION,
+            "tools_revision": loaded_tools_revision(harness),
         }
         procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
         if harness in KEEPALIVE_HARNESSES:
@@ -316,6 +316,27 @@ def _listen(harness: str, session_id: str, wake, alive) -> bool:
         else:
             time.sleep(1)
     return False
+
+
+def loaded_tools_revision(harness: str) -> int:
+    """The tools revision the harness actually loaded, which may be older than this code.
+
+    Vibe pins a snapshot of each plugin to a conversation when it is created and keeps it
+    across resumes, and caches tool lists by the snapshot's MCP config, so a resumed Vibe
+    conversation can run today's hook with an old tool list. Its hooks get PLUGIN_ROOT, the
+    snapshot it loaded; RELAY_TOOLS_REVISION in that mcp.json says which tools it has (2 and
+    up have set_my_name). Other harnesses read the tool list from the running MCP server.
+    """
+    root = os.environ.get("PLUGIN_ROOT")
+    if harness != "vibe" or not root:
+        return config.TOOLS_REVISION
+    try:
+        with open(os.path.join(root, "mcp.json")) as f:
+            servers = json.load(f).get("mcpServers", {})
+        revision = int(servers.get("relay", {}).get("env", {}).get("RELAY_TOOLS_REVISION", 0))
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return config.TOOLS_REVISION if revision >= 2 else 0
 
 
 def turn_end(harness: str, session_id: str) -> None:
