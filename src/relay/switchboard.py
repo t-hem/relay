@@ -48,9 +48,12 @@ def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         conv = s.get("conversation") if isinstance(s.get("conversation"), dict) else {}
         titles = s.get("titles") if isinstance(s.get("titles"), dict) else {}
+        resume = s.get("resume") if isinstance(s.get("resume"), dict) else {}
         out.append({
             "id": s.get("id"), "pid": s.get("pid"), "status": s.get("status", "running"),
-            "agent": s.get("agent"), "cwd": s.get("cwd"),
+            "agent": s.get("agent"), "cwd": s.get("cwd"), "createdAt": s.get("createdAt"),
+            "exitCode": s.get("exitCode"), "idempotencyKey": s.get("idempotencyKey"),
+            "resume": {"conversationId": resume.get("conversationId")} if resume.get("conversationId") else None,
             "customTitle": s.get("customTitle"), "title": s.get("title"),
             "titles": {k: titles.get(k) for k in ("user", "external", "harness")},
             "conversation": {k: conv.get(k) for k in ("harness", "id", "profile")},
@@ -78,6 +81,23 @@ class SwitchboardClient:
         self._warned = False
         return data if isinstance(data, list) else data.get("sessions", [])
 
+    async def restore(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Launch one Keep active restore; the result Relay's restore_result takes."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        body = {"agent": req["agent"], "cwd": req["cwd"], "label": req.get("label") or None,
+                "resume": {"conversationId": req["conversation_id"]}, "idempotencyKey": req["restore_id"]}
+        try:
+            r = await self.http.post("/sessions", json=body, headers=headers, timeout=30)
+        except httpx.HTTPError as e:
+            return {"ok": False, "error": f"Switchboard unreachable: {e}"}
+        if r.is_success:
+            return {"ok": True, "session_id": r.json().get("id")}
+        try:
+            error = r.json().get("error") or r.json().get("message") or r.text
+        except ValueError:
+            error = r.text
+        return {"ok": False, "status": r.status_code, "error": f"Switchboard refused the launch: {error}"[:500]}
+
     async def close(self) -> None:
         await self.http.aclose()
 
@@ -102,6 +122,12 @@ async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
                     r = await relay.post("/v1/switchboard/sessions", json={"host": host, "sessions": slim(sessions)})
                     r.raise_for_status()
                     warned = False
+                    for req in r.json().get("restores", []):
+                        log.info("restoring %s (%s) for Relay", req["participant_id"], req["conversation_id"])
+                        result = await sb.restore(req)
+                        if not result["ok"]:
+                            log.warning("restore of %s failed: %s", req["participant_id"], result["error"])
+                        await relay.post(f"/v1/switchboard/restores/{req['restore_id']}", json=result)
                 except httpx.HTTPError as e:
                     if not warned:
                         log.warning("Relay not reachable at %s (%s)", relay_url, e)

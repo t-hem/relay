@@ -94,8 +94,8 @@ def test_another_machine_pushes_its_switchboard_titles():
         ).json()["participant_id"]
         session = {"id": "sb1", "pid": 200, "status": "running", "agent": "claude",
                    "titles": {"user": "Debt-Management Claude"}, "env": {"SECRET": "x"}}
-        assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0}
-        assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1}
+        assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0, "restores": []}
+        assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1, "restores": []}
         assert store.get_participant(pid)["display_name"] == "Debt-Management Claude"
 
 

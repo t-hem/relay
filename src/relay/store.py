@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from .db import Database
+from .restore import RestoreMixin
 
 DELIVERY_MODES = ("normal", "immediate")
 # Names from before the two-mode design; old shims still send "passive".
@@ -119,7 +120,7 @@ def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> 
     return None
 
 
-class Store:
+class Store(RestoreMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -201,7 +202,7 @@ class Store:
             return row["description"] or row["id"]
         return f"{row['description'] or row['harness'] or 'agent'}{model} {row['id']}"
 
-    def _describe(self, row: Any, now: float) -> dict[str, Any]:
+    def _describe(self, row: Any, now: float, keep: Any = None, hosts: dict[str, float] | None = None) -> dict[str, Any]:
         name = self.display_name(row)
         if row["archived_at"] is not None:
             status = "archived"
@@ -220,18 +221,21 @@ class Store:
             "kind": row["kind"],
             "lifetime": row["lifetime"],
             "status": status,
+            "keep_active": self._describe_keep_active(keep, hosts or {}, now),
         }
 
     def get_participant(self, participant_id: str) -> dict[str, Any]:
         row = self._one("SELECT * FROM participants WHERE id = ?", (participant_id,))
         if row is None:
             raise NotFound(f"no participant {participant_id!r}")
-        return self._describe(row, _now())
+        keep = self._one("SELECT * FROM keep_active WHERE participant_id = ? AND enabled = 1", (participant_id,))
+        return self._describe(row, _now(), keep, self._host_seen())
 
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = _now()
         rows = self._all("SELECT * FROM participants ORDER BY created_at")
-        out = [self._describe(r, now) for r in rows]
+        keep, hosts = self._keep_active_rows(), self._host_seen()
+        out = [self._describe(r, now, keep.get(r["id"]), hosts) for r in rows]
         if online_only:
             out = [p for p in out if p["status"] == "online"]
         return out
@@ -1005,6 +1009,12 @@ class Store:
             if c.execute("UPDATE participants SET nickname = ? WHERE id = ?", (nickname, participant_id)).rowcount == 0:
                 raise NotFound(f"no participant {participant_id!r}")
         return self.get_participant(participant_id)
+
+    def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
+        """One host's Switchboard sessions: titles and Codex threads first, then Keep
+        active, whose launches for that host come back in "restores"."""
+        changed = self.apply_switchboard_sessions(host, sessions)
+        return {"changed": changed, "restores": self.reconcile_restores(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Copy Switchboard session titles onto the participants they belong to.

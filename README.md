@@ -233,6 +233,26 @@ Thomas is exempt from the limits. The notice hook asks `POST /v1/sessions/inbox`
 call, so it uses only the standard library (about 50 ms) and gives up after 1.5 s. Older names
 (`passive`, `active`) are accepted and treated as `normal`.
 
+## Keep active
+
+The **Keep active** button beside **Rename** marks an agent to be kept running. Whenever its
+terminal is gone (`/exit`, the terminal closed in Switchboard, a crash, a reboot), Relay has that
+machine's Switchboard reopen the same conversation (`POST /sessions` with `resume`), in the
+Switchboard agent (so the same account) and folder it last ran in, with no prompt. It comes back
+as the same participant with its unread messages. Turning the button off is the only way to keep
+it down; it takes effect at once, with no restart. Only agents seen in a Switchboard terminal can
+be kept active.
+
+A machine is asked only in the reply to its own Switchboard report: the Relay server's poller,
+or that machine's `relay-switchboard-sync`. A machine that is off or not reporting for 40 seconds
+is never sent anything and its agents show **waiting for host** until it reports again. Each
+agent backs off between attempts (30 s doubling to 15 min) and stops after 6 with **needs
+attention** and a **Retry** button; a refused launch (unknown agent, missing folder) or a terminal
+that opens a different conversation needs attention at once. A machine gets at most one launch
+every 10 seconds, which staggers restores after a reboot. An agent that is online somewhere other
+than a Switchboard terminal is left alone. The sidebar marks kept-active agents with ↻ (amber
+while restoring or waiting, red when it needs attention). See `src/relay/restore.py`.
+
 ## Mentions
 
 A channel post can mention participants with `@` and an agent ID, nickname or Switchboard title,

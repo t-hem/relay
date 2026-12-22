@@ -278,7 +278,7 @@ Telling idle from busy, a pending tool approval, a queued prompt or other modal 
 
 ## Session restoration (Keep active)
 
-Proposed 2026-12-21. Thomas marks a participant **Keep active** in Relay. Whenever its terminal is gone (a host reboot, a crash, `/exit`, the terminal closed in Switchboard, anything), the agent comes back in the same harness conversation, under the same account, with its existing Relay identity and unread messages. The terminal waits idle until it receives work: no synthetic startup message. The only way to keep such an agent down is to turn Keep active off, which takes effect at once (it is stored in Relay's database and read on every check, so no restart is needed).
+Proposed 2026-12-21; built 2026-12-21 (Switchboard `resume` field, Relay `restore.py`, web UI controls). Restart and Retire controls, the per-harness acceptance checks for Vibe and Pi, and the Codex cold-restore question are still open. Thomas marks a participant **Keep active** in Relay. Whenever its terminal is gone (a host reboot, a crash, `/exit`, the terminal closed in Switchboard, anything), the agent comes back in the same harness conversation, under the same account, with its existing Relay identity and unread messages. The terminal waits idle until it receives work: no synthetic startup message. The only way to keep such an agent down is to turn Keep active off, which takes effect at once (it is stored in Relay's database and read on every check, so no restart is needed).
 
 Identity rules stay as they are: a harness conversation ID maps to one participant, resuming it reuses that participant, and a new conversation gets a new identity even in the same folder (two agents can share a checkout; two Claude accounts can share a memory file without sharing a conversation).
 
@@ -324,7 +324,7 @@ A restore request, as Relay hands it to the host (field names illustrative):
 5. **Verify.** Compare the conversation Switchboard reports for the new terminal, and the Relay participant it binds to, with the requested pair. On a mismatch, a missing transcript, an ambiguous binding or an account prompt, stop and show "Needs attention". Never substitute the latest conversation or quietly start a fresh one.
 6. **Check wake readiness separately.** Report whether immediate delivery has a listener. A correctly restored idle terminal may be online with only normal delivery. Queued messages are kept, and a healthy process is never restarted just to fix its listener.
 
-Transient failures are retried with growing delays up to a cap; after that, the last error is shown with a manual retry. If Relay restarts while a host is launching a terminal, it reconciles that host's inventory before retrying.
+A host is only asked in the reply to its own inventory, so a host that is off or unreachable is never sent requests; it shows "Waiting for host" once it has not reported for 40 seconds. Transient failures are retried with growing delays up to a cap; after that, the last error is shown with a manual retry. If Relay restarts while a host is launching a terminal, it reconciles that host's inventory before retrying.
 
 ### Operator controls
 

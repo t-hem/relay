@@ -60,6 +60,11 @@
     font: inherit; font-weight: 700; width: 320px; max-width: 55%; outline: none;
   }
   main > header .title.pair { max-width: 75%; }
+  main > header .keep.on { color: var(--text); background: var(--active); }
+  .keepstate { flex: none; font-size: 12px; color: var(--muted); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .keepstate.wait, .ka.wait { color: #f0b232; }
+  .keepstate.bad, .ka.bad { color: #f23f43; }
+  .ka { margin-left: 5px; font-size: 11px; color: var(--faint); }
   main > header .info { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #messages { flex: 1; overflow-y: auto; padding: 16px 20px; }
   .msg { padding: 4px 0; }
@@ -101,7 +106,7 @@
   </div>
 </nav>
 <main>
-  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Rename</button><span class="info" id="info"></span></header>
+  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Rename</button><button class="rename keep" id="keep" type="button" hidden>Keep active</button><span class="keepstate" id="keepState" hidden></span><button class="rename" id="retry" type="button" hidden>Retry</button><span class="info" id="info"></span></header>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
@@ -186,7 +191,7 @@ function renderSidebar() {
     : !!cur && cur.kind === "dm" && cur.id !== stickyDm && withMe(cur) && cur.members.includes(p.id);
   const personButton = (p) => `<button class="item ${personActive(p) ? "active" : ""}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness].filter(Boolean).join(" · "))}">
       <span class="dot ${p.status}"></span>
-      <span class="label">${esc(p.display_name)}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
+      <span class="label">${esc(p.display_name)}${p.keep_active ? `<span class="ka ${keepClass(p.keep_active.state)}" title="Keep active: ${esc(p.keep_active.label)}">↻</span>` : ""}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
   const others = state.participants.filter((p) => p.id !== state.me);
   const group = (status) => others.filter((p) => p.status === status);
   $("online").innerHTML = group("online").map(personButton).join("") || '<div class="empty">Nobody</div>';
@@ -267,6 +272,7 @@ async function renderMain() {
     headerPerson = person;
   }
   $("rename").hidden = !headerPerson;
+  renderKeep(headerPerson);
   const canPost = !conv || conv.kind === "channel" || conv.members.includes(state.me);
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
@@ -316,6 +322,33 @@ function startRename() {
   input.addEventListener("blur", () => finish(true));
 }
 $("rename").addEventListener("click", startRename);
+
+// Keep active: the agent comes back in the same conversation whenever its terminal is gone.
+const keepClass = (state) => state === "needs_attention" ? "bad" : state === "running" ? "" : "wait";
+function renderKeep(p) {
+  const k = p?.keep_active;
+  $("keep").hidden = !(p && p.kind === "agent" && p.status !== "archived");
+  $("keep").classList.toggle("on", !!k);
+  $("keep").textContent = k ? "Keep active: on" : "Keep active: off";
+  $("keep").title = k ? "Turn off to let this agent stay down"
+    : "Bring this agent back in the same conversation whenever its terminal is gone, including after a reboot";
+  $("keepState").hidden = !k;
+  if (k) {
+    $("keepState").className = "keepstate " + keepClass(k.state);
+    $("keepState").textContent = k.label + (k.detail ? ` (${k.detail})` : "");
+    $("keepState").title = $("keepState").textContent;
+  }
+  $("retry").hidden = !(k && (k.state === "needs_attention" || k.state === "retrying"));
+}
+async function keepAction(path, opts) {
+  try { await api(path, opts); }
+  catch (err) { $("note").className = "note error"; $("note").textContent = err.message; }
+  await refresh();
+}
+$("keep").addEventListener("click", () => headerPerson && keepAction(`/ui/participants/${headerPerson.id}/keep-active`,
+  { method: "PUT", body: JSON.stringify({ enabled: !headerPerson.keep_active }) }));
+$("retry").addEventListener("click", () => headerPerson && keepAction(`/ui/participants/${headerPerson.id}/keep-active/retry`,
+  { method: "POST" }));
 
 async function refresh() {
   state = await api("/ui/state");

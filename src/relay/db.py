@@ -58,6 +58,34 @@ CREATE TABLE IF NOT EXISTS pending_bindings (
     created_at      REAL NOT NULL
 );
 
+-- Keep active: the conversation to bring back when its terminal is gone (see restore.py).
+CREATE TABLE IF NOT EXISTS keep_active (
+    participant_id   TEXT PRIMARY KEY REFERENCES participants(id),
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    host             TEXT NOT NULL,
+    sb_agent         TEXT NOT NULL,     -- Switchboard agent name; resolves the account on the host
+    harness          TEXT NOT NULL,     -- as Switchboard names it: claude, codex, vibe, pi
+    conversation_id  TEXT NOT NULL,
+    cwd              TEXT NOT NULL,
+    label            TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL DEFAULT 'pending',
+    detail           TEXT,
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at  REAL NOT NULL DEFAULT 0,
+    restore_id       TEXT,              -- the request handed to the host, awaiting its terminal
+    restore_sent_at  REAL,
+    sb_session_id    TEXT,
+    running_since    REAL,
+    updated_at       REAL NOT NULL
+);
+
+-- When each host's Switchboard inventory last arrived: a host not reporting is offline.
+CREATE TABLE IF NOT EXISTS switchboard_hosts (
+    host               TEXT PRIMARY KEY,
+    last_inventory_at  REAL NOT NULL,
+    last_launch_at     REAL
+);
+
 CREATE TABLE IF NOT EXISTS conversations (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     kind        TEXT NOT NULL CHECK (kind IN ('dm', 'channel')),

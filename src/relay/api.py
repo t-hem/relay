@@ -59,6 +59,17 @@ class SwitchboardSessions(BaseModel):
     sessions: list[dict[str, Any]]
 
 
+class RestoreResult(BaseModel):
+    ok: bool
+    session_id: str | None = None
+    error: str | None = None
+    status: int | None = None
+
+
+class KeepActive(BaseModel):
+    enabled: bool
+
+
 class AppRegistration(BaseModel):
     app_key: str
     description: str
@@ -131,7 +142,13 @@ def create_app(
                 while True:
                     sessions = await sb.sessions()
                     if sessions is not None:
-                        await asyncio.to_thread(store.apply_switchboard_sessions, host, sessions)
+                        result = await asyncio.to_thread(store.switchboard_inventory, host, switchboard.slim(sessions))
+                        for req in result["restores"]:
+                            outcome = await sb.restore(req)
+                            await asyncio.to_thread(
+                                store.restore_result, req["restore_id"], outcome["ok"], outcome.get("session_id"),
+                                outcome.get("error"), outcome.get("status"),
+                            )
                     await asyncio.sleep(10)
 
             tasks.append(asyncio.create_task(switchboard_titles()))
@@ -198,8 +215,12 @@ def create_app(
     @app.post("/v1/switchboard/sessions")
     def switchboard_sessions(body: SwitchboardSessions) -> dict[str, Any]:
         """Another machine's Switchboard sessions, pushed by its relay-switchboard-sync."""
-        changed = store.apply_switchboard_sessions(body.host, switchboard.slim(body.sessions))
-        return {"changed": changed}
+        return store.switchboard_inventory(body.host, switchboard.slim(body.sessions))
+
+    @app.post("/v1/switchboard/restores/{restore_id}")
+    def switchboard_restore_result(restore_id: str, body: RestoreResult) -> dict[str, Any]:
+        """A host's outcome for a Keep active restore it was handed."""
+        return store.restore_result(restore_id, body.ok, body.session_id, body.error, body.status)
 
     @app.post("/v1/apps")
     def register_app(body: AppRegistration) -> dict[str, Any]:
@@ -276,6 +297,14 @@ def create_app(
     @app.patch("/ui/participants/{participant_id}")
     def ui_rename(participant_id: str, body: Nickname) -> dict[str, Any]:
         return store.set_nickname(participant_id, body.nickname)
+
+    @app.put("/ui/participants/{participant_id}/keep-active")
+    def ui_keep_active(participant_id: str, body: KeepActive) -> dict[str, Any]:
+        return store.set_keep_active(participant_id, body.enabled)
+
+    @app.post("/ui/participants/{participant_id}/keep-active/retry")
+    def ui_restore_retry(participant_id: str) -> dict[str, Any]:
+        return store.retry_restore(participant_id)
 
     @app.get("/ui/events")
     async def ui_events(request: Request) -> StreamingResponse:
