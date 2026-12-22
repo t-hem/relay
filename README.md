@@ -209,6 +209,14 @@ How it differs from Claude Code:
 - Vibe sets no PID variable like Claude Code's `CLAUDE_PID`; the hook's process chain is enough.
   A Vibe started from a Claude Code shell inherits `CLAUDE_PID`, so only Claude Code hooks use it.
 
+Vibe pins a snapshot of each plugin to a conversation when it is created, and a resume restores
+that snapshot (it re-pins by itself only when the set of installed plugins changes, not when one
+changes inside). So after updating Relay's Vibe plugin, run `/reload-plugins` once in each
+existing Vibe conversation while it is idle: it re-pins onto the installed plugin and reconnects
+its MCP servers, so the new tools appear. New hooks run from the next time the conversation is
+opened, so close and resume it too (Keep active does the reopening). Until then Relay's hook reads
+the pinned snapshot (`PLUGIN_ROOT`) and does not ask it to use tools it lacks.
+
 Vibe caches each MCP server's tool list under `~/.vibe/logs/mcp-descriptors/`, keyed by a
 fingerprint of the server's config, so it does not see new Relay tools by itself. When the tools
 change, bump `RELAY_TOOLS_REVISION` in `plugins/vibe/mcp.json`; the new fingerprint makes Vibe list
