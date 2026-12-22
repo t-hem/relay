@@ -166,6 +166,7 @@ class RestoreMixin:
                    for s in running if (s.get("conversation") or {}).get("id")}
         by_resume = {(s.get("resume") or {}).get("conversationId"): s for s in running if (s.get("resume") or {}).get("conversationId")}
         exited = {s.get("idempotencyKey"): s for s in sessions if s.get("status") == "exited" and s.get("idempotencyKey")}
+        self._running_ids = {s.get("id") for s in running}
         requests: list[dict[str, Any]] = []
         changed = False
         with self.tx() as c:
@@ -226,7 +227,12 @@ class RestoreMixin:
                 return {"state": "needs_attention", "detail": "the terminal never reported which conversation it opened"}
             return {"state": "starting", "sb_session_id": starting.get("id"), "running_since": None}
         upd = {"running_since": None}
-        if p is not None and p["archived_at"] is None and p["last_seen"] is not None and now - p["last_seen"] <= self.presence_timeout:
+        # The terminal Relay last saw it in is gone from Switchboard: it is down now, even
+        # though presence (from heartbeats, with nothing sent after a kill) has not lapsed yet.
+        last_terminal = t["sb_session_id"] or (p["sb_session_id"] if p is not None else None)
+        terminal_gone = bool(last_terminal) and last_terminal not in self._running_ids
+        if (not terminal_gone and p is not None and p["archived_at"] is None and p["last_seen"] is not None
+                and now - p["last_seen"] <= self.presence_timeout):
             # Online but not in any Switchboard terminal here: running somewhere else. Leave it.
             return {**upd, "state": "running", "detail": "online outside a Switchboard terminal"}
         if t["state"] == "needs_attention":

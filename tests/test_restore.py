@@ -238,3 +238,22 @@ def test_a_switchboard_that_ignores_resume_gets_its_stray_terminal_closed():
     result = asyncio.run(run())
     assert not result["ok"] and result["status"] == 426 and "update and restart" in result["error"]
     assert calls == [("POST", "/sessions"), ("DELETE", "/sessions/fresh")]
+
+
+def test_a_killed_terminal_is_restored_without_waiting_for_presence_to_lapse(store, clock):
+    pid = agent(store, online=True)  # a kill sends nothing: presence still looks fresh
+    store.set_keep_active(pid, True)
+    live = {"id": "s1", "status": "running", "conversation": {"harness": "claude", "id": "c1"}}
+    store.reconcile_restores(HOST, [live])
+    assert keep(store, pid)["state"] == "running"
+    clock.t += 5
+    assert len(store.reconcile_restores(HOST, [])) == 1  # s1 is gone: restore now
+
+
+def test_an_agent_whose_terminal_still_runs_is_left_alone(store):
+    # An older terminal that reports no conversation, but is the one the agent runs in.
+    pid = agent(store, online=True)
+    with store.tx() as c:
+        c.execute("UPDATE participants SET sb_session_id = 'old' WHERE id = ?", (pid,))
+    store.set_keep_active(pid, True)
+    assert store.reconcile_restores(HOST, [{"id": "old", "status": "running"}]) == []
