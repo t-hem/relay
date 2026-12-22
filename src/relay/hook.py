@@ -194,6 +194,18 @@ def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
         time.sleep(interval)
 
 
+def claude_print_mode() -> bool:
+    """Whether the Claude Code running this hook is a one-shot `claude -p` / `--print` run."""
+    import psutil
+
+    try:
+        pid = int(os.environ.get("CLAUDE_PID") or 0) or os.getppid()
+        args = psutil.Process(pid).cmdline()
+    except (ValueError, psutil.Error):
+        return False
+    return any(a in ("-p", "--print") for a in args[1:])
+
+
 def listen(harness: str, payload: dict) -> int:
     """Immediate-delivery listener, run as a Claude Code `asyncRewake` hook on SessionStart
     and Stop. Long-polls Relay and, when an immediate DM or mention arrives, exits 2 with
@@ -204,13 +216,28 @@ def listen(harness: str, payload: dict) -> int:
     session_id = payload.get("session_id")
     if not session_id or payload.get("agent_id"):  # subagents share the parent's conversation
         return 0
+    if claude_print_mode():  # `claude -p` waits for async hooks, so a listener would hold it open forever
+        return 0
 
     def wake(text: str) -> bool:
         print(text, file=sys.stderr)
         return True  # stop: exiting is what wakes Claude Code
 
+    # Watch Claude Code itself: the hook runs under a shell that outlives it when it dies.
+    claude = int(os.environ.get("CLAUDE_PID") or 0)
     parent = os.getppid()
-    return 2 if _locked_listen(harness, session_id, wake, lambda: os.getppid() == parent) else 0
+    alive = (lambda: _pid_alive(claude)) if claude else (lambda: os.getppid() == parent)
+    return 2 if _locked_listen(harness, session_id, wake, alive) else 0
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def listen_switchboard(harness: str, session_id: str, watch_pid: int) -> None:
@@ -229,16 +256,7 @@ def listen_switchboard(harness: str, session_id: str, watch_pid: int) -> None:
             procs.debug_log("hook", session_id=session_id, switchboard_delivery_error=str(e))
         return False
 
-    def alive() -> bool:
-        try:
-            os.kill(watch_pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass
-        return True
-
-    _locked_listen(harness, session_id, wake, alive)
+    _locked_listen(harness, session_id, wake, lambda: _pid_alive(watch_pid))
 
 
 def _locked_listen(harness: str, session_id: str, wake, alive) -> bool:

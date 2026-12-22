@@ -137,3 +137,36 @@ def test_service_url_from_env_then_machine_file(monkeypatch, tmp_path):
     assert config.service_url() == "https://relay.example.ts.net:8446"
     monkeypatch.setenv("RELAY_URL", "http://other:1")
     assert config.service_url() == "http://other:1"
+
+
+def test_listener_stays_out_of_claude_print_runs(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+
+    from relay import hook
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(hook, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("polled Relay")))
+    fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "-p", "hi"])
+    try:
+        monkeypatch.setenv("CLAUDE_PID", str(fake.pid))
+        assert hook.claude_print_mode()
+        assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "SessionStart"}) == 0
+    finally:
+        fake.kill()
+    monkeypatch.setenv("CLAUDE_PID", str(__import__("os").getpid()))
+    assert not hook.claude_print_mode()
+
+
+def test_listener_stops_when_claude_dies_even_if_its_shell_lives(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+
+    from relay import hook
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    fake = subprocess.Popen([sys.executable, "-c", "pass"])
+    fake.wait()
+    monkeypatch.setenv("CLAUDE_PID", str(fake.pid))  # already gone
+    monkeypatch.setattr(hook, "post", lambda *a, **k: {"current": True, "wake": None})
+    assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "Stop"}) == 0
