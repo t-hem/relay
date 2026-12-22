@@ -246,6 +246,13 @@ export default function (pi: ExtensionAPI) {
     if (text) return { message: { customType: "relay", content: text, display: true } };
   });
 
+  // The turn ended: Relay sends what waited during it (immediate messages wait while a turn runs).
+  pi.on("agent_end", async () => {
+    if (!sessionId) return;
+    await request("POST", "/v1/sessions/turn", { harness: HARNESS, session_id: sessionId, state: "end" }, undefined, 1500)
+      .catch(() => {});
+  });
+
   pi.on("tool_result", async (event: any) => {
     const text = await notice();
     if (!text) return;
@@ -299,14 +306,16 @@ export default function (pi: ExtensionAPI) {
     (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
 
   tool("relay_get_unread_messages", "Relay: unread messages",
-    "Return your unread Relay direct messages and @mentions, oldest first, and mark them read. A mention " +
-    "has its channel set; answer it in that channel.",
+    "Return your unread Relay direct messages, and unread channel activity as one transcript per channel " +
+    "(earlier posts as context, then the new ones, each with its message ID and time), and mark them read.",
     Type.Object({}), () => call("GET", "/v1/me/unread"));
 
   tool("relay_get_conversation_history", "Relay: history",
-    "Return past Relay messages, newest last, from a DM (give the participant ID) or a channel (give '#name').",
-    Type.Object({ recipient_or_channel: Type.String(), limit: Type.Optional(Type.Number()) }),
-    (p) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}`));
+    "Return past Relay messages, newest last, from a DM (give the participant ID) or a channel (give '#name'). " +
+    "before: a message ID, to get only messages older than it (e.g. the first ID a transcript showed).",
+    Type.Object({ recipient_or_channel: Type.String(), limit: Type.Optional(Type.Number()), before: Type.Optional(Type.Number()) }),
+    (p) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}` +
+      (p.before ? `&before=${p.before}` : "")));
 
   tool("relay_get_agent_description", "Relay: describe agent",
     "Return a Relay participant's description, model, harness, kind and status.",

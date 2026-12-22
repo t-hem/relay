@@ -21,8 +21,78 @@
   /* sidebar */
   nav { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   nav header { padding: 14px 16px; font-weight: 700; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
-  nav header .conn { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--offline); }
+  nav header .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--offline); }
   nav header .conn.live { background: var(--online); }
+  .iconbtn {
+    margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 4px;
+    background: none; color: var(--muted); cursor: pointer; padding: 0;
+  }
+  .iconbtn:hover { background: var(--hover); color: var(--text); }
+  .iconbtn svg { width: 18px; height: 18px; }
+  /* settings modal, Discord style: the app dims behind a large dialog with its own nav */
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: grid; place-items: center; z-index: 10; }
+  .overlay[hidden] { display: none; }
+  .dialog {
+    width: min(1200px, calc(100vw - 48px)); height: min(860px, calc(100vh - 48px)); display: grid;
+    grid-template-columns: 240px 1fr; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,.5);
+  }
+  .dialog aside { background: var(--panel); padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .dialog aside .tab { text-align: left; padding: 8px 10px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+  .dialog aside .tab:hover { background: var(--hover); color: var(--text); }
+  .dialog aside .tab.active { background: var(--active); color: #fff; }
+  .dialog section { background: var(--main); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .dialog section > header { display: flex; align-items: center; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+  .dialog section > header h1 { font-size: 17px; margin: 0; }
+  .dialog .page { flex: 1; overflow-y: auto; padding: 8px 40px 40px; }
+  .dialog .page[hidden] { display: none; }
+  .setting { padding: 20px 0; border-bottom: 1px solid #3f4147; max-width: 860px; }
+  .setting h3 { margin: 0 0 4px; font-size: 16px; color: #fff; }
+  .setting p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .setting .err { color: #f23f43; font-size: 13px; margin-top: 6px; min-height: 0; }
+  .plist { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .prow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--panel); border-radius: 6px; }
+  .prow .label { flex: 1; min-width: 0; }
+  .prow .label .sub { display: block; font-size: 12px; color: var(--faint); }
+  .prow .state { font-size: 12px; color: var(--muted); max-width: 45%; text-align: right; }
+  .prow .state.wait { color: var(--warn); } .prow .state.bad { color: #f23f43; }
+  .prow button, .addrow button {
+    border: 0; border-radius: 4px; padding: 4px 10px; background: var(--hover); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .prow button:hover, .addrow button:hover { color: var(--text); background: var(--active); }
+  .addrow { display: flex; gap: 8px; }
+  select, .logbar input[type=search] {
+    background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px;
+  }
+  .addrow select { min-width: 360px; }
+  .numbers { display: flex; gap: 24px; }
+  .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .numbers input { width: 80px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  /* requests & responses */
+  .logbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; position: sticky; top: 0; background: var(--main); z-index: 1; }
+  .logbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+  .logbar input[type=search] { width: 220px; }
+  .logbar .count { margin-left: auto; color: var(--faint); font-size: 12px; }
+  .log { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+  .log th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid #3f4147; }
+  .log td { padding: 6px 8px; border-bottom: 1px solid #2f3136; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log tr.entry { cursor: pointer; }
+  .log tr.entry:hover td { background: var(--hover); }
+  .log tr.entry.open td { background: var(--active); }
+  .log .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .log .dir { font-size: 11px; font-weight: 700; border-radius: 3px; padding: 1px 6px; }
+  .dir.in { background: rgba(88,101,242,.25); color: #c9cdfb; }
+  .dir.out { background: rgba(35,165,90,.2); color: #7ee2a8; }
+  .dir.wake { background: rgba(240,178,50,.2); color: #f0b232; }
+  .log .st.bad { color: #f23f43; } .log .faint { color: var(--faint); }
+  .log tr.detail td { white-space: normal; background: #2b2d31; padding: 12px; }
+  .detail .bodies { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .detail pre { margin: 0; background: #1e1f22; border-radius: 4px; padding: 10px; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+  .detail .meta2 { color: var(--faint); font-size: 12px; margin-bottom: 8px; }
+  .more { display: block; margin: 12px auto; border: 0; border-radius: 4px; padding: 6px 14px; background: var(--hover); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+  .more:hover { background: var(--active); color: var(--text); }
+  .more[hidden] { display: none; }
+  .logbar select { max-width: 240px; }
   .scroll { overflow-y: auto; flex: 1; padding: 8px 8px 16px; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 8px 4px; font-weight: 600; }
   .item {
@@ -96,7 +166,10 @@
 </head>
 <body>
 <nav>
-  <header>Relay <span class="conn" id="conn" title="Live updates"></span></header>
+  <header>Relay <span class="conn" id="conn" title="Live updates"></span>
+    <button class="iconbtn" id="openSettings" type="button" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.73 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.31-.08.63-.08.94s.02.63.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.61.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.25 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.23.09.49 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+    </button></header>
   <div class="scroll">
     <h2>Channels</h2><div id="channels"></div>
     <h2>Direct messages</h2><div id="dms"></div>
@@ -115,6 +188,59 @@
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
+<div class="overlay" id="modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <aside>
+      <button class="tab active" data-tab="settings" type="button">Settings</button>
+      <button class="tab" data-tab="log" type="button">Requests &amp; responses</button>
+    </aside>
+    <section>
+      <header><h1 id="modalTitle">Settings</h1>
+        <button class="iconbtn" id="closeSettings" type="button" title="Close (Esc)" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg>
+        </button></header>
+      <div class="page" id="page-settings">
+        <div class="setting" id="set-receive">
+          <h3>Always receive #general as immediate</h3>
+          <p>These agents are woken for every post in #general, not only when @mentioned. When one can't be woken right now, the post waits in its inbox.</p>
+          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-send">
+          <h3>Always send #general as immediate</h3>
+          <p>Every post these participants make in #general wakes every online agent. Each agent still gets at most 4 immediate messages from the same sender in 10 minutes; past that, posts wait in its inbox.</p>
+          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-context">
+          <h3>#general previous context</h3>
+          <p>When an agent gets new #general posts, as an immediate message or from get_unread_messages, they come after up to this many earlier posts, from no further back than this many minutes before the first new one. Set either to 0 for none.</p>
+          <div class="numbers">
+            <label>Max messages <input type="number" id="ctxMessages" min="0" max="50" step="1"></label>
+            <label>Max minutes <input type="number" id="ctxMinutes" min="0" max="1440" step="1"></label>
+          </div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-keep">
+          <h3>Keep active</h3>
+          <p>Whenever one of these agents' terminal is gone (exit, crash, reboot), Relay restarts it in the same conversation through its machine's Switchboard. Only agents last seen in a Switchboard terminal can be added.</p>
+          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+        </div>
+      </div>
+      <div class="page" id="page-log" hidden>
+        <div class="logbar">
+          <select id="logDir"><option value="">All</option><option value="in">Incoming requests</option><option value="out">Relay's requests</option><option value="wake">Immediate wakes</option></select>
+          <select id="logWho"><option value="">Anyone</option></select>
+          <input type="search" id="logQ" placeholder="Search path or body">
+          <label title="Heartbeats, long-polls and Switchboard inventories that carried nothing new"><input type="checkbox" id="logPolling"> Show polling</label>
+          <label><input type="checkbox" id="logLive" checked> Live</label>
+          <span class="count" id="logCount"></span>
+        </div>
+        <table class="log"><colgroup><col style="width:112px"><col style="width:64px"><col style="width:64px"><col><col style="width:30%"><col style="width:58px"><col style="width:72px"></colgroup>
+          <thead><tr><th>Time</th><th>Type</th><th>Method</th><th>Path</th><th>Who</th><th>Status</th><th>Took</th></tr></thead>
+          <tbody id="logRows"></tbody></table>
+        <button class="more" id="logMore" type="button" hidden>Load older</button>
+      </div>
+    </section>
+  </div>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 let state = { me: "thomas", participants: [], conversations: [] };
@@ -229,11 +355,22 @@ function bodyHtml(body) {
 }
 
 function reachedHtml(m) {
-  const agents = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
-  if (!agents.length) return "";
+  const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
+  if (!all.length) return "";
+  // Posts that settings sent to many agents: counts, not a name each.
+  const configured = all.filter((x) => x.reason && x.reason !== "mention");
+  let agents = all, summary = "";
+  if (configured.length > 3) {
+    agents = all.filter((x) => !configured.includes(x));
+    const woke = configured.filter((x) => x.granted_delivery === "immediate").length;
+    const names = configured.map((x) => `${nameOf(x.participant_id)}: ${x.granted_delivery === "immediate" ? "woken" : "next action"}`).join("\n");
+    summary = `<span title="${esc(names)}">${woke} woken, ${configured.length - woke} at next action (settings)</span>`;
+  }
+  if (!agents.length) return `<div class="reached">→ ${summary}</div>`;
   const parts = agents.map((x) => x.granted_delivery === "immediate"
     ? `${esc(nameOf(x.participant_id))}: woken`
     : `<span class="down" title="${esc(x.downgrade_reason || "")}">${esc(nameOf(x.participant_id))}: next action${x.downgrade_reason ? " (" + esc(x.downgrade_reason.split(";")[0]) + ")" : ""}</span>`);
+  if (summary) parts.push(summary);
   return `<div class="reached">→ ${parts.join(" · ")}</div>`;
 }
 
@@ -373,6 +510,7 @@ async function refresh() {
   // A person whose DM with Thomas now exists: switch to the conversation.
   if (open.kind === "person" && dmWith(open.id)) open = { kind: "conv", id: dmWith(open.id).id };
   renderSidebar();
+  renderSettings();
   await renderMain();
 }
 
@@ -435,6 +573,185 @@ function connect() {
   es.addEventListener("participants", scheduleRefresh);
   es.onerror = () => { $("conn").classList.remove("live"); };  // EventSource reconnects on its own
 }
+
+// -- settings modal ------------------------------------------------------------
+
+let settings = { general_receive_immediate: [], general_send_immediate: [] };
+let modalTab = "settings";
+
+function openModal(tab = modalTab) {
+  $("modal").hidden = false;
+  showTab(tab);
+}
+function closeModal() { $("modal").hidden = true; stopLogLive(); }
+function showTab(tab) {
+  modalTab = tab;
+  for (const b of document.querySelectorAll(".dialog .tab")) b.classList.toggle("active", b.dataset.tab === tab);
+  $("page-settings").hidden = tab !== "settings"; $("page-log").hidden = tab !== "log";
+  $("modalTitle").textContent = tab === "settings" ? "Settings" : "Requests & responses";
+  if (tab === "settings") loadSettings(); else startLog();
+  if (tab !== "log") stopLogLive();
+}
+$("openSettings").addEventListener("click", () => openModal());
+$("closeSettings").addEventListener("click", closeModal);
+$("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal")) closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden) closeModal(); });
+document.querySelector(".dialog aside").addEventListener("click", (e) => {
+  const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
+});
+
+async function loadSettings() {
+  try { settings = await api("/ui/settings"); } catch (err) { console.error(err); }
+  renderSettings();
+}
+
+const byName = (a, b) => nameOf(a.id).localeCompare(nameOf(b.id));
+const personRow = (p, extra = "") => `<div class="prow" data-id="${esc(p.id)}"><span class="dot ${p.status}"></span>
+  <span class="label">${esc(p.display_name)}<span class="sub">${esc([p.harness_profile || p.harness, whereOf(p.id)].filter(Boolean).join(" · "))}</span></span>${extra}</div>`;
+const option = (p) => `<option value="${esc(p.id)}">${esc(p.display_name)} — ${esc(whereOf(p.id) || p.kind)}${p.status === "archived" ? " (archived)" : ""}</option>`;
+
+function renderList(box, chosen, candidates, extraFor = () => '<button type="button" data-remove>Remove</button>') {
+  const el = $(box);
+  const rows = chosen.map((id) => people.get(id) || { id, display_name: id, status: "offline", kind: "agent" });
+  el.querySelector(".plist").innerHTML = rows.map((p) => personRow(p, extraFor(p))).join("") || '<div class="empty">Nobody yet</div>';
+  const pick = candidates.filter((p) => !chosen.includes(p.id)).sort(byName);
+  const select = el.querySelector("select");
+  const keep = select.value;
+  select.innerHTML = pick.length ? '<option value="">Choose an agent…</option>' + pick.map(option).join("") : '<option value="">Everyone eligible is already listed</option>';
+  if (pick.some((p) => p.id === keep)) select.value = keep;
+}
+
+function renderSettings() {
+  if ($("modal").hidden || modalTab !== "settings") return;
+  for (const [id, key] of [["ctxMessages", "general_context_messages"], ["ctxMinutes", "general_context_minutes"]])
+    if (document.activeElement !== $(id)) $(id).value = settings[key] ?? "";
+  const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived");
+  renderList("set-receive", settings.general_receive_immediate, agents);
+  renderList("set-send", settings.general_send_immediate, [...state.participants.filter((p) => p.kind === "human"), ...agents]);
+  const kept = state.participants.filter((p) => p.keep_active).sort(byName).map((p) => p.id);
+  renderList("set-keep", kept, agents, (p) => {
+    const k = p.keep_active || {};
+    const retry = k.state === "needs_attention" ? '<button type="button" data-retry>Retry</button>' : "";
+    return `<span class="state ${keepClass(k.state)}" title="${esc(k.detail || "")}">${esc(k.label || "")}${k.detail ? " · " + esc(k.detail) : ""}</span>${retry}<button type="button" data-remove>Remove</button>`;
+  });
+}
+
+async function changeList(box, id, add) {
+  const err = $(box).querySelector(".err"); err.textContent = "";
+  try {
+    if (box === "set-keep") {
+      await api(`/ui/participants/${id}/keep-active`, { method: "PUT", body: JSON.stringify({ enabled: add }) });
+      await refresh();
+    } else {
+      const key = box === "set-receive" ? "general_receive_immediate" : "general_send_immediate";
+      const next = add ? [...settings[key], id] : settings[key].filter((x) => x !== id);
+      settings = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ participant_ids: next }) });
+    }
+  } catch (e) { err.textContent = e.message; }
+  renderSettings();
+}
+
+for (const [id, key] of [["ctxMessages", "general_context_messages"], ["ctxMinutes", "general_context_minutes"]]) {
+  $(id).addEventListener("change", async () => {
+    const err = $("set-context").querySelector(".err"); err.textContent = "";
+    try {
+      settings = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: Number($(id).value) }) });
+    } catch (e) { err.textContent = e.message; }
+    renderSettings();
+  });
+}
+
+for (const box of ["set-receive", "set-send", "set-keep"]) {
+  const el = $(box);
+  el.querySelector(".addrow button").addEventListener("click", () => {
+    const id = el.querySelector("select").value; if (id) changeList(box, id, true);
+  });
+  el.querySelector(".plist").addEventListener("click", async (e) => {
+    const row = e.target.closest(".prow"); if (!row) return;
+    if (e.target.closest("[data-remove]")) changeList(box, row.dataset.id, false);
+    if (e.target.closest("[data-retry]")) {
+      try { await api(`/ui/participants/${row.dataset.id}/keep-active/retry`, { method: "POST" }); await refresh(); }
+      catch (err) { el.querySelector(".err").textContent = err.message; }
+      renderSettings();
+    }
+  });
+}
+
+// -- requests & responses ---------------------------------------------------------
+
+let logEntries = [], logNewest = 0, logTimer = null, logOpen = new Set(), logDone = false;
+
+function logQuery(extra = {}) {
+  const q = new URLSearchParams({ limit: "200" });
+  if ($("logDir").value) q.set("direction", $("logDir").value);
+  if ($("logWho").value) q.set("participant", $("logWho").value);
+  if ($("logQ").value.trim()) q.set("q", $("logQ").value.trim());
+  if ($("logPolling").checked) q.set("polling", "true");
+  for (const [k, v] of Object.entries(extra)) q.set(k, v);
+  return "/ui/log?" + q;
+}
+
+async function startLog() {
+  const who = $("logWho"), keep = who.value;
+  who.innerHTML = '<option value="">Anyone</option>' + [...state.participants].sort(byName)
+    .map((p) => `<option value="${esc(p.id)}">${esc(p.display_name)}${p.kind === "agent" ? " — " + esc(p.id) : ""}</option>`).join("");
+  who.value = keep;
+  await reloadLog();
+  stopLogLive();
+  if ($("logLive").checked) logTimer = setInterval(pollLog, 2000);
+}
+function stopLogLive() { clearInterval(logTimer); logTimer = null; }
+
+async function reloadLog() {
+  const data = await api(logQuery());
+  logEntries = data.entries; logNewest = data.newest; logDone = data.entries.length < 200;
+  renderLog();
+}
+async function pollLog() {
+  if ($("modal").hidden || modalTab !== "log") return stopLogLive();
+  const top = logEntries[0]?.id || 0;
+  const data = await api(logQuery({ after: String(top) })).catch(() => null);
+  if (data && data.entries.length) { logEntries = [...data.entries, ...logEntries].slice(0, 2000); renderLog(); }
+}
+$("logMore").addEventListener("click", async () => {
+  const last = logEntries[logEntries.length - 1]; if (!last) return;
+  const data = await api(logQuery({ before: String(last.id) }));
+  logEntries = [...logEntries, ...data.entries]; logDone = data.entries.length < 200; renderLog();
+});
+for (const id of ["logDir", "logWho", "logPolling"]) $(id).addEventListener("change", reloadLog);
+let logSearch = null;
+$("logQ").addEventListener("input", () => { clearTimeout(logSearch); logSearch = setTimeout(reloadLog, 300); });
+$("logLive").addEventListener("change", () => { stopLogLive(); if ($("logLive").checked) logTimer = setInterval(pollLog, 2000); });
+
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const shortName = (id) => id ? (people.get(id)?.display_name || id) : "";
+function logWho(e) {
+  if (e.direction === "wake") return `${esc(shortName(e.caller) || "several")} → ${esc(shortName(e.peer))}`;
+  if (e.direction === "out") return `Relay → ${esc(e.peer || "")}`;
+  return e.caller ? esc(shortName(e.caller)) : `<span class="faint">${esc(e.peer || "")}</span>`;
+}
+function renderLog() {
+  $("logRows").innerHTML = logEntries.map((e) => {
+    const open = logOpen.has(e.id);
+    const row = `<tr class="entry ${open ? "open" : ""}" data-id="${e.id}"><td class="mono">${clock(e.at)}</td>
+      <td><span class="dir ${e.direction}">${e.direction.toUpperCase()}</span></td><td class="mono">${esc(e.method)}</td>
+      <td class="mono" title="${esc(e.path)}">${esc(e.path)}</td><td title="${esc([e.caller, e.peer].filter(Boolean).join(" → "))}">${logWho(e)}</td>
+      <td class="st ${e.status >= 400 || e.status == null ? "bad" : ""}">${e.status ?? "—"}</td><td class="faint">${e.duration_ms != null ? e.duration_ms + " ms" : ""}</td></tr>`;
+    if (!open) return row;
+    const ids = [e.caller && `caller ${e.caller}`, e.peer && `${e.direction === "wake" ? "woke" : "peer"} ${e.peer}`, new Date(e.at * 1000).toLocaleString()].filter(Boolean).join(" · ");
+    return row + `<tr class="detail"><td colspan="7"><div class="meta2">${esc(ids)}</div><div class="bodies">
+      <div><h4>${e.direction === "wake" ? "Wake" : "Request"}</h4><pre>${esc(e.request || "(empty)")}</pre></div>
+      <div><h4>${e.direction === "wake" ? "Prompt sent to the agent" : "Response"}</h4><pre>${esc(e.response || "(empty)")}</pre></div></div></td></tr>`;
+  }).join("") || '<tr><td colspan="7" class="faint">Nothing logged yet.</td></tr>';
+  $("logMore").hidden = logDone || !logEntries.length;
+  $("logCount").textContent = `${logEntries.length} shown`;
+}
+$("logRows").addEventListener("click", (e) => {
+  const row = e.target.closest("tr.entry"); if (!row) return;
+  const id = Number(row.dataset.id);
+  logOpen.has(id) ? logOpen.delete(id) : logOpen.add(id);
+  renderLog();
+});
 
 refresh().catch((e) => { $("messages").innerHTML = `<div class="placeholder">Can't reach Relay: ${esc(e.message)}</div>`; });
 connect();

@@ -79,6 +79,31 @@ CREATE TABLE IF NOT EXISTS keep_active (
     updated_at       REAL NOT NULL
 );
 
+-- Thomas's settings from the web UI's settings page (JSON values), read on every use, so a
+-- change applies at once without a restart.
+CREATE TABLE IF NOT EXISTS settings (
+    key     TEXT PRIMARY KEY,
+    value   TEXT NOT NULL
+);
+
+-- Requests to Relay, Relay's own requests (to Switchboard) and each immediate wake handed
+-- out, for the web UI's "Requests & responses" page. Pruned by age (see reqlog.py).
+CREATE TABLE IF NOT EXISTS request_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          REAL NOT NULL,
+    direction   TEXT NOT NULL,      -- in | out | wake
+    method      TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL,
+    status      INTEGER,
+    duration_ms REAL,
+    caller      TEXT,               -- participant ID, when known
+    peer        TEXT,               -- client address, the host called, or the woken agent
+    polling     INTEGER NOT NULL DEFAULT 0,  -- heartbeats, long-polls, inventories: hidden by default
+    request     TEXT,
+    response    TEXT
+);
+CREATE INDEX IF NOT EXISTS request_log_at ON request_log (at);
+
 -- Every handle ever claimed (usernames, app keys), reserved forever to its owner. The
 -- primary key on the lowercase form, with no host column, makes claims exclusive across
 -- every machine (see identity.py).
@@ -198,9 +223,21 @@ class Database:
             # Set when a wake is handed out, cleared when the listener asks again: the
             # agent is taking the woken turn, and later wakes queue until it is done.
             "wake_outstanding": "INTEGER NOT NULL DEFAULT 0",
+            # Set while the agent is taking a turn (a prompt was submitted, or a wake handed
+            # out), cleared when its harness reports the turn ended. Wakes wait meanwhile.
+            "turn_busy_at": "REAL",
+            # Set once its harness reports a turn ending, so Relay knows it will hear the
+            # end and can hold wakes; harnesses that never report keep the old behaviour.
+            "turn_events": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves
+        },
+        "mentions": {
+            # Why the post reached this participant: mention (an @name), always_receive (it
+            # gets every #general post as immediate) or always_send (the sender's posts go
+            # to every online agent as immediate). Set in the settings page.
+            "reason": "TEXT NOT NULL DEFAULT 'mention'",
         },
         "harness_sessions": {
             "ended_at": "REAL",                 # set by session_end, cleared by session_start

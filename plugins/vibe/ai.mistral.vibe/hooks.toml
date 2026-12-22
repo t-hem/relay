@@ -23,6 +23,14 @@ timeout = 3.0
 description = "Mention new unread Relay messages"
 
 [[hooks]]
+name = "turn-end"
+type = "post_agent"
+match = "main"
+command = "RELAY_DEBUG=1 relay-hook --harness vibe"
+timeout = 3.0
+description = "Tell Relay the turn ended, so immediate messages that waited during it are delivered"
+
+[[hooks]]
 name = "unread-after-tool"
 type = "post_tool"
 command = "RELAY_DEBUG=1 relay-hook --harness vibe"

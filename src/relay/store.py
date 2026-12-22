@@ -7,6 +7,7 @@ thin wrapper around it.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import re
 import secrets
 import time
@@ -34,6 +35,12 @@ MAX_ANCESTOR_DEPTH = 4
 IMMEDIATE_WINDOW = 600.0
 IMMEDIATE_PER_PAIR = 4
 IMMEDIATE_PER_SENDER = 12
+# A turn Relay heard start but never heard end (a crash, an old hook) stops holding wakes after this.
+TURN_HOLD = 900.0
+# New channel posts shown in one transcript; older new ones are left to get_conversation_history.
+NEW_CAP = 40
+SHARED_ACTIVITY = ("This is shared conversation activity. Respond if you have something to contribute"
+                   " or are being addressed.")
 # Harnesses whose plugin cannot start a turn on its own: only Switchboard can, through its
 # follow-up delivery, so their listener runs only inside a Switchboard terminal.
 NO_WAKE_HARNESSES = frozenset({"codex", "vibe"})
@@ -428,7 +435,8 @@ class Store(RestoreMixin, IdentityMixin):
             c.execute("UPDATE participants SET hook_ancestors = ? WHERE id = ?", (json.dumps(ancestors), pid))
             modes = ",".join(m for m in (delivery_modes or []) if m == "immediate")
             c.execute(
-                "UPDATE participants SET harness_profile = ?, delivery_modes = ?, tools_revision = ? WHERE id = ?",
+                "UPDATE participants SET harness_profile = ?, delivery_modes = ?, tools_revision = ?,"
+                " turn_busy_at = NULL, turn_events = 0 WHERE id = ?",
                 (profile, modes, tools_revision, pid),
             )
 
@@ -642,8 +650,15 @@ class Store(RestoreMixin, IdentityMixin):
             "created_at": row["created_at"],
         }
 
-    def _grant(self, c: Any, recipient: str | None, requested: str, sender: str) -> tuple[str, str | None]:
-        """The delivery mode a message gets, and why it got less than it asked for."""
+    def _grant(
+        self, c: Any, recipient: str | None, requested: str, sender: str, configured: bool = False
+    ) -> tuple[str, str | None]:
+        """The delivery mode a message gets, and why it got less than it asked for.
+
+        `configured`: Thomas's settings asked for this immediate delivery (an always-send
+        sender or an always-receive recipient), so the sender's overall limit does not
+        apply; the per-recipient limit still does, so two agents cannot wake each other
+        without end."""
         if requested == "normal" or recipient is None:
             return "normal", None
         row = c.execute("SELECT * FROM participants WHERE id = ?", (recipient,)).fetchone()
@@ -677,7 +692,7 @@ class Store(RestoreMixin, IdentityMixin):
             total = c.execute(
                 "SELECT COUNT(*) FROM wakes WHERE sender_id = ? AND created_at > ?", (sender, since)
             ).fetchone()[0]
-            if total >= IMMEDIATE_PER_SENDER:
+            if total >= IMMEDIATE_PER_SENDER and not configured:
                 return "normal", (
                     f"limit reached: at most {IMMEDIATE_PER_SENDER} immediate messages or mentions in"
                     f" {minutes} minutes{INBOX_SUFFIX}"
@@ -743,18 +758,131 @@ class Store(RestoreMixin, IdentityMixin):
         with self.tx() as c:
             cid = self._channel(c, channel)
             msg = self._insert_message(c, cid, sender, body, "normal")
-            for pid in self._mention_targets(c, body, sender):
-                granted, reason = self._grant(c, pid, "immediate", sender)
+            for pid, why in self._channel_targets(c, channel.lstrip("#"), body, sender).items():
+                granted, reason = self._grant(c, pid, "immediate", sender, configured=why != "mention")
                 c.execute(
-                    "INSERT INTO mentions (message_id, participant_id, granted_delivery, downgrade_reason)"
-                    " VALUES (?, ?, ?, ?)",
-                    (msg["id"], pid, granted, reason),
+                    "INSERT INTO mentions (message_id, participant_id, granted_delivery, downgrade_reason, reason)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (msg["id"], pid, granted, reason, why),
                 )
                 if granted == "immediate":
                     self._add_wake(c, pid, msg["id"], sender, "mention")
             self._decorate(c, [msg])
         self._emit("message", msg)
         return {"message": msg, "channel": channel.lstrip("#")}
+
+    def _channel_targets(self, c: Any, channel: str, body: str, sender: str) -> dict[str, str]:
+        """Who a channel post reaches beyond the channel itself, and why: its @mentions,
+        then (in #general) Thomas's always-receive agents and, for an always-send sender,
+        every online agent. Each gets it as immediate where it can, else in its inbox."""
+        targets = {pid: "mention" for pid in self._mention_targets(c, body, sender)}
+        if channel == "general":
+            now = _now()
+            agents = {r["id"]: r for r in c.execute(
+                "SELECT * FROM participants WHERE kind = 'agent' AND archived_at IS NULL AND id != ?", (sender,))}
+            for pid in self.setting(c, "general_receive_immediate"):
+                if pid in agents:
+                    targets.setdefault(pid, "always_receive")
+            if sender in self.setting(c, "general_send_immediate"):
+                for pid, row in agents.items():
+                    if self._is_online(row, now):
+                        targets.setdefault(pid, "always_send")
+        return targets
+
+    def delete_participants(self, ids: list[str]) -> dict[str, int]:
+        """Delete agents for good, with their DMs, the messages they sent and everything
+        that points at them. Refuses Thomas, apps, and agents that are kept active or
+        online. A handle an agent claimed stays reserved (owner cleared)."""
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            return {"participants": 0, "messages": 0, "conversations": 0}
+        marks = ",".join("?" * len(ids))
+        now = _now()
+        with self.tx() as c:
+            rows = {r["id"]: r for r in c.execute(f"SELECT * FROM participants WHERE id IN ({marks})", ids)}
+            for pid in ids:
+                row = rows.get(pid)
+                if row is None:
+                    raise NotFound(f"no participant {pid!r}")
+                if row["kind"] != "agent":
+                    raise RelayError(f"{pid} is not an agent; only agents can be deleted")
+                if c.execute("SELECT 1 FROM keep_active WHERE participant_id = ? AND enabled = 1", (pid,)).fetchone():
+                    raise RelayError(f"{pid} is kept active; turn that off first")
+                if row["archived_at"] is None and self._is_online(row, now):
+                    raise RelayError(f"{pid} is online")
+            convs = [r["id"] for r in c.execute(
+                f"SELECT DISTINCT conversation_id AS id FROM conversation_members WHERE participant_id IN ({marks})"
+                " AND conversation_id IN (SELECT id FROM conversations WHERE kind = 'dm')", ids)]
+            cmarks = ",".join("?" * len(convs)) or "NULL"
+            msgs = [r["id"] for r in c.execute(
+                f"SELECT id FROM messages WHERE sender_id IN ({marks}) OR conversation_id IN ({cmarks})", [*ids, *convs])]
+            mmarks = ",".join("?" * len(msgs)) or "NULL"
+            c.execute(f"DELETE FROM mentions WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
+            c.execute(f"DELETE FROM wakes WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})"
+                      f" OR sender_id IN ({marks})", [*msgs, *ids, *ids])
+            c.execute(f"DELETE FROM messages WHERE id IN ({mmarks})", msgs)
+            c.execute(f"DELETE FROM read_state WHERE participant_id IN ({marks}) OR conversation_id IN ({cmarks})",
+                      [*ids, *convs])
+            c.execute(f"DELETE FROM conversation_members WHERE participant_id IN ({marks})"
+                      f" OR conversation_id IN ({cmarks})", [*ids, *convs])
+            c.execute(f"DELETE FROM conversations WHERE id IN ({cmarks})", convs)
+            for table in ("harness_sessions", "shims", "pending_bindings", "keep_active"):
+                c.execute(f"DELETE FROM {table} WHERE participant_id IN ({marks})", ids)
+            c.execute(f"UPDATE handles SET participant_id = NULL WHERE participant_id IN ({marks})", ids)
+            for key in self.SETTINGS:
+                kept = [p for p in self.setting(c, key) if p not in ids]
+                c.execute("UPDATE settings SET value = ? WHERE key = ?", (json.dumps(kept), key))
+            c.execute(f"DELETE FROM participants WHERE id IN ({marks})", ids)
+        self._emit("participants", {})
+        return {"participants": len(ids), "messages": len(msgs), "conversations": len(convs)}
+
+    # -- settings -------------------------------------------------------------
+
+    # Lists of participant IDs.
+    SETTINGS = {
+        "general_receive_immediate": "Agents that get every #general post as an immediate message",
+        "general_send_immediate": "Participants whose #general posts go to every online agent as immediate",
+    }
+    # Numbers: (default, lowest, highest).
+    NUMBER_SETTINGS = {
+        "general_context_messages": (10, 0, 50),   # earlier channel posts shown before new ones
+        "general_context_minutes": (30, 0, 1440),  # how far before the first new post they may go
+    }
+
+    def setting(self, c: Any, key: str) -> Any:
+        row = c.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        if key in self.NUMBER_SETTINGS:
+            return json.loads(row["value"]) if row else self.NUMBER_SETTINGS[key][0]
+        return json.loads(row["value"]) if row else []
+
+    def get_settings(self) -> dict[str, Any]:
+        with self.tx() as c:
+            return {key: self.setting(c, key) for key in (*self.SETTINGS, *self.NUMBER_SETTINGS)}
+
+    def set_setting(self, key: str, participant_ids: list[str] | None = None, value: int | None = None) -> dict[str, Any]:
+        if key in self.NUMBER_SETTINGS:
+            _, low, high = self.NUMBER_SETTINGS[key]
+            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                raise RelayError(f"{key} must be a whole number from {low} to {high}")
+            with self.tx() as c:
+                c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
+                          (key, json.dumps(value)))
+            return self.get_settings()
+        if key not in self.SETTINGS:
+            raise NotFound(f"no setting {key!r}")
+        if participant_ids is None:
+            raise RelayError(f"{key} takes participant_ids")
+        with self.tx() as c:
+            ids = list(dict.fromkeys(participant_ids))
+            known = {r["id"] for r in c.execute(
+                f"SELECT id FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else set()
+            missing = [i for i in ids if i not in known]
+            if missing:
+                raise NotFound(f"no participant {missing[0]!r}")
+            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
+                      (key, json.dumps(ids)))
+        self._emit("participants", {})
+        return self.get_settings()
 
     def _mention_targets(self, c: Any, body: str, sender: str) -> list[str]:
         """Participants a post @mentions, by ID, nickname or Switchboard title.
@@ -804,7 +932,7 @@ class Store(RestoreMixin, IdentityMixin):
         marks = ",".join("?" * len(ids))
         by_msg: dict[int, list[dict[str, Any]]] = {}
         for r in c.execute(
-            f"SELECT mn.*, p.nickname, p.username, p.sb_title_user, p.sb_title_external, p.sb_title_harness, p.description,"
+            f"SELECT mn.*, mn.reason AS mention_reason, p.nickname, p.username, p.sb_title_user, p.sb_title_external, p.sb_title_harness, p.description,"
             f" p.model, p.kind, p.harness, p.id AS pid FROM mentions mn JOIN participants p ON p.id = mn.participant_id"
             f" WHERE mn.message_id IN ({marks}) ORDER BY mn.rowid",
             ids,
@@ -814,6 +942,7 @@ class Store(RestoreMixin, IdentityMixin):
                 "display_name": self.display_name({**dict(r), "id": r["pid"]}),
                 "granted_delivery": r["granted_delivery"],
                 "downgrade_reason": r["downgrade_reason"],
+                "reason": r["mention_reason"],
             })
         senders = {m["sender_id"] for m in msgs}
         names = {
@@ -829,7 +958,7 @@ class Store(RestoreMixin, IdentityMixin):
         """Unread DMs and unread mentions of `me`, oldest first; `channel` is set for mentions."""
         dms = c.execute(
             """
-            SELECT m.*, NULL AS channel FROM messages m
+            SELECT m.*, NULL AS channel, NULL AS reason FROM messages m
             JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.participant_id = ?
             LEFT JOIN read_state r ON r.conversation_id = m.conversation_id AND r.participant_id = ?
             WHERE m.sender_id != ? AND m.id > COALESCE(r.last_read_message_id, 0)
@@ -838,7 +967,7 @@ class Store(RestoreMixin, IdentityMixin):
         ).fetchall()
         mentions = c.execute(
             """
-            SELECT m.*, conv.name AS channel FROM mentions mn
+            SELECT m.*, conv.name AS channel, mn.reason AS reason FROM mentions mn
             JOIN messages m ON m.id = mn.message_id
             JOIN conversations conv ON conv.id = m.conversation_id
             WHERE mn.participant_id = ? AND mn.read_at IS NULL
@@ -863,14 +992,25 @@ class Store(RestoreMixin, IdentityMixin):
                     " MAX(last_read_message_id, excluded.last_read_message_id)",
                     (me, cid, mid),
                 )
-            self._mark_mentions_read(c, me, [r["id"] for r in rows if r["channel"] is not None])
-            out = []
+            dms = []
             for r in rows:
-                m = self._message_dict(r)
-                m["channel"] = f"#{r['channel']}" if r["channel"] else None
-                out.append(m)
-            self._decorate(c, out)
-        return out
+                if r["channel"] is None:
+                    m = self._message_dict(r)
+                    m["channel"] = None
+                    dms.append(m)
+            self._decorate(c, dms)
+            # Unread channel posts: one entry per channel, a transcript from the first unread
+            # post on, after earlier context (see _channel_transcript).
+            firsts: dict[int, int] = {}
+            for r in rows:
+                if r["channel"] is not None:
+                    firsts.setdefault(r["conversation_id"], r["id"])
+            me_row = c.execute("SELECT * FROM participants WHERE id = ?", (me,)).fetchone()
+            channels = [(first, {"channel": f"#{next(r['channel'] for r in rows if r['conversation_id'] == cid)}",
+                                 "transcript": self._channel_transcript(c, me_row, cid, first)})
+                        for cid, first in firsts.items()]
+        out = [(m["id"], m) for m in dms] + channels
+        return [m for _, m in sorted(out, key=lambda x: x[0])]
 
     def _mark_mentions_read(self, c: Any, me: str, message_ids: list[int]) -> None:
         if message_ids:
@@ -907,6 +1047,8 @@ class Store(RestoreMixin, IdentityMixin):
                 return {"context": None, "new": 0, "unread": 0}
             me = row["id"]
             header = self.identity_header(row)
+            if turn:  # a prompt was submitted: the agent is taking a turn
+                c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (_now(), me))
             ask = turn and self._wants_name(row)
             if ask:
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
@@ -917,21 +1059,23 @@ class Store(RestoreMixin, IdentityMixin):
                 said = "\n".join([header, *extra]) if (extra or start) else None
                 return {"context": said, "new": 0, "unread": len(rows)}
             c.execute("UPDATE participants SET notified_message_id = ? WHERE id = ?", (fresh[-1]["id"], me))
-            counts: dict[tuple[str, str | None], int] = {}
+            counts: dict[tuple[str, str | None, bool], int] = {}
             for r in rows:
-                key = (r["sender_id"], r["channel"])
+                key = (r["sender_id"], r["channel"], r["reason"] in (None, "mention"))
                 counts[key] = counts.get(key, 0) + 1
-            ids = sorted({pid for pid, _ in counts})
+            ids = sorted({pid for pid, _, _ in counts})
             senders = {
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
 
         parts = []
-        for (pid, channel), n in counts.items():
+        for (pid, channel, mentioned), n in counts.items():
             if channel is None:
                 parts.append(f"{n} from {self._who(senders.get(pid))}")
-            else:
+            elif mentioned:
                 parts.append(f"{n} mention{'s' if n != 1 else ''} in #{channel} by {self._who(senders.get(pid))}")
+            else:
+                parts.append(f"{n} post{'s' if n != 1 else ''} in #{channel} by {self._who(senders.get(pid))}")
         total = len(rows)
         context = (
             f"Relay: {total} unread message{'s' if total != 1 else ''} ({', '.join(parts)})."
@@ -942,10 +1086,12 @@ class Store(RestoreMixin, IdentityMixin):
     def wake_check(self, harness: str, session_id: str) -> dict[str, Any]:
         """One poll of a plugin's immediate-delivery listener.
 
-        Records that the listener is there, and hands out the immediate DMs and
-        mentions waiting for this conversation as one Relay prompt, each once. Ones
-        already read some other way are dropped. `current` turns false once the
-        session has ended, which tells the listener to stop.
+        Records that the listener is there, and hands out the immediate DMs and channel
+        posts waiting for this conversation as one Relay prompt, each once. Ones already
+        read some other way are dropped. While the agent is taking a turn (its harness
+        reports turns ending), everything waits, and goes out as one prompt once the turn
+        ends. Channel posts come as a transcript with earlier context, and count as read.
+        `current` turns false once the session has ended, which tells the listener to stop.
         """
         now = _now()
         with self.tx() as c:
@@ -958,61 +1104,130 @@ class Store(RestoreMixin, IdentityMixin):
                 return {"current": False, "wake": None}
             me = row["id"]
             c.execute("UPDATE participants SET wake_listener_at = ?, wake_outstanding = 0 WHERE id = ?", (now, me))
-            unread = {r["id"] for r in self._unread_rows(c, me)}
+            if row["turn_events"] and row["turn_busy_at"] is not None and now - row["turn_busy_at"] < TURN_HOLD:
+                return {"current": True, "wake": None, "held": True}
+            unread = self._unread_rows(c, me)
+            unread_ids = {r["id"] for r in unread}
             live = []
             for w in c.execute(
                 "SELECT * FROM wakes WHERE participant_id = ? AND state = 'pending' ORDER BY id", (me,)
             ).fetchall():
-                state = "sent" if w["message_id"] in unread else "dropped"
+                state = "sent" if w["message_id"] in unread_ids else "dropped"
                 c.execute("UPDATE wakes SET state = ?, sent_at = ? WHERE id = ?", (state, now, w["id"]))
                 if state == "sent":
                     live.append(w)
             if not live:
                 return {"current": True, "wake": None}
             c.execute("UPDATE participants SET wake_outstanding = 1 WHERE id = ?", (me,))
+            if row["turn_events"]:  # the woken turn: hold further wakes until it ends
+                c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (now, me))
             ids = sorted({w["sender_id"] for w in live})
             senders = {
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
-            channels = {
-                r["id"]: r["name"]
-                for r in c.execute(
-                    "SELECT m.id, conv.name FROM messages m JOIN conversations conv ON conv.id = m.conversation_id"
-                    f" WHERE m.id IN ({','.join('?' * len(live))})",
-                    [w["message_id"] for w in live],
-                )
-            }
-        lines = [self.identity_header(row)]
-        seen: set[tuple[str, str]] = set()
-        for w in live:
-            key = (w["sender_id"], w["kind"])
-            if key in seen:
-                continue
-            seen.add(key)
-            who = self._who(senders.get(w["sender_id"]))
-            if w["kind"] == "dm":
-                lines.append(
-                    f"Relay: immediate message from {who}. Read it with Relay's get_unread_messages tool,"
-                    f" then answer with send_dm to {w['sender_id']}."
-                )
-            else:
-                channel = channels.get(w["message_id"]) or "general"
-                lines.append(
-                    f"Relay: {who} mentioned you in #{channel}. Read it with Relay's get_unread_messages tool,"
-                    f" then answer in #{channel} with post_to_channel."
-                )
-        return {"current": True, "wake": "\n".join(lines), "count": len(live)}
+            lines = [self.identity_header(row)]
+            seen: set[str] = set()
+            for w in live:
+                if w["kind"] == "dm" and w["sender_id"] not in seen:
+                    seen.add(w["sender_id"])
+                    lines.append(
+                        f"Relay: immediate message from {self._who(senders.get(w['sender_id']))}. Read it with"
+                        f" Relay's get_unread_messages tool, then answer with send_dm to {w['sender_id']}."
+                    )
+            # Every channel with a live wake: the whole unread stretch, with earlier context.
+            woken = {w["message_id"] for w in live if w["kind"] != "dm"}
+            firsts: dict[int, int] = {}
+            for r in unread:
+                if r["channel"] is not None and (r["conversation_id"] in firsts or r["id"] in woken):
+                    firsts.setdefault(r["conversation_id"], r["id"])
+            for r in unread:  # an earlier unread post in a woken channel starts the stretch
+                if r["channel"] is not None and r["conversation_id"] in firsts:
+                    firsts[r["conversation_id"]] = min(firsts[r["conversation_id"]], r["id"])
+            for cid, first in sorted(firsts.items(), key=lambda x: x[1]):
+                lines.append(self._channel_transcript(c, row, cid, first, harness))
+        return {"current": True, "wake": "\n".join(lines), "count": len(live), "participant_id": me,
+                "message_ids": [w["message_id"] for w in live], "senders": ids}
 
-    def history(self, caller: Caller, with_: str, limit: int = 50) -> list[dict[str, Any]]:
-        """Messages in a DM with `with_` (a participant ID) or a channel (`#name`), newest last."""
+    # -- channel transcripts -------------------------------------------------------
+
+    @staticmethod
+    def _clock(t: float) -> str:
+        d = datetime.fromtimestamp(t)
+        return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
+
+    def _channel_transcript(self, c: Any, me_row: Any, cid: int, first_id: int, harness: str = "") -> str:
+        """New posts in a channel from `first_id` on, after up to the configured number of
+        earlier posts from the configured minutes before it, each with its ID and time.
+        Marks the agent's mentions in the stretch read."""
+        me = me_row["id"]
+        name = c.execute("SELECT name FROM conversations WHERE id = ?", (cid,)).fetchone()["name"]
+        first = c.execute("SELECT * FROM messages WHERE id = ?", (first_id,)).fetchone()
+        limit = self.setting(c, "general_context_messages")
+        minutes = self.setting(c, "general_context_minutes")
+        previous = list(reversed(c.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT ?",
+            (cid, first_id, first["created_at"] - minutes * 60, limit),
+        ).fetchall())) if limit and minutes else []
+        new = c.execute("SELECT * FROM messages WHERE conversation_id = ? AND id >= ? ORDER BY id",
+                        (cid, first_id)).fetchall()
+        hidden = max(0, len(new) - NEW_CAP)
+        new = new[hidden:]
+        addressed = {r["message_id"] for r in c.execute(
+            "SELECT message_id FROM mentions WHERE participant_id = ? AND reason = 'mention' AND message_id >= ?",
+            (me, first_id))}
+        ids = sorted({r["sender_id"] for r in [*previous, *new]})
+        people = {p["id"]: p for p in c.execute(
+            f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+
+        def line(m: Any) -> str:
+            p = people.get(m["sender_id"])
+            who = "you" if m["sender_id"] == me else (p["username"] or self.display_name(p)) if p else m["sender_id"]
+            tag = " (mentions you)" if m["id"] in addressed else ""
+            body = m["body"].replace("\n", "\n    ")
+            return f"[{m['id']} | {self._clock(m['created_at'])}] {who}{tag}: {body}"
+
+        others = sum(1 for m in new if m["sender_id"] != me) + hidden
+        you = me_row["username"] or me
+        out = [f"[Relay #{name} | You: {you} | {others} new message{'s' if others != 1 else ''}]", ""]
+        if previous:
+            out += ["Previous context:", *map(line, previous), ""]
+        out += ["--- New messages ---", ""]
+        if hidden:
+            out += [f"({hidden} earlier new message{'s' if hidden != 1 else ''} not shown; get_conversation_history"
+                    f" with before={new[0]['id']} returns them)"]
+        out += [*map(line, new), "", SHARED_ACTIVITY, "", f"Answer in #{name} with post_to_channel."
+                f" Additional history is available through get_conversation_history."]
+        c.execute("UPDATE mentions SET read_at = ? WHERE participant_id = ? AND read_at IS NULL AND message_id IN"
+                  " (SELECT id FROM messages WHERE conversation_id = ? AND id >= ?)", (_now(), me, cid, first_id))
+        return "\n".join(out)
+
+    def turn_event(self, harness: str, session_id: str, state: str) -> dict[str, Any]:
+        """A harness reports a turn starting or ending (end: Claude Code and Codex Stop,
+        Vibe post_agent, Pi agent_end). Wakes wait while a turn is under way."""
+        with self.tx() as c:
+            row = c.execute("SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?",
+                            (harness, session_id)).fetchone()
+            if row is None:
+                return {"ok": False}
+            if state == "start":
+                c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (_now(), row["participant_id"]))
+            else:
+                c.execute("UPDATE participants SET turn_busy_at = NULL, turn_events = 1 WHERE id = ?",
+                          (row["participant_id"],))
+        return {"ok": True}
+
+    def history(self, caller: Caller, with_: str, limit: int = 50, before: int | None = None) -> list[dict[str, Any]]:
+        """Messages in a DM with `with_` (a participant ID) or a channel (`#name`), newest last;
+        with `before`, only those older than that message ID."""
         me = self._require_bound(caller)
-        msgs = self.conversation_messages(me, with_, limit)
+        msgs = self.conversation_messages(me, with_, limit, before)
         if with_.startswith("#"):
             with self.tx() as c:
                 self._mark_mentions_read(c, me, [m["id"] for m in msgs])
         return msgs
 
-    def conversation_messages(self, viewer: str, with_: str, limit: int = 50) -> list[dict[str, Any]]:
+    def conversation_messages(self, viewer: str, with_: str, limit: int = 50,
+                              before: int | None = None) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 500))
         with self.db.lock:
             c = self.db.conn
@@ -1024,8 +1239,9 @@ class Store(RestoreMixin, IdentityMixin):
             if cid is None:
                 return []
             rows = c.execute(
-                "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
-                (cid, limit),
+                "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?)"
+                " ORDER BY id",
+                (cid, before or 2**62, limit),
             ).fetchall()
             return self._decorate(c, [self._message_dict(r) for r in rows])
 

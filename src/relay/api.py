@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from . import config, procs, switchboard
 from .db import Database
 from .identity import IdentityError
+from .reqlog import LoggingTransport, LogMiddleware, RequestLog
 from .store import HUMAN_ID, Caller, RelayError, Store, Unauthorized
 
 
@@ -48,12 +49,21 @@ class InboxRequest(SessionRef):
     start: bool = False  # session start, resume, clear or compaction
 
 
+class SettingValue(BaseModel):
+    participant_ids: list[str] | None = None  # list settings
+    value: int | None = None                  # number settings
+
+
 class NameClaim(BaseModel):
     name: str
 
 
 class Username(BaseModel):
     username: str | None = None
+
+
+class TurnEvent(SessionRef):
+    state: str  # start | end
 
 
 class SessionWait(BaseModel):
@@ -122,6 +132,7 @@ def create_app(
     if store is None:
         store = Store(Database(config.db_path()), presence_timeout=config.PRESENCE_TIMEOUT)
     interval = sweep_interval if sweep_interval is not None else config.PRESENCE_TIMEOUT / 3
+    reqlog = RequestLog(store)
 
     ui_clients: set[asyncio.Queue[str]] = set()
 
@@ -149,7 +160,8 @@ def create_app(
         tasks = [asyncio.create_task(sweeper())]
 
         sb_url = switchboard.configured_url() if switchboard_url is True else (switchboard_url or None)
-        sb = switchboard.SwitchboardClient(sb_url, switchboard.configured_token()) if sb_url else None
+        sb = (switchboard.SwitchboardClient(sb_url, switchboard.configured_token(), transport=LoggingTransport(reqlog))
+              if sb_url else None)
         if sb is not None:
             host = procs.hostname()
 
@@ -178,6 +190,14 @@ def create_app(
 
     app = FastAPI(title="Relay", lifespan=lifespan)
     app.state.store = store
+
+    def token_owner(token: str | None) -> str | None:
+        try:
+            return store.authenticate(token).participant_id
+        except Unauthorized:
+            return None
+
+    app.add_middleware(LogMiddleware, log=reqlog, caller_of=token_owner)
 
     @app.exception_handler(RelayError)
     async def relay_error(request: Request, exc: RelayError) -> JSONResponse:
@@ -241,6 +261,10 @@ def create_app(
     def session_inbox(body: InboxRequest) -> dict[str, Any]:
         return store.inbox_notice(body.harness, body.session_id, turn=body.turn, start=body.start)
 
+    @app.post("/v1/sessions/turn")
+    def session_turn(body: TurnEvent) -> dict[str, Any]:
+        return store.turn_event(body.harness, body.session_id, body.state)
+
     @app.post("/v1/sessions/wait")
     async def session_wait(body: SessionWait) -> dict[str, Any]:
         """Long poll for a plugin's immediate-delivery listener: returns as soon as there
@@ -249,6 +273,15 @@ def create_app(
         while True:
             result = await asyncio.to_thread(store.wake_check, body.harness, body.session_id)
             if result["wake"] or not result["current"] or asyncio.get_running_loop().time() >= deadline:
+                if result["wake"]:
+                    await asyncio.to_thread(
+                        reqlog.add, "wake", f"{body.harness} {body.session_id}", method="WAKE", status=200,
+                        caller=result["senders"][0] if len(result["senders"]) == 1 else None,
+                        peer=result["participant_id"], polling=False,
+                        request={"recipient": result["participant_id"], "senders": result["senders"],
+                                 "message_ids": result["message_ids"]},
+                        response=result["wake"],
+                    )
                 return result
             await asyncio.sleep(1.0)
 
@@ -321,9 +354,9 @@ def create_app(
 
     @app.get("/v1/history")
     def history(
-        me: Me, target: Annotated[str, Query(alias="with")] = "#general", limit: int = 50
+        me: Me, target: Annotated[str, Query(alias="with")] = "#general", limit: int = 50, before: int | None = None
     ) -> list[dict[str, Any]]:
-        return store.history(me, target, limit)
+        return store.history(me, target, limit, before)
 
     # -- web UI (local network only; acts as Thomas) ------------------------
 
@@ -366,6 +399,20 @@ def create_app(
     @app.post("/ui/participants/{participant_id}/keep-active/retry")
     def ui_restore_retry(participant_id: str) -> dict[str, Any]:
         return store.retry_restore(participant_id)
+
+    @app.get("/ui/settings")
+    def ui_settings() -> dict[str, Any]:
+        return store.get_settings()
+
+    @app.put("/ui/settings/{key}")
+    def ui_set_setting(key: str, body: SettingValue) -> dict[str, Any]:
+        return store.set_setting(key, body.participant_ids, body.value)
+
+    @app.get("/ui/log")
+    def ui_log(after: int = 0, before: int | None = None, limit: int = 200, polling: bool = False,
+               direction: str | None = None, participant: str | None = None, q: str | None = None) -> dict[str, Any]:
+        return reqlog.entries(after=after, before=before, limit=limit, polling=polling, direction=direction,
+                              participant=participant, q=q)
 
     @app.get("/ui/events")
     async def ui_events(request: Request) -> StreamingResponse:

@@ -188,15 +188,21 @@ def build_server(client: RelayClient) -> MCPServer:
 
     @mcp.tool(structured_output=False)
     async def get_unread_messages() -> str:
-        """Return your unread direct messages and @mentions, oldest first, and mark them read.
+        """Return your unread direct messages, and unread channel activity, and mark them read.
 
-        A mention has `channel` set; answer it in that channel."""
+        Channel activity comes as one transcript per channel: earlier posts as context, then
+        the new ones, each with its message ID and time."""
         return as_text(await client.call("GET", "/v1/me/unread"))
 
     @mcp.tool(structured_output=False)
-    async def get_conversation_history(recipient_or_channel: str, limit: int = 50) -> str:
-        """Return past messages, newest last, from a DM (give the participant ID) or a channel (give '#name')."""
-        return as_text(await client.call("GET", "/v1/history", params={"with": recipient_or_channel, "limit": limit}))
+    async def get_conversation_history(recipient_or_channel: str, limit: int = 50, before: int | None = None) -> str:
+        """Return past messages, newest last, from a DM (give the participant ID) or a channel (give '#name').
+
+        before: a message ID, to get only messages older than it (e.g. the first ID a transcript showed)."""
+        params: dict[str, Any] = {"with": recipient_or_channel, "limit": limit}
+        if before:
+            params["before"] = before
+        return as_text(await client.call("GET", "/v1/history", params=params))
 
     @mcp.tool()
     async def get_agent_description(agent_id: str) -> dict[str, Any]:

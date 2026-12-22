@@ -29,6 +29,9 @@ END_EVENTS = ("SessionEnd", "session_end")
 PAUSE_EVENTS = ("UserPromptSubmit", "PostToolUse", "pre_agent", "post_tool")
 # A prompt was submitted: a real turn, when an unnamed agent is asked to choose a username.
 TURN_EVENTS = ("UserPromptSubmit", "pre_agent")
+# The agent finished its turn (Claude Code and Codex: Stop; Vibe: post_agent). Relay holds
+# wakes while a turn is under way and sends what gathered as one prompt after it.
+TURN_END_EVENTS = ("Stop", "post_agent")
 
 
 def post(path: str, body: dict, timeout: float) -> dict:
@@ -96,6 +99,10 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
         procs.debug_log("hook", reason=body["reason"], had_activity=body["had_activity"],
                         transcript_path=payload.get("transcript_path"),
                         response=post("/v1/sessions/end", body, timeout=3))
+        return None
+    if event in TURN_END_EVENTS:
+        if not payload.get("agent_id"):  # not a subagent's
+            turn_end(harness, session_id)
         return None
     if event in PAUSE_EVENTS:
         turn = event in TURN_EVENTS and not payload.get("agent_id")  # not a subagent's
@@ -222,6 +229,8 @@ def listen(harness: str, payload: dict) -> int:
         return 0
     if claude_print_mode():  # `claude -p` waits for async hooks, so a listener would hold it open forever
         return 0
+    if payload.get("hook_event_name") == "Stop":
+        turn_end(harness, session_id)  # before listening, so what waited during the turn comes now
 
     def wake(text: str) -> bool:
         print(text, file=sys.stderr)
@@ -307,6 +316,13 @@ def _listen(harness: str, session_id: str, wake, alive) -> bool:
         else:
             time.sleep(1)
     return False
+
+
+def turn_end(harness: str, session_id: str) -> None:
+    try:
+        post("/v1/sessions/turn", {"harness": harness, "session_id": session_id, "state": "end"}, timeout=1.5)
+    except Exception:  # Relay unreachable: it stops holding on its own after TURN_HOLD
+        pass
 
 
 def inbox(harness: str, session_id: str, turn: bool = False, start: bool = False) -> str | None:

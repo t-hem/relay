@@ -9,6 +9,9 @@
     "PostToolUse": [
       { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness codex", "timeout": 3 }] }
     ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness codex", "timeout": 3 }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "RELAY_DEBUG=1 relay-hook --harness codex", "timeout": 3 }] }
     ]

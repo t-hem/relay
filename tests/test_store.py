@@ -578,13 +578,14 @@ def test_mention_reaches_the_agent_and_is_read_once(store):
     store.post_to_channel(ca, "#general", "unmentioned chatter")
     sent = store.post_to_channel(ca, "#general", "@relay-dev is this yours?")["message"]
     assert sent["mentions"][0]["granted_delivery"] == "immediate"
-    w = store.wake_check("claude-code", "sb")
-    assert "mentioned you in #general" in w["wake"] and "post_to_channel" in w["wake"]
-    n = store.inbox_notice("claude-code", "sb")
-    assert "1 unread message" in n["context"] and "mention in #general" in n["context"]
-    unread = store.get_unread(cb)
-    assert [(m["body"], m["channel"]) for m in unread] == [("@relay-dev is this yours?", "#general")]
-    assert unread[0]["sender_name"] and unread[0]["mentions"][0]["participant_id"] == b
+    w = store.wake_check("claude-code", "sb")["wake"]
+    # The wake carries the posts themselves: the earlier one as context, the mention as new.
+    assert "Previous context:" in w and "unmentioned chatter" in w
+    new = w.split("--- New messages ---")[1]
+    assert f"[{sent['id']} | " in new and "(mentions you): @relay-dev is this yours?" in new
+    assert "Respond if you have something to contribute or are being addressed." in w
+    # Shown in the wake, so read: no notice and nothing unread afterwards.
+    assert store.inbox_notice("claude-code", "sb")["context"] is None
     assert store.get_unread(cb) == []
 
 
@@ -601,4 +602,5 @@ def test_mention_of_offline_agent_waits_in_its_inbox(store):
     m = store.post_to_channel(ca, "#general", f"@{b} later")["message"]["mentions"][0]
     assert m["granted_delivery"] == "normal" and "offline" in m["downgrade_reason"]
     start(store, "sb", [901, 200], source="resume")
-    assert [x["body"] for x in store.get_unread(cb)] == [f"@{b} later"]
+    [entry] = store.get_unread(cb)
+    assert entry["channel"] == "#general" and f"(mentions you): @{b} later" in entry["transcript"]

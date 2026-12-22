@@ -62,8 +62,8 @@ def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class SwitchboardClient:
-    def __init__(self, url: str, token: str | None):
-        self.http = httpx.AsyncClient(base_url=url, timeout=5)
+    def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None):
+        self.http = httpx.AsyncClient(base_url=url, timeout=5, transport=transport)
         self.token = token
         self._warned = False
 
