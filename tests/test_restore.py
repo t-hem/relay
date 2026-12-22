@@ -192,3 +192,49 @@ def test_running_long_enough_resets_the_attempts(store, clock):
     clock.t += restore.STABLE_AFTER
     store.reconcile_restores(HOST, [live])
     assert keep(store, pid)["attempts"] == 0
+
+
+def test_restores_use_the_folder_the_terminal_was_launched_in(store):
+    # The hook saw the conversation while its shell was in a subfolder.
+    pid = store.session_start("claude-code", HOST, "c1", "compact", [900], cwd="/home/t/proj/memory")["participant_id"]
+    with store.tx() as c:
+        c.execute("UPDATE participants SET sb_agent = 'claude', sb_cwd = '/home/t/proj' WHERE id = ?", (pid,))
+    store.session_end("claude-code", "c1", had_activity=True)
+    store.set_keep_active(pid, True)
+    [req] = store.reconcile_restores(HOST, [])
+    assert req["cwd"] == "/home/t/proj"
+
+
+def test_a_saved_target_follows_its_terminals_folder(store):
+    pid = agent(store)  # saved with the hook's folder, /home/t/proj
+    store.set_keep_active(pid, True)
+    with store.tx() as c:
+        c.execute("UPDATE participants SET sb_cwd = '/home/t/real' WHERE id = ?", (pid,))
+    [req] = store.reconcile_restores(HOST, [])
+    assert req["cwd"] == "/home/t/real"
+
+
+def test_a_switchboard_that_ignores_resume_gets_its_stray_terminal_closed():
+    import asyncio
+
+    import httpx
+
+    from relay.switchboard import SwitchboardClient
+
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(201, json={"id": "fresh", "agent": "claude"})  # no "resume": an old daemon
+        return httpx.Response(204)
+
+    async def run():
+        sb = SwitchboardClient("http://sb", "tok")
+        sb.http = httpx.AsyncClient(base_url="http://sb", transport=httpx.MockTransport(handler))
+        req = {"restore_id": "r1", "agent": "claude", "cwd": "/x", "conversation_id": "c1", "label": "L"}
+        return await sb.restore(req)
+
+    result = asyncio.run(run())
+    assert not result["ok"] and result["status"] == 426 and "update and restart" in result["error"]
+    assert calls == [("POST", "/sessions"), ("DELETE", "/sessions/fresh")]

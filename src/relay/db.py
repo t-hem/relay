@@ -166,6 +166,9 @@ class Database:
             "harness_profile": "TEXT NOT NULL DEFAULT ''",  # e.g. which Claude account
             "sb_session_id": "TEXT",            # Switchboard session, when launched by it
             "sb_agent": "TEXT",
+            # Folder Switchboard launched the terminal in: where the harness files the
+            # conversation, unlike a hook's cwd, which follows the shell.
+            "sb_cwd": "TEXT",
             "sb_title_user": "TEXT",
             "sb_title_external": "TEXT",
             "sb_title_harness": "TEXT",

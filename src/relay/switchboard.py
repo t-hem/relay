@@ -91,7 +91,17 @@ class SwitchboardClient:
         except httpx.HTTPError as e:
             return {"ok": False, "error": f"Switchboard unreachable: {e}"}
         if r.is_success:
-            return {"ok": True, "session_id": r.json().get("id")}
+            session = r.json()
+            if not session.get("resume"):
+                # A Switchboard from before the resume field ignores it and starts a fresh
+                # conversation, which would only leave a stray identity behind. Close it.
+                try:
+                    await self.http.delete(f"/sessions/{session.get('id')}", headers=headers)
+                except httpx.HTTPError:
+                    pass
+                return {"ok": False, "status": 426,
+                        "error": "this host's Switchboard cannot resume conversations yet; update and restart it"}
+            return {"ok": True, "session_id": session.get("id")}
         try:
             error = r.json().get("error") or r.json().get("message") or r.text
         except ValueError:

@@ -117,7 +117,9 @@ class RestoreMixin:
         agent = p["sb_agent"] or (fallback["sb_agent"] if fallback else None)
         if not agent or hs is None or not p["host"]:
             raise RelayError("only agents seen in a Switchboard terminal can be kept active")
-        cwd = hs["cwd"] or (fallback["cwd"] if fallback else "")
+        # The terminal's launch folder first: a hook's cwd follows the shell (it can be
+        # any subfolder), but the harness files the conversation under the launch folder.
+        cwd = p["sb_cwd"] or (fallback["cwd"] if fallback else "") or hs["cwd"]
         if not cwd:
             raise RelayError("the agent's folder is not known")
         return {"host": p["host"], "agent": agent, "harness": harness, "conv": hs["session_id"], "cwd": cwd,
@@ -180,7 +182,7 @@ class RestoreMixin:
                 if upd.pop("_launch", False):
                     requests.append({
                         "restore_id": upd["restore_id"], "participant_id": t["participant_id"], "agent": t["sb_agent"],
-                        "harness": t["harness"], "conversation_id": t["conversation_id"], "cwd": t["cwd"],
+                        "harness": t["harness"], "conversation_id": t["conversation_id"], "cwd": upd.get("cwd", t["cwd"]),
                         "label": t["label"],
                     })
                     c.execute("UPDATE switchboard_hosts SET last_launch_at = ? WHERE host = ?", (now, host))
@@ -197,11 +199,20 @@ class RestoreMixin:
                            last_launch: float, launched: bool) -> dict[str, Any]:
         """The changes to one kept-active row given its host's inventory. `_launch` asks
         for a restore request to be handed to the host."""
+        base: dict[str, Any] = {}
+        if p is not None and p["sb_cwd"] and p["sb_cwd"] != t["cwd"]:
+            base["cwd"] = p["sb_cwd"]  # follow the folder its terminal was launched in
+        return {**base, **self._restore_step(t, p, by_conv, by_resume, exited, now, last_launch, launched)}
+
+    def _restore_step(self, t: Any, p: Any, by_conv: dict, by_resume: dict, exited: dict, now: float,
+                      last_launch: float, launched: bool) -> dict[str, Any]:
         live = by_conv.get((t["harness"], t["conversation_id"]))
         if live is not None:
             since = t["running_since"] or now
             upd: dict[str, Any] = {"state": "running", "detail": None, "restore_id": None, "running_since": since,
                                    "sb_session_id": live.get("id")}
+            if live.get("cwd"):
+                upd["cwd"] = live["cwd"]
             if now - since >= STABLE_AFTER:
                 upd["attempts"] = 0
             return upd

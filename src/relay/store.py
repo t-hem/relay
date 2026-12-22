@@ -1055,14 +1055,16 @@ class Store(RestoreMixin):
                 new = (
                     sb.get("id"),
                     sb.get("agent"),
+                    sb.get("cwd") or r["sb_cwd"],
                     titles.get("user") or sb.get("customTitle"),
                     titles.get("external"),
                     titles.get("harness") or sb.get("title"),
                 )
-                old = (r["sb_session_id"], r["sb_agent"], r["sb_title_user"], r["sb_title_external"], r["sb_title_harness"])
+                old = (r["sb_session_id"], r["sb_agent"], r["sb_cwd"], r["sb_title_user"], r["sb_title_external"],
+                       r["sb_title_harness"])
                 if new != old:
                     c.execute(
-                        "UPDATE participants SET sb_session_id = ?, sb_agent = ?, sb_title_user = ?,"
+                        "UPDATE participants SET sb_session_id = ?, sb_agent = ?, sb_cwd = ?, sb_title_user = ?,"
                         " sb_title_external = ?, sb_title_harness = ? WHERE id = ?",
                         (*new, r["id"]),
                     )
