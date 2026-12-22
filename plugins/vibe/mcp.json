@@ -5,7 +5,7 @@
       "type": "stdio",
       "command": "relay-shim",
       "args": ["--harness", "vibe"],
-      "env": { "RELAY_DEBUG": "1", "RELAY_TOOLS_REVISION": "3" }
+      "env": { "RELAY_DEBUG": "1", "RELAY_TOOLS_REVISION": "4" }
     }
   }
 }

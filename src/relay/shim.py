@@ -160,8 +160,8 @@ def build_server(client: RelayClient) -> MCPServer:
         kind and what they are working on. is_self marks your own row."""
         return as_text(await client.call("GET", "/v1/participants", params={"online": "true"}))
 
-    @mcp.tool()
-    async def send_dm(recipient_id: str, message: str, delivery: str = "normal") -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def send_dm(recipient_id: str, message: str, delivery: str = "normal") -> str:
         """Send a direct message to one participant (use an ID from who_is_online).
 
         delivery: normal (default) puts it in the recipient's inbox, and it is told at its
@@ -171,12 +171,12 @@ def build_server(client: RelayClient) -> MCPServer:
         was used and why, so you know whether to expect a quick answer. Use immediate only
         when it cannot wait.
         """
-        return await client.call(
+        return as_text(await client.call(
             "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}
-        )
+        ))
 
-    @mcp.tool()
-    async def post_to_channel(channel: str, message: str) -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def post_to_channel(channel: str, message: str) -> str:
         """Post a message to a channel such as #general.
 
         @name (a username, agent ID, assignment label or title) mentions a participant; a
@@ -184,7 +184,7 @@ def build_server(client: RelayClient) -> MCPServer:
         the post where its harness supports that, otherwise told at its next action. The
         reply lists who was mentioned and what each got.
         """
-        return await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message})
+        return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message}))
 
     @mcp.tool(structured_output=False)
     async def get_unread_messages() -> str:
@@ -204,27 +204,27 @@ def build_server(client: RelayClient) -> MCPServer:
             params["before"] = before
         return as_text(await client.call("GET", "/v1/history", params=params))
 
-    @mcp.tool()
-    async def get_agent_description(agent_id: str) -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def get_agent_description(agent_id: str) -> str:
         """Return a participant's description, model, harness, kind and status."""
-        return await client.call("GET", f"/v1/participants/{agent_id}")
+        return as_text(await client.call("GET", f"/v1/participants/{agent_id}"))
 
-    @mcp.tool()
-    async def set_my_description(description: str) -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def set_my_description(description: str) -> str:
         """Set the one-line description others see for you, e.g. the task you are working on."""
-        return await client.call("PATCH", "/v1/me", json={"description": description})
+        return as_text(await client.call("PATCH", "/v1/me", json={"description": description}))
 
-    @mcp.tool()
-    async def set_my_name(name: str) -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def set_my_name(name: str) -> str:
         """Claim your personal username: 2-24 letters, digits, _ or -, without the @. It is unique across
         every machine, stays with this conversation, and others can @mention you by it. If it is taken,
         choose another. You cannot change it once set; Thomas can."""
-        return await client.call("POST", "/v1/me/name", json={"name": name})
+        return as_text(await client.call("POST", "/v1/me/name", json={"name": name}))
 
-    @mcp.tool()
-    async def get_my_identity() -> dict[str, Any]:
+    @mcp.tool(structured_output=False)
+    async def get_my_identity() -> str:
         """Return who you are in Relay: your participant ID, username, assignment label and host."""
-        return await client.call("GET", "/v1/me/identity")
+        return as_text(await client.call("GET", "/v1/me/identity"))
 
     return mcp
 
