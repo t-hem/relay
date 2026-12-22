@@ -76,6 +76,7 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
             "parent_session_id": payload.get("parent_session_id"),
             "profile": profile(harness),
             "delivery_modes": delivery,
+            "tools_revision": config.TOOLS_REVISION,
         }
         procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
         if harness in KEEPALIVE_HARNESSES:

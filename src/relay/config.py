@@ -33,6 +33,12 @@ def service_url() -> str:
 TASK_ENV = ("SWITCHBOARD_MCP_TOKEN", "SWITCHBOARD_MCP_BINDING")
 
 
+# Revision of Relay's agent tools. The session-start hook and the Pi extension report it, so
+# Relay knows the harness loaded its tools from code that has them: a harness keeps the tool
+# list it loaded at startup. 2 added set_my_name and get_my_identity.
+TOOLS_REVISION = 2
+
+
 def in_switchboard_task() -> bool:
     return any(os.environ.get(name) for name in TASK_ENV)
 

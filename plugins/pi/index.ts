@@ -207,6 +207,7 @@ export default function (pi: ExtensionAPI) {
         model: ctx.model?.id ?? "",
         parent_session_id: null,
         profile: profileDir ? path.basename(profileDir).replace(/^\./, "") : "",
+        tools_revision: 2, // Relay's tools revision (config.TOOLS_REVISION): this extension has set_my_name
       });
       participantId = result.participant_id ?? participantId;
       debugLog({ event: "session_start", session_id: sessionId, reason: event?.reason, ancestors: ancestors(), response: result });

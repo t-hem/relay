@@ -176,6 +176,7 @@ class Database:
             "nickname": "TEXT",                 # Thomas's assignment label override
             "username": "TEXT",                 # the handle the agent claimed (identity.py)
             "name_prompts": "INTEGER NOT NULL DEFAULT 0",  # real turns it was asked to choose one
+            "tools_revision": "INTEGER NOT NULL DEFAULT 0",  # what its session start reported (config.TOOLS_REVISION)
             "harness_profile": "TEXT NOT NULL DEFAULT ''",  # e.g. which Claude account
             "sb_session_id": "TEXT",            # Switchboard session, when launched by it
             "sb_agent": "TEXT",

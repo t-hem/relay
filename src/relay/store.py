@@ -386,6 +386,7 @@ class Store(RestoreMixin, IdentityMixin):
         parent_session_id: str | None = None,
         profile: str = "",
         delivery_modes: list[str] | None = None,
+        tools_revision: int = 0,
     ) -> dict[str, Any]:
         """Handle a harness session-start hook.
 
@@ -427,7 +428,8 @@ class Store(RestoreMixin, IdentityMixin):
             c.execute("UPDATE participants SET hook_ancestors = ? WHERE id = ?", (json.dumps(ancestors), pid))
             modes = ",".join(m for m in (delivery_modes or []) if m == "immediate")
             c.execute(
-                "UPDATE participants SET harness_profile = ?, delivery_modes = ? WHERE id = ?", (profile, modes, pid)
+                "UPDATE participants SET harness_profile = ?, delivery_modes = ?, tools_revision = ? WHERE id = ?",
+                (profile, modes, tools_revision, pid),
             )
 
             if harness in MULTI_SHIM_HARNESSES:

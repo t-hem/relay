@@ -35,6 +35,7 @@ class SessionStart(BaseModel):
     parent_session_id: str | None = None
     profile: str = ""
     delivery_modes: list[str] = []
+    tools_revision: int = 0  # 0: a hook from before agent identities
 
 
 class SessionRef(BaseModel):

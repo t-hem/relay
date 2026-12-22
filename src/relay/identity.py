@@ -28,6 +28,7 @@ RESERVED = {"thomas", "tom", "relay", "moderator", "everyone", "here", "all", "c
             "operator", "human", "me", "self", "you"}
 ID_SHAPE = re.compile(r"^(agt|app)_[0-9a-f]+$", re.IGNORECASE)
 MAX_NAME_PROMPTS = 3  # real turns on which an unnamed agent is asked; then it is left alone
+NAMING_TOOLS_REVISION = 2  # config.TOOLS_REVISION that brought set_my_name
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 # Which of a participant's fields the assignment label comes from, in order.
@@ -121,7 +122,10 @@ class IdentityMixin:
         )
 
     def _wants_name(self, row: Any) -> bool:
+        # Only a harness whose session started on code that has set_my_name: one still running
+        # with the tools it loaded earlier would be asked to use a tool it does not have.
         return (row["kind"] == "agent" and not _col(row, "username") and row["archived_at"] is None
+                and (_col(row, "tools_revision") or 0) >= NAMING_TOOLS_REVISION
                 and (_col(row, "name_prompts") or 0) < MAX_NAME_PROMPTS)
 
     # -- claiming -----------------------------------------------------------------

@@ -15,8 +15,9 @@ def store():
     return Store(Database(":memory:"))
 
 
-def agent(store, conv, host="tom-ai-machine", harness="codex"):
-    return store.session_start(harness, host, conv, "startup", [900], cwd="/x")["participant_id"]
+def agent(store, conv, host="tom-ai-machine", harness="codex", tools_revision=2):
+    return store.session_start(harness, host, conv, "startup", [900], cwd="/x",
+                               tools_revision=tools_revision)["participant_id"]
 
 
 def me(pid):
@@ -248,3 +249,11 @@ def test_mcp_tool_results_keep_their_payload_and_add_identity(monkeypatch):
         await client.http.aclose()
 
     anyio.run(main)
+
+
+def test_a_session_started_on_old_tools_is_not_asked_until_it_restarts(store):
+    a = agent(store, "c1", tools_revision=0)  # its harness loaded the tools before set_my_name existed
+    for _ in range(MAX_NAME_PROMPTS + 1):
+        assert store.inbox_notice("codex", "c1", turn=True)["context"] is None
+    store.session_start("codex", "tom-ai-machine", "c1", "resume", [901], cwd="/x", tools_revision=2)
+    assert "set_my_name" in store.inbox_notice("codex", "c1", turn=True)["context"]
