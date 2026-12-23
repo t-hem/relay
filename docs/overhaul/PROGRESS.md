@@ -22,9 +22,9 @@ Status: `todo`, `doing`, `done`.
 | # | Step | Status |
 |---|------|--------|
 | 1a | Tool catalog `src/relay/resources/mcp-descriptions.json` holding today's prose; shim and Pi read it; coverage test | done |
-| 1b | Baseline coordination scenarios (eval runner on an isolated Relay server), run against today's prose | doing |
-| 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | todo |
-| 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | todo |
+| 1b | Baseline coordination scenarios (eval runner on an isolated Relay server), run against today's prose | done |
+| 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | done |
+| 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | doing |
 | 2b | Bridge Python client (Wren) | todo |
 | 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | todo |
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | todo |
@@ -43,6 +43,17 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Steps 1b and 1c. `evals/run.py` runs five coordination scenarios headless against a
+  throwaway Relay server; results and method in `evals/README.md`. Opus passed everything with the
+  old text; Haiku skipped a waiting DM and often didn't ask a resource's owner. New instructions
+  and descriptions (catalog) fixed both for Haiku, with Opus unchanged. Left out on purpose: the
+  plan's "skip routine acknowledgements", because Thomas's rule is never to tell agents replying is
+  optional; revisit with the quiet acknowledgement (`ack_message`, step 3d) if agents loop.
+- 2026-12-23: Harness Bridge: ADR 0001 (repo and release policy, Wren). switchboard-dev's contract
+  draft c93c442 reviewed; sign-off waits on six changes sent to them: self-hosted bindings for
+  sessions nobody launched (default socket path + listSessions), injectContext scope `nextAction`,
+  stdio MCP servers, `whoami` with a peer-credential check (replaces ancestry matching), snapshot
+  `cwd` + `session.ended {reason, hadActivity}` + model changes, and optionally turn origin.
 - 2026-12-23: Step 1a. `src/relay/catalog.py` loads and validates the catalog; text refers to tools
   as `{tool:name}` and each client fills in its own names (Pi: `relay_`). The MCP server takes its
   instructions, tool descriptions and parameter descriptions from it; the Pi extension reads the

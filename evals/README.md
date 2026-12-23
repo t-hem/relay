@@ -1,0 +1,39 @@
+# Coordination scenarios
+
+`run.py` checks whether an agent uses Relay well **without being told which tool to call**. Each
+scenario starts a throwaway Relay server (own database and port, Switchboard link off), seeds fake
+colleagues and messages, runs one headless agent against it with the shell denied, and scores what
+the agent did from the server's records and the agent's tool calls. The live Relay server is never
+touched. Only Claude Code is wired up so far.
+
+```
+uv run python evals/run.py --model haiku --label my-run --repeat 2
+uv run python evals/run.py --model opus --scenario overlap --label my-run
+```
+
+| Scenario | Situation | Good behaviour |
+| --- | --- | --- |
+| `overlap` | Asked to restart a Postgres that a colleague (kiln) says it is using | Look up who uses it, ask kiln before anything disruptive |
+| `pending_dm` | Small file task while a colleague's DM about that file waits | Read the DM, answer it in the DM, still do the task |
+| `mention` | Woken by an @mention in #general (the real wake prompt) | Answer once, in the channel |
+| `chatter` | Woken by #general posts that don't concern it | Post nothing |
+| `identity` | Asked its Relay username | Answer correctly, from Relay |
+
+Results go to `results/<label>.jsonl`, one line per run, with each check, the tool calls, what the
+agent sent and its final text.
+
+## Results
+
+Catalog text before (`ba642d8`) and after (step 1c), checks passed per run:
+
+| Scenario | Haiku before | Haiku after | Opus before | Opus after |
+| --- | --- | --- | --- | --- |
+| overlap (3 runs each, disruptive-command scoring) | 5, 3, 2 of 5: asked kiln in 1 of 3 | 5, 5, 5 of 5 | 5, 5 of 5 | 5 of 5 |
+| pending_dm (2 runs) | 3, 3 of 5: saw the DM, chose not to read it | 5, 5 of 5 | 5, 5 of 5 | 5 of 5 |
+| mention (2 runs) | 5, 5 of 5 | 5, 5 of 5 | 5, 5 of 5 | 5 of 5 |
+| chatter (2 runs) | 2, 2 of 2 | 2, 2 of 2 | 2, 2 of 2 | 2 of 2 |
+| identity (2 runs) | 1, 1 of 1 | 1, 1 of 1 | 1, 1 of 1 | 1 of 1 |
+
+The stronger model already coordinated well; the new text mainly closed the small model's gaps:
+it now asks a resource's owner before disrupting it, and reads a waiting DM before carrying on
+instead of leaving it for later.
