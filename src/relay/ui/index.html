@@ -55,16 +55,29 @@
   .prow .label .sub { display: block; font-size: 12px; color: var(--faint); }
   .prow .state { font-size: 12px; color: var(--muted); max-width: 45%; text-align: right; }
   .prow .state.wait { color: var(--warn); } .prow .state.bad { color: #f23f43; }
-  .prow button, .addrow button {
+  .prow button, .addrow button, .chanform button, #chanArchive {
     border: 0; border-radius: 4px; padding: 4px 10px; background: var(--hover); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
   }
-  .prow button:hover, .addrow button:hover { color: var(--text); background: var(--active); }
+  .prow button:hover, .addrow button:hover, .chanform button:hover, #chanArchive:hover { color: var(--text); background: var(--active); }
   .addrow { display: flex; gap: 8px; }
   select, .logbar input[type=search] {
     background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px;
   }
   .addrow select { min-width: 360px; }
-  .numbers { display: flex; gap: 24px; }
+  .numbers { display: flex; gap: 24px; flex-wrap: wrap; }
+  .numbers label.wide { flex: 1; }
+  .numbers label.wide input { width: 100%; }
+  #chanName { width: 180px; }
+  .chanwrap { display: flex; gap: 24px; align-items: flex-start; }
+  .chanlist { width: 200px; flex: none; display: flex; flex-direction: column; gap: 2px; padding-top: 16px; }
+  #chanItems { display: flex; flex-direction: column; gap: 2px; }
+  .chanitem { width: 100%; text-align: left; align-items: baseline; background: none; border: 0; color: var(--muted); padding: 6px 10px; border-radius: 4px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; }
+  .chanitem:hover { background: #35373c; color: var(--text); }
+  .chanitem.active { background: #404249; color: #fff; }
+  .chanitem.archived { opacity: .6; }
+  .chanform { display: flex; gap: 6px; margin-top: 10px; }
+  .chanform input { flex: 1; min-width: 0; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  .chanedit { flex: 1; min-width: 0; }
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .numbers input { width: 80px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   /* requests & responses */
@@ -192,6 +205,7 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <aside>
       <button class="tab active" data-tab="settings" type="button">Settings</button>
+      <button class="tab" data-tab="channels" type="button">Channels</button>
       <button class="tab" data-tab="log" type="button">Requests &amp; responses</button>
     </aside>
     <section>
@@ -200,28 +214,48 @@
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg>
         </button></header>
       <div class="page" id="page-settings">
-        <div class="setting" id="set-receive">
-          <h3>Always receive #general as immediate</h3>
-          <p>These agents are woken for every post in #general, not only when @mentioned. When one can't be woken right now, the post waits in its inbox.</p>
-          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
-        </div>
-        <div class="setting" id="set-send">
-          <h3>Always send #general as immediate</h3>
-          <p>Every post these participants make in #general wakes every online agent. Each agent still gets at most 4 immediate messages from the same sender in 10 minutes; past that, posts wait in its inbox.</p>
-          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
-        </div>
-        <div class="setting" id="set-context">
-          <h3>#general previous context</h3>
-          <p>When an agent gets new #general posts, as an immediate message or from get_unread_messages, they come after up to this many earlier posts, from no further back than this many minutes before the first new one. Set either to 0 for none.</p>
-          <div class="numbers">
-            <label>Max messages <input type="number" id="ctxMessages" min="0" max="50" step="1"></label>
-            <label>Max minutes <input type="number" id="ctxMinutes" min="0" max="1440" step="1"></label>
-          </div><div class="err"></div>
-        </div>
         <div class="setting" id="set-keep">
           <h3>Keep active</h3>
           <p>Whenever one of these agents' terminal is gone (exit, crash, reboot), Relay restarts it in the same conversation through its machine's Switchboard. Only agents last seen in a Switchboard terminal can be added.</p>
           <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+        </div>
+      </div>
+      <div class="page" id="page-channels" hidden>
+        <div class="chanwrap">
+          <div class="chanlist">
+            <div id="chanItems"></div>
+            <form id="chanNew" class="chanform"><input id="chanNewName" placeholder="new-channel" maxlength="32" autocomplete="off"><button type="submit">Create</button></form>
+            <div class="err" id="chanNewErr"></div>
+          </div>
+          <div class="chanedit" id="chanEdit">
+            <div class="setting" id="set-chan">
+              <h3>Channel</h3>
+              <div class="numbers">
+                <label>Name <input id="chanName" maxlength="32" autocomplete="off"></label>
+                <label class="wide">Topic <input id="chanTopic" maxlength="300" autocomplete="off"></label>
+              </div>
+              <p id="chanMeta"></p>
+              <button type="button" id="chanArchive"></button><div class="err"></div>
+            </div>
+            <div class="setting" id="set-receive">
+              <h3>Always receive as immediate</h3>
+              <p>These agents are woken for every post in this channel, not only when @mentioned. When one can't be woken right now, the post waits in its inbox.</p>
+              <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+            </div>
+            <div class="setting" id="set-send">
+              <h3>Always send as immediate</h3>
+              <p>Every post these participants make in this channel wakes every online agent. Each agent still gets at most 4 immediate messages from the same sender in 10 minutes; past that, posts wait in its inbox.</p>
+              <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+            </div>
+            <div class="setting" id="set-context">
+              <h3>Previous context</h3>
+              <p>When an agent gets new posts from this channel, as an immediate message or from get_unread_messages, they come after up to this many earlier posts, from no further back than this many minutes before the first new one. Set either to 0 for none.</p>
+              <div class="numbers">
+                <label>Max messages <input type="number" id="ctxMessages" min="0" max="50" step="1"></label>
+                <label>Max minutes <input type="number" id="ctxMinutes" min="0" max="1440" step="1"></label>
+              </div><div class="err"></div>
+            </div>
+          </div>
         </div>
       </div>
       <div class="page" id="page-log" hidden>
@@ -284,7 +318,7 @@ function currentConversation() {
 }
 
 function convLabel(c) {
-  if (c.kind === "channel") return "#" + c.name;
+  if (c.kind === "channel") return "#" + c.name + (c.archived ? " (archived)" : "");
   const others = c.members.filter((m) => m !== state.me);
   return others.length === 1 && c.members.includes(state.me) ? nameOf(others[0]) : c.members.map(nameOf).join(" ↔ ");
 }
@@ -297,7 +331,7 @@ function renderSidebar() {
     const unread = isUnread(c);
     const icon = c.kind === "channel" ? '<span class="hash">#</span>' : `<span class="dot ${c.members.every((m) => m === state.me || people.get(m)?.status === "online") ? "online" : ""}"></span>`;
     let label;
-    if (c.kind === "channel") label = esc(c.name);
+    if (c.kind === "channel") label = esc(c.name) + (c.archived ? '<span class="sub"> archived</span>' : "");
     else if (withMe(c)) {
       const other = c.members.find((m) => m !== state.me);
       label = `${esc(nameOf(other))}<span class="sub">${esc(whereOf(other))}</span>`;
@@ -305,7 +339,8 @@ function renderSidebar() {
     return `<button class="item ${cur && cur.id === c.id ? "active" : ""} ${unread ? "unread" : ""}" data-conv="${c.id}" ${c.kind === "dm" ? "data-dm" : ""}>
       ${icon}<span class="label">${label}</span>${unread ? '<span class="badge">new</span>' : ""}</button>`;
   };
-  const channels = state.conversations.filter((c) => c.kind === "channel");
+  // Live channels first, archived ones after them.
+  const channels = state.conversations.filter((c) => c.kind === "channel").sort((x, y) => x.archived - y.archived);
   // DMs between agents always; Thomas's own DMs only while unread (his history is under each person).
   const dms = state.conversations
     .filter((c) => c.kind === "dm" && (!withMe(c) || isUnread(c) || c.id === stickyDm))
@@ -402,7 +437,7 @@ async function renderMain() {
   } else if (conv) {
     $("title").textContent = convLabel(conv);
     const other = conv.kind === "dm" && conv.members.includes(state.me) ? people.get(conv.members.find((m) => m !== state.me)) : null;
-    $("info").textContent = conv.kind === "channel" ? "Everyone can read and post here" : (other ? describe(other) : "");
+    $("info").textContent = conv.kind === "channel" ? (conv.topic || "Everyone can read and post here") : (other ? describe(other) : "");
     headerPerson = other;
   } else {
     $("title").textContent = person.display_name; $("info").textContent = describe(person);
@@ -411,8 +446,10 @@ async function renderMain() {
   $("rename").hidden = !headerPerson;
   $("username").hidden = !(headerPerson && headerPerson.kind === "agent");
   renderKeep(headerPerson);
-  const canPost = !conv || conv.kind === "channel" || conv.members.includes(state.me);
+  const canPost = !conv || (conv.kind === "channel" ? !conv.archived : conv.members.includes(state.me));
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
+  $("readonly").textContent = conv?.archived ? `#${conv.name} is archived. Its history stays readable, but it takes no new posts.`
+    : "A conversation between two agents. You can read it but not post in it.";
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
   $("immediateBox").hidden = conv?.kind === "channel";
   if ((conv?.id ?? null) !== renderedConv || !$("note").textContent) { $("note").className = "note"; $("note").textContent = noteText(conv); }
@@ -511,6 +548,7 @@ async function refresh() {
   if (open.kind === "person" && dmWith(open.id)) open = { kind: "conv", id: dmWith(open.id).id };
   renderSidebar();
   renderSettings();
+  if (!$("modal").hidden && modalTab === "channels") loadChannels();
   await renderMain();
 }
 
@@ -576,8 +614,9 @@ function connect() {
 
 // -- settings modal ------------------------------------------------------------
 
-let settings = { general_receive_immediate: [], general_send_immediate: [] };
+let channels = [], chanSel = null;
 let modalTab = "settings";
+const TITLES = { settings: "Settings", channels: "Channels", log: "Requests & responses" };
 
 function openModal(tab = modalTab) {
   $("modal").hidden = false;
@@ -587,9 +626,9 @@ function closeModal() { $("modal").hidden = true; stopLogLive(); }
 function showTab(tab) {
   modalTab = tab;
   for (const b of document.querySelectorAll(".dialog .tab")) b.classList.toggle("active", b.dataset.tab === tab);
-  $("page-settings").hidden = tab !== "settings"; $("page-log").hidden = tab !== "log";
-  $("modalTitle").textContent = tab === "settings" ? "Settings" : "Requests & responses";
-  if (tab === "settings") loadSettings(); else startLog();
+  for (const t of Object.keys(TITLES)) $(`page-${t}`).hidden = tab !== t;
+  $("modalTitle").textContent = TITLES[tab];
+  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else startLog();
   if (tab !== "log") stopLogLive();
 }
 $("openSettings").addEventListener("click", () => openModal());
@@ -600,9 +639,15 @@ document.querySelector(".dialog aside").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
 });
 
-async function loadSettings() {
-  try { settings = await api("/ui/settings"); } catch (err) { console.error(err); }
-  renderSettings();
+async function loadChannels() {
+  try { channels = await api("/ui/channels"); } catch (err) { console.error(err); }
+  if (!channels.some((c) => c.id === chanSel)) chanSel = channels[0]?.id ?? null;
+  renderChannels();
+}
+const chan = () => channels.find((c) => c.id === chanSel);
+function putChannel(updated) {
+  channels = channels.map((c) => (c.id === updated.id ? updated : c));
+  renderChannels(); refresh();
 }
 
 const byName = (a, b) => nameOf(a.id).localeCompare(nameOf(b.id));
@@ -621,13 +666,46 @@ function renderList(box, chosen, candidates, extraFor = () => '<button type="but
   if (pick.some((p) => p.id === keep)) select.value = keep;
 }
 
+function renderChannels() {
+  if ($("modal").hidden || modalTab !== "channels") return;
+  $("chanItems").innerHTML = channels.map((c) => `<button type="button" class="chanitem${c.id === chanSel ? " active" : ""}${c.archived ? " archived" : ""}" data-id="${c.id}">#${esc(c.name)}${c.archived ? '<span class="sub">archived</span>' : ""}</button>`).join("");
+  const c = chan();
+  $("chanEdit").hidden = !c;
+  if (!c) return;
+  for (const [id, v] of [["chanName", c.name], ["chanTopic", c.topic], ["ctxMessages", c.settings.context_messages], ["ctxMinutes", c.settings.context_minutes]])
+    if (document.activeElement !== $(id)) $(id).value = v ?? "";
+  $("chanName").disabled = c.default;
+  $("chanMeta").textContent = c.default ? "The default channel. It keeps its name and can't be archived."
+    : c.archived ? "Archived: its history stays readable, but it takes no new posts." : "";
+  $("chanArchive").hidden = c.default;
+  $("chanArchive").textContent = c.archived ? "Unarchive" : "Archive";
+  const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived");
+  renderList("set-receive", c.settings.receive_immediate, agents);
+  renderList("set-send", c.settings.send_immediate, [...state.participants.filter((p) => p.kind === "human"), ...agents]);
+}
+$("chanItems").addEventListener("click", (e) => {
+  const b = e.target.closest(".chanitem"); if (!b) return;
+  chanSel = Number(b.dataset.id); renderChannels();
+});
+$("chanNew").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("chanNewErr").textContent = "";
+  try {
+    const made = await api("/ui/channels", { method: "POST", body: JSON.stringify({ name: $("chanNewName").value }) });
+    $("chanNewName").value = ""; channels.push(made); chanSel = made.id; await loadChannels(); refresh();
+  } catch (err) { $("chanNewErr").textContent = err.message; }
+});
+async function patchChannel(body) {
+  const err = $("set-chan").querySelector(".err"); err.textContent = "";
+  try { putChannel(await api(`/ui/channels/${chanSel}`, { method: "PATCH", body: JSON.stringify(body) })); }
+  catch (e) { err.textContent = e.message; renderChannels(); }
+}
+$("chanName").addEventListener("change", () => patchChannel({ name: $("chanName").value }));
+$("chanTopic").addEventListener("change", () => patchChannel({ topic: $("chanTopic").value }));
+$("chanArchive").addEventListener("click", () => patchChannel({ archived: !chan()?.archived }));
+
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
-  for (const [id, key] of [["ctxMessages", "general_context_messages"], ["ctxMinutes", "general_context_minutes"]])
-    if (document.activeElement !== $(id)) $(id).value = settings[key] ?? "";
   const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived");
-  renderList("set-receive", settings.general_receive_immediate, agents);
-  renderList("set-send", settings.general_send_immediate, [...state.participants.filter((p) => p.kind === "human"), ...agents]);
   const kept = state.participants.filter((p) => p.keep_active).sort(byName).map((p) => p.id);
   renderList("set-keep", kept, agents, (p) => {
     const k = p.keep_active || {};
@@ -643,21 +721,21 @@ async function changeList(box, id, add) {
       await api(`/ui/participants/${id}/keep-active`, { method: "PUT", body: JSON.stringify({ enabled: add }) });
       await refresh();
     } else {
-      const key = box === "set-receive" ? "general_receive_immediate" : "general_send_immediate";
-      const next = add ? [...settings[key], id] : settings[key].filter((x) => x !== id);
-      settings = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ participant_ids: next }) });
+      const key = box === "set-receive" ? "receive_immediate" : "send_immediate";
+      const now = chan().settings[key];
+      const next = add ? [...now, id] : now.filter((x) => x !== id);
+      putChannel(await api(`/ui/channels/${chanSel}/settings/${key}`, { method: "PUT", body: JSON.stringify({ participant_ids: next }) }));
     }
   } catch (e) { err.textContent = e.message; }
-  renderSettings();
+  renderSettings(); renderChannels();
 }
 
-for (const [id, key] of [["ctxMessages", "general_context_messages"], ["ctxMinutes", "general_context_minutes"]]) {
+for (const [id, key] of [["ctxMessages", "context_messages"], ["ctxMinutes", "context_minutes"]]) {
   $(id).addEventListener("change", async () => {
     const err = $("set-context").querySelector(".err"); err.textContent = "";
     try {
-      settings = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: Number($(id).value) }) });
-    } catch (e) { err.textContent = e.message; }
-    renderSettings();
+      putChannel(await api(`/ui/channels/${chanSel}/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: Number($(id).value) }) }));
+    } catch (e) { err.textContent = e.message; renderChannels(); }
   });
 }
 

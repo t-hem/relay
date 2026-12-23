@@ -277,7 +277,7 @@ def chatter(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     kiln = server.colleague("kiln", "Billing migration")
     session = str(uuid.uuid4())
     me = server.subject("tern", session, workdir)
-    server.store.set_setting("general_receive_immediate", participant_ids=[me])
+    server.store.set_channel_setting("general", "receive_immediate", participant_ids=[me])
     server.listening(me)
     server.store.post_to_channel(kiln, "general", "Billing migration tests are green on my side.")
     server.store.post_to_channel(iris, "general", "Thanks @kiln, I'll start the staging smoke run after lunch.")

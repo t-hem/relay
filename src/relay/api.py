@@ -49,6 +49,17 @@ class InboxRequest(SessionRef):
     start: bool = False  # session start, resume, clear or compaction
 
 
+class ChannelCreate(BaseModel):
+    name: str
+    topic: str = ""
+
+
+class ChannelUpdate(BaseModel):
+    name: str | None = None
+    topic: str | None = None
+    archived: bool | None = None
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -400,13 +411,21 @@ def create_app(
     def ui_restore_retry(participant_id: str) -> dict[str, Any]:
         return store.retry_restore(participant_id)
 
-    @app.get("/ui/settings")
-    def ui_settings() -> dict[str, Any]:
-        return store.get_settings()
+    @app.get("/ui/channels")
+    def ui_channels() -> list[dict[str, Any]]:
+        return store.list_channels()
 
-    @app.put("/ui/settings/{key}")
-    def ui_set_setting(key: str, body: SettingValue) -> dict[str, Any]:
-        return store.set_setting(key, body.participant_ids, body.value)
+    @app.post("/ui/channels")
+    def ui_create_channel(body: ChannelCreate) -> dict[str, Any]:
+        return store.create_channel(body.name, body.topic, created_by=HUMAN_ID)
+
+    @app.patch("/ui/channels/{channel_id}")
+    def ui_update_channel(channel_id: int, body: ChannelUpdate) -> dict[str, Any]:
+        return store.update_channel(channel_id, name=body.name, topic=body.topic, archived=body.archived)
+
+    @app.put("/ui/channels/{channel_id}/settings/{key}")
+    def ui_set_channel_setting(channel_id: int, key: str, body: SettingValue) -> dict[str, Any]:
+        return store.set_channel_setting(channel_id, key, body.participant_ids, body.value)
 
     @app.get("/ui/log")
     def ui_log(after: int = 0, before: int | None = None, limit: int = 200, polling: bool = False,

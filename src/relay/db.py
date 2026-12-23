@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS keep_active (
 
 -- Thomas's settings from the web UI's settings page (JSON values), read on every use, so a
 -- change applies at once without a restart.
+-- A channel's own settings (channels.py): participant lists and numbers, as JSON.
+CREATE TABLE IF NOT EXISTS channel_settings (
+    conversation_id  INTEGER NOT NULL REFERENCES conversations(id),
+    key              TEXT NOT NULL,
+    value            TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, key)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key     TEXT PRIMARY KEY,
     value   TEXT NOT NULL
@@ -197,6 +205,11 @@ class Database:
     # Columns added after the first release, by table. New columns go here, not only in
     # SCHEMA, so existing databases pick them up.
     ADDED_COLUMNS = {
+        "conversations": {
+            "topic": "TEXT NOT NULL DEFAULT ''",   # channels only
+            "archived_at": "REAL",                  # an archived channel keeps its history, takes no posts
+            "created_by": "TEXT",
+        },
         "participants": {
             "nickname": "TEXT",                 # Thomas's assignment label override
             "username": "TEXT",                 # the handle the agent claimed (identity.py)

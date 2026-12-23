@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from .db import Database
+from .channels import ChannelsMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label
 from .restore import RestoreMixin
 
@@ -145,7 +146,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -204,6 +205,7 @@ class Store(RestoreMixin, IdentityMixin):
                 c.execute(
                     "INSERT INTO conversations (kind, name, created_at) VALUES ('channel', 'general', ?)", (_now(),)
                 )
+            self._move_general_settings(c)
 
     # -- participants -------------------------------------------------------
 
@@ -633,12 +635,7 @@ class Store(RestoreMixin, IdentityMixin):
     # -- conversations ------------------------------------------------------
 
     def _channel(self, c: Any, name: str) -> int:
-        row = c.execute(
-            "SELECT id FROM conversations WHERE kind = 'channel' AND name = ?", (name.lstrip("#"),)
-        ).fetchone()
-        if row is None:
-            raise NotFound(f"no channel #{name.lstrip('#')}")
-        return row["id"]
+        return self._channel_row(c, name)["id"]
 
     def _dm(self, c: Any, a: str, b: str, create: bool) -> int | None:
         key = "|".join(sorted((a, b)))
@@ -773,9 +770,12 @@ class Store(RestoreMixin, IdentityMixin):
         if not body.strip():
             raise RelayError("message is empty")
         with self.tx() as c:
-            cid = self._channel(c, channel)
+            row = self._channel_row(c, channel)
+            if row["archived_at"] is not None:
+                raise RelayError(f"#{row['name']} is archived: its history stays readable, but it takes no new posts")
+            cid = row["id"]
             msg = self._insert_message(c, cid, sender, body, "normal")
-            for pid, why in self._channel_targets(c, channel.lstrip("#"), body, sender).items():
+            for pid, why in self._channel_targets(c, cid, body, sender).items():
                 granted, reason = self._grant(c, pid, "immediate", sender, configured=why != "mention")
                 c.execute(
                     "INSERT INTO mentions (message_id, participant_id, granted_delivery, downgrade_reason, reason)"
@@ -786,21 +786,23 @@ class Store(RestoreMixin, IdentityMixin):
                     self._add_wake(c, pid, msg["id"], sender, "mention")
             self._decorate(c, [msg])
         self._emit("message", msg)
-        return {"message": msg, "channel": channel.lstrip("#")}
+        return {"message": msg, "channel": row["name"]}
 
-    def _channel_targets(self, c: Any, channel: str, body: str, sender: str) -> dict[str, str]:
+    def _channel_targets(self, c: Any, cid: int, body: str, sender: str) -> dict[str, str]:
         """Who a channel post reaches beyond the channel itself, and why: its @mentions,
-        then (in #general) Thomas's always-receive agents and, for an always-send sender,
-        every online agent. Each gets it as immediate where it can, else in its inbox."""
+        then the channel's always-receive agents and, for an always-send sender, every
+        online agent. Each gets it as immediate where it can, else in its inbox."""
         targets = {pid: "mention" for pid in self._mention_targets(c, body, sender)}
-        if channel == "general":
+        receive = self.channel_setting(c, cid, "receive_immediate")
+        send = self.channel_setting(c, cid, "send_immediate")
+        if receive or sender in send:
             now = _now()
             agents = {r["id"]: r for r in c.execute(
                 "SELECT * FROM participants WHERE kind = 'agent' AND archived_at IS NULL AND id != ?", (sender,))}
-            for pid in self.setting(c, "general_receive_immediate"):
+            for pid in receive:
                 if pid in agents:
                     targets.setdefault(pid, "always_receive")
-            if sender in self.setting(c, "general_send_immediate"):
+            if sender in send:
                 for pid, row in agents.items():
                     if self._is_online(row, now):
                         targets.setdefault(pid, "always_send")
@@ -846,60 +848,12 @@ class Store(RestoreMixin, IdentityMixin):
             for table in ("harness_sessions", "shims", "pending_bindings", "keep_active"):
                 c.execute(f"DELETE FROM {table} WHERE participant_id IN ({marks})", ids)
             c.execute(f"UPDATE handles SET participant_id = NULL WHERE participant_id IN ({marks})", ids)
-            for key in self.SETTINGS:
-                kept = [p for p in self.setting(c, key) if p not in ids]
-                c.execute("UPDATE settings SET value = ? WHERE key = ?", (json.dumps(kept), key))
+            self._strip_from_channel_lists(c, ids)
             c.execute(f"DELETE FROM participants WHERE id IN ({marks})", ids)
         self._emit("participants", {})
         return {"participants": len(ids), "messages": len(msgs), "conversations": len(convs)}
 
     # -- settings -------------------------------------------------------------
-
-    # Lists of participant IDs.
-    SETTINGS = {
-        "general_receive_immediate": "Agents that get every #general post as an immediate message",
-        "general_send_immediate": "Participants whose #general posts go to every online agent as immediate",
-    }
-    # Numbers: (default, lowest, highest).
-    NUMBER_SETTINGS = {
-        "general_context_messages": (10, 0, 50),   # earlier channel posts shown before new ones
-        "general_context_minutes": (30, 0, 1440),  # how far before the first new post they may go
-    }
-
-    def setting(self, c: Any, key: str) -> Any:
-        row = c.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-        if key in self.NUMBER_SETTINGS:
-            return json.loads(row["value"]) if row else self.NUMBER_SETTINGS[key][0]
-        return json.loads(row["value"]) if row else []
-
-    def get_settings(self) -> dict[str, Any]:
-        with self.tx() as c:
-            return {key: self.setting(c, key) for key in (*self.SETTINGS, *self.NUMBER_SETTINGS)}
-
-    def set_setting(self, key: str, participant_ids: list[str] | None = None, value: int | None = None) -> dict[str, Any]:
-        if key in self.NUMBER_SETTINGS:
-            _, low, high = self.NUMBER_SETTINGS[key]
-            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-                raise RelayError(f"{key} must be a whole number from {low} to {high}")
-            with self.tx() as c:
-                c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
-                          (key, json.dumps(value)))
-            return self.get_settings()
-        if key not in self.SETTINGS:
-            raise NotFound(f"no setting {key!r}")
-        if participant_ids is None:
-            raise RelayError(f"{key} takes participant_ids")
-        with self.tx() as c:
-            ids = list(dict.fromkeys(participant_ids))
-            known = {r["id"] for r in c.execute(
-                f"SELECT id FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else set()
-            missing = [i for i in ids if i not in known]
-            if missing:
-                raise NotFound(f"no participant {missing[0]!r}")
-            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
-                      (key, json.dumps(ids)))
-        self._emit("participants", {})
-        return self.get_settings()
 
     def _mention_targets(self, c: Any, body: str, sender: str) -> list[str]:
         """Participants a post @mentions, by ID, nickname or Switchboard title.
@@ -1179,8 +1133,8 @@ class Store(RestoreMixin, IdentityMixin):
         me = me_row["id"]
         name = c.execute("SELECT name FROM conversations WHERE id = ?", (cid,)).fetchone()["name"]
         first = c.execute("SELECT * FROM messages WHERE id = ?", (first_id,)).fetchone()
-        limit = self.setting(c, "general_context_messages")
-        minutes = self.setting(c, "general_context_minutes")
+        limit = self.channel_setting(c, cid, "context_messages")
+        minutes = self.channel_setting(c, cid, "context_minutes")
         previous = list(reversed(c.execute(
             "SELECT * FROM messages WHERE conversation_id = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT ?",
             (cid, first_id, first["created_at"] - minutes * 60, limit),
@@ -1387,6 +1341,8 @@ class Store(RestoreMixin, IdentityMixin):
                 "id": r["id"],
                 "kind": r["kind"],
                 "name": r["name"],
+                "topic": r["topic"] or "",
+                "archived": r["archived_at"] is not None,
                 "members": sorted(members.get(r["id"], [])),
                 "last_message_id": r["last_message_id"],
                 "last_message_at": r["last_message_at"],

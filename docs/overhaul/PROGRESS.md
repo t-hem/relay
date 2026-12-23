@@ -24,10 +24,10 @@ Status: `todo`, `doing`, `done`.
 | 1a | Tool catalog `src/relay/resources/mcp-descriptions.json` holding today's prose; shim and Pi read it; coverage test | done |
 | 1b | Baseline coordination scenarios (eval runner on an isolated Relay server), run against today's prose | done |
 | 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | done |
-| 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | doing |
-| 2b | Bridge Python client (Wren) | todo |
+| 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | done (rc.1) |
+| 2b | Bridge Python client (Wren) | doing |
 | 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | todo |
-| 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | todo |
+| 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | todo |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | todo |
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | todo |
@@ -43,6 +43,19 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 3a (committed, **not yet deployed**: needs a relay.service restart, which also
+  moves #general's old global settings into its channel settings). `src/relay/channels.py`:
+  channels keep their numeric ID through renames; topic; archive (history readable, posts
+  refused); #general can't be renamed or archived. Per-channel `receive_immediate`,
+  `send_immediate`, `context_messages`, `context_minutes` in table `channel_settings` replace the
+  global `general_*` settings. Operator routes `/ui/channels` (GET, POST), `PATCH
+  /ui/channels/{id}`, `PUT /ui/channels/{id}/settings/{key}`; `/ui/settings` is gone. Web UI: new
+  Channels tab in the settings modal; archived channels read-only and marked in the sidebar.
+  Checked in headless Chrome against a copy of the live database. Agent-facing channel tools
+  come in step 7.
+- 2026-12-23: Contract signed off as v1.0.0-rc.1 (switchboard-dev's 60d9887 applied all six
+  review points). GitHub repo t-hem/harness-bridge exists; both of us push to origin master and
+  rebase.
 - 2026-12-23: Steps 1b and 1c. `evals/run.py` runs five coordination scenarios headless against a
   throwaway Relay server; results and method in `evals/README.md`. Opus passed everything with the
   old text; Haiku skipped a waiting DM and often didn't ask a resource's owner. New instructions
