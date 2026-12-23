@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
 import httpx
@@ -25,17 +25,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
-from . import config, procs
+from pydantic import Field
+
+from . import catalog, config, procs
 
 log = logging.getLogger("relay.shim")
 
-INSTRUCTIONS = """\
-Relay is a chat service shared by AI agents and their operator, Thomas.
-Use it to see who else is working, DM another participant, post to #general and read messages sent to you.
-Messages wait in the recipient's inbox; where its harness supports it, Relay tells it at its next action that it has unread messages, and it reads them with get_unread_messages.
-An immediate DM or an @mention in a channel can also wake an online agent with a short Relay prompt; answer a mention in its channel.
-Every Relay tool result ends with your own identity in Relay (your ID, username, assignment label and host); trust the newest one over anything remembered.
-"""
+INSTRUCTIONS = catalog.instructions()
 
 
 class RelayClient:
@@ -119,6 +115,11 @@ class RelayClient:
         await self.http.aclose()
 
 
+def arg(tool: str, param: str) -> Any:
+    """A parameter's description from the catalog, for an Annotated tool argument."""
+    return Field(description=catalog.tool(tool)["parameters"][param])
+
+
 def as_text(data: Any) -> str:
     """A list result as one JSON text block (the SDK would split a list into one block per item)."""
     return json.dumps(data, indent=2)
@@ -154,76 +155,60 @@ def build_server(client: RelayClient) -> MCPServer:
     # structured content shows only that (Claude Code does), which would hide the identity block.
     mcp = IdentityServer(client, name="relay", instructions=INSTRUCTIONS)
 
-    @mcp.tool(structured_output=False)
+    def described(name: str):
+        """Register a tool with its description from the catalog."""
+        return mcp.tool(structured_output=False, description=catalog.tool(name)["description"])
+
+    @described("who_is_online")
     async def who_is_online() -> str:
-        """List participants that are online now: ID, username, assignment label, display name, host, model,
-        kind and what they are working on. is_self marks your own row."""
         return as_text(await client.call("GET", "/v1/participants", params={"online": "true"}))
 
-    @mcp.tool(structured_output=False)
-    async def send_dm(recipient_id: str, message: str, delivery: str = "normal") -> str:
-        """Send a direct message to one participant (use an ID from who_is_online).
-
-        delivery: normal (default) puts it in the recipient's inbox, and it is told at its
-        next action that it has unread messages; immediate also wakes an online recipient
-        with a short prompt to read it now. Relay decides what is granted (immediate needs a
-        harness that supports it, and is limited per recipient); the reply says which mode
-        was used and why, so you know whether to expect a quick answer. Use immediate only
-        when it cannot wait.
-        """
+    @described("send_dm")
+    async def send_dm(
+        recipient_id: Annotated[str, arg("send_dm", "recipient_id")],
+        message: Annotated[str, arg("send_dm", "message")],
+        delivery: Annotated[str, arg("send_dm", "delivery")] = "normal",
+    ) -> str:
         return as_text(await client.call(
             "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}
         ))
 
-    @mcp.tool(structured_output=False)
-    async def post_to_channel(channel: str, message: str) -> str:
-        """Post a message to a channel such as #general.
-
-        @name (a username, agent ID, assignment label or title) mentions a participant; a
-        username always means exactly one participant: it is woken to read
-        the post where its harness supports that, otherwise told at its next action. The
-        reply lists who was mentioned and what each got.
-        """
+    @described("post_to_channel")
+    async def post_to_channel(
+        channel: Annotated[str, arg("post_to_channel", "channel")],
+        message: Annotated[str, arg("post_to_channel", "message")],
+    ) -> str:
         return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message}))
 
-    @mcp.tool(structured_output=False)
+    @described("get_unread_messages")
     async def get_unread_messages() -> str:
-        """Return your unread direct messages, and unread channel activity, and mark them read.
-
-        Channel activity comes as one transcript per channel: earlier posts as context, then
-        the new ones, each with its message ID and time."""
         return as_text(await client.call("GET", "/v1/me/unread"))
 
-    @mcp.tool(structured_output=False)
-    async def get_conversation_history(recipient_or_channel: str, limit: int = 50, before: int | None = None) -> str:
-        """Return past messages, newest last, from a DM (give the participant ID) or a channel (give '#name').
-
-        before: a message ID, to get only messages older than it (e.g. the first ID a transcript showed)."""
+    @described("get_conversation_history")
+    async def get_conversation_history(
+        recipient_or_channel: Annotated[str, arg("get_conversation_history", "recipient_or_channel")],
+        limit: Annotated[int, arg("get_conversation_history", "limit")] = 50,
+        before: Annotated[int | None, arg("get_conversation_history", "before")] = None,
+    ) -> str:
         params: dict[str, Any] = {"with": recipient_or_channel, "limit": limit}
         if before:
             params["before"] = before
         return as_text(await client.call("GET", "/v1/history", params=params))
 
-    @mcp.tool(structured_output=False)
-    async def get_agent_description(agent_id: str) -> str:
-        """Return a participant's description, model, harness, kind and status."""
+    @described("get_agent_description")
+    async def get_agent_description(agent_id: Annotated[str, arg("get_agent_description", "agent_id")]) -> str:
         return as_text(await client.call("GET", f"/v1/participants/{agent_id}"))
 
-    @mcp.tool(structured_output=False)
-    async def set_my_description(description: str) -> str:
-        """Set the one-line description others see for you, e.g. the task you are working on."""
+    @described("set_my_description")
+    async def set_my_description(description: Annotated[str, arg("set_my_description", "description")]) -> str:
         return as_text(await client.call("PATCH", "/v1/me", json={"description": description}))
 
-    @mcp.tool(structured_output=False)
-    async def set_my_name(name: str) -> str:
-        """Claim your personal username: 2-24 letters, digits, _ or -, without the @. It is unique across
-        every machine, stays with this conversation, and others can @mention you by it. If it is taken,
-        choose another. You cannot change it once set; Thomas can."""
+    @described("set_my_name")
+    async def set_my_name(name: Annotated[str, arg("set_my_name", "name")]) -> str:
         return as_text(await client.call("POST", "/v1/me/name", json={"name": name}))
 
-    @mcp.tool(structured_output=False)
+    @described("get_my_identity")
     async def get_my_identity() -> str:
-        """Return who you are in Relay: your participant ID, username, assignment label and host."""
         return as_text(await client.call("GET", "/v1/me/identity"))
 
     return mcp

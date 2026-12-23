@@ -15,6 +15,17 @@ import { Type } from "typebox";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Relay's catalog of agent-facing prose. This extension is installed as a symlink into the Relay
+// repository, so resolve the real path first.
+const CATALOG_PATH = path.join(
+  path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "..", "..", "src", "relay", "resources", "mcp-descriptions.json",
+);
+const catalog: { instructions: string; tools: Record<string, { label: string; description: string; parameters: Record<string, string> }> } =
+  JSON.parse(fs.readFileSync(CATALOG_PATH, "utf8"));
+/** Fill in `{tool:name}` references with the names Pi shows. */
+const renderRefs = (text: string) => text.replace(/\{tool:([a-z_]+)\}/g, "relay_$1");
 
 const HARNESS = "pi";
 /** RELAY_URL, else the machine's ~/.config/relay/url, else this machine (as relay-hook does). */
@@ -265,10 +276,20 @@ export default function (pi: ExtensionAPI) {
   // -- tools (the same as Relay's MCP tools, prefixed for Pi) -------------------
 
   const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }], details: {} });
-  const tool = (name: string, label: string, description: string, parameters: any, run: (p: any) => Promise<unknown>) =>
+  // Text comes from Relay's catalog (src/relay/resources/mcp-descriptions.json), shared with the MCP server.
+  const prose = (name: string) => {
+    const t = catalog.tools[name];
+    return {
+      label: `Relay: ${t.label}`,
+      description: renderRefs(t.description),
+      param: (p: string) => renderRefs(t.parameters[p]),
+    };
+  };
+  const tool = (name: string, parameters: (param: (p: string) => string) => any, run: (p: any) => Promise<unknown>) => {
+    const text = prose(name);
     pi.registerTool({
-      name, label, description, parameters,
-      promptSnippet: description.split(". ")[0],
+      name: `relay_${name}`, label: text.label, description: text.description, parameters: parameters(text.param),
+      promptSnippet: text.description.split(". ")[0],
       async execute(_id: string, params: any) {
         // Every result, errors included, ends with the caller's identity; the payload is unchanged.
         let result;
@@ -281,57 +302,41 @@ export default function (pi: ExtensionAPI) {
         return result;
       },
     } as any);
+  };
 
-  tool("relay_who_is_online", "Relay: who is online",
-    "List Relay participants that are online now: ID, username, assignment label, display name, host, model, " +
-    "kind and what they are working on. is_self marks your own row.",
-    Type.Object({}), () => call("GET", "/v1/participants?online=true"));
+  tool("who_is_online", () => Type.Object({}), () => call("GET", "/v1/participants?online=true"));
 
-  tool("relay_send_dm", "Relay: send DM",
-    "Send a direct message to one Relay participant (use an ID from relay_who_is_online). delivery: normal " +
-    "(default) puts it in their inbox and they are told at their next action; immediate also wakes an online " +
-    "recipient with a prompt to read it now. Relay may downgrade immediate to normal; the reply says which mode " +
-    "was used and why. Use immediate only when it cannot wait.",
-    Type.Object({
-      recipient_id: Type.String({ description: "Participant ID, e.g. agt_1234abcd or thomas" }),
-      message: Type.String(),
-      delivery: Type.Optional(Type.String({ description: "normal or immediate" })),
+  tool("send_dm", (d) => Type.Object({
+      recipient_id: Type.String({ description: d("recipient_id") }),
+      message: Type.String({ description: d("message") }),
+      delivery: Type.Optional(Type.String({ description: d("delivery") })),
     }),
     (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal" }));
 
-  tool("relay_post_to_channel", "Relay: post to channel",
-    "Post a message to a Relay channel such as #general. @name (a username, ID, assignment label or title) " +
-    "mentions a participant; a username always means exactly one participant: it is woken to read the post where it can be. The reply lists who was mentioned and how.",
-    Type.Object({ channel: Type.String({ description: "e.g. #general" }), message: Type.String() }),
+  tool("post_to_channel", (d) => Type.Object({
+      channel: Type.String({ description: d("channel") }),
+      message: Type.String({ description: d("message") }),
+    }),
     (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
 
-  tool("relay_get_unread_messages", "Relay: unread messages",
-    "Return your unread Relay direct messages, and unread channel activity as one transcript per channel " +
-    "(earlier posts as context, then the new ones, each with its message ID and time), and mark them read.",
-    Type.Object({}), () => call("GET", "/v1/me/unread"));
+  tool("get_unread_messages", () => Type.Object({}), () => call("GET", "/v1/me/unread"));
 
-  tool("relay_get_conversation_history", "Relay: history",
-    "Return past Relay messages, newest last, from a DM (give the participant ID) or a channel (give '#name'). " +
-    "before: a message ID, to get only messages older than it (e.g. the first ID a transcript showed).",
-    Type.Object({ recipient_or_channel: Type.String(), limit: Type.Optional(Type.Number()), before: Type.Optional(Type.Number()) }),
+  tool("get_conversation_history", (d) => Type.Object({
+      recipient_or_channel: Type.String({ description: d("recipient_or_channel") }),
+      limit: Type.Optional(Type.Number({ description: d("limit") })),
+      before: Type.Optional(Type.Number({ description: d("before") })),
+    }),
     (p) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}` +
       (p.before ? `&before=${p.before}` : "")));
 
-  tool("relay_get_agent_description", "Relay: describe agent",
-    "Return a Relay participant's description, model, harness, kind and status.",
-    Type.Object({ agent_id: Type.String() }), (p) => call("GET", `/v1/participants/${encodeURIComponent(p.agent_id)}`));
+  tool("get_agent_description", (d) => Type.Object({ agent_id: Type.String({ description: d("agent_id") }) }),
+    (p) => call("GET", `/v1/participants/${encodeURIComponent(p.agent_id)}`));
 
-  tool("relay_set_my_description", "Relay: set description",
-    "Set the one-line description other Relay participants see for you, e.g. the task you are working on.",
-    Type.Object({ description: Type.String() }), (p) => call("PATCH", "/v1/me", { description: p.description }));
+  tool("set_my_description", (d) => Type.Object({ description: Type.String({ description: d("description") }) }),
+    (p) => call("PATCH", "/v1/me", { description: p.description }));
 
-  tool("relay_set_my_name", "Relay: claim username",
-    "Claim your personal Relay username: 2-24 letters, digits, _ or -, without the @. It is unique across every " +
-    "machine, stays with this conversation, and others can @mention you by it. If it is taken, choose another. " +
-    "You cannot change it once set; Thomas can.",
-    Type.Object({ name: Type.String() }), (p) => call("POST", "/v1/me/name", { name: p.name }));
+  tool("set_my_name", (d) => Type.Object({ name: Type.String({ description: d("name") }) }),
+    (p) => call("POST", "/v1/me/name", { name: p.name }));
 
-  tool("relay_get_my_identity", "Relay: my identity",
-    "Return who you are in Relay: your participant ID, username, assignment label and host.",
-    Type.Object({}), () => call("GET", "/v1/me/identity"));
+  tool("get_my_identity", () => Type.Object({}), () => call("GET", "/v1/me/identity"));
 }

@@ -1,0 +1,69 @@
+# Teams, channels, permissions and Harness Bridge: progress
+
+The plan is [PLAN.md](PLAN.md) (design handoff, 23 December 2026). Its Switchboard counterpart is
+worked on by switchboard-dev (Switchboard Claude) in the Switchboard repo; the shared Harness Bridge
+lives in t-hem/harness-bridge (`~/harness-bridge`), with its own PROGRESS.md.
+
+Kept current at every step so work can resume after an interruption. Each step ends with a commit.
+
+## Decisions from Thomas (2026-12-23)
+
+- `@here` replaces the plan's "all-online option": no separate all-online setting.
+- Work through the whole plan in rollout order without stopping for review; Thomas reviews after.
+  Ask only when a real question comes up.
+- Harness Bridge repository: public, t-hem/harness-bridge.
+- Test models: Claude Code Haiku or Opus; Vibe GLM 5.3; Codex gpt-6 luna (not astra); Pi with the
+  local llama server if set up, otherwise DeepSeek v4.1 flash (small budget, a few tests only).
+
+## Steps
+
+Status: `todo`, `doing`, `done`.
+
+| # | Step | Status |
+|---|------|--------|
+| 1a | Tool catalog `src/relay/resources/mcp-descriptions.json` holding today's prose; shim and Pi read it; coverage test | done |
+| 1b | Baseline coordination scenarios (eval runner on an isolated Relay server), run against today's prose | doing |
+| 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | todo |
+| 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | todo |
+| 2b | Bridge Python client (Wren) | todo |
+| 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | todo |
+| 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | todo |
+| 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | todo |
+| 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | todo |
+| 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | todo |
+| 4 | Profiles: application, responsibilities, observed model/harness; label migration | todo |
+| 5 | Activity board (tasks) with revisions and resource overlap | todo |
+| 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | todo |
+| 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | todo |
+| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
+| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | todo |
+| 10 | Prompt-quality runs across harnesses and models | todo |
+
+## Log
+
+Newest first.
+
+- 2026-12-23: Step 1a. `src/relay/catalog.py` loads and validates the catalog; text refers to tools
+  as `{tool:name}` and each client fills in its own names (Pi: `relay_`). The MCP server takes its
+  instructions, tool descriptions and parameter descriptions from it; the Pi extension reads the
+  same file through its symlink's real path. `tests/test_catalog.py` checks both clients expose
+  exactly the catalog's tools and arguments. Prose is unchanged from before (Pi's now matches the
+  MCP server's word for word), so step 1b's baseline measures today's text.
+- 2026-12-23: Contract points agreed with switchboard-dev: Switchboard proxies Bridge operations
+  over a WebSocket at `/bridge/sessions/:id` carrying the same JSONL frames as the local socket,
+  with a separate scoped credential (attach, snapshot, subscribe, deliver, injectContext on
+  interactive sessions only). JSON Schema 2020-12 in `contracts/schemas/`, replayed fixtures in
+  `contracts/fixtures/`. Relay keeps its MCP server; adapters do native binding (Pi keeps the
+  `relay_` prefix as binding metadata). Turn start/end arrive as Bridge events. Linux only for
+  v1. The standalone (non-Switchboard) Bridge host service must land before Relay removes its
+  last own listener, or sessions outside Switchboard lose immediate wakes. Each of us works in
+  our own clone of harness-bridge; `~/harness-bridge` is Wren's.
+- 2026-12-23: Plan reviewed against Relay 1896b62. Ownership split with switchboard-dev: they draft
+  `contracts/`, write the TypeScript client and adapter runtime and port the four adapters; Wren
+  writes the Python client and subscriber semantics and moves Relay's per-harness code into
+  adapters. Harness Bridge skeleton committed locally (waiting on the GitHub repo to push).
+
+## Notes for whoever picks this up
+
+- Relay's restore loop stays live until Switchboard's persistence reconciler ships and the one-time
+  import is verified (step 8). Never run both restore loops.
