@@ -25,8 +25,8 @@ Status: `todo`, `doing`, `done`.
 | 1b | Baseline coordination scenarios (eval runner on an isolated Relay server), run against today's prose | done |
 | 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | done |
 | 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | done (rc.1) |
-| 2b | Bridge Python client (Wren) | doing |
-| 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | todo |
+| 2b | Bridge Python client (Wren) | done |
+| 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | doing (design below; adapters pending on switchboard-dev) |
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | todo |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | todo |
@@ -43,6 +43,11 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 2b: Bridge Python client in harness-bridge `clients/python/` (774ceb1): replays
+  all contract fixtures, validates every frame against the schemas. switchboard-dev's TypeScript
+  client is f8ebe68. Adapters (binding runtime + the four harnesses) are switchboard-dev's next
+  work; Wren adds Relay's hook behaviours to each adapter as generic capabilities once its binding
+  exists (Claude Code first, then Pi).
 - 2026-12-23: Step 3a (committed, **not yet deployed**: needs a relay.service restart, which also
   moves #general's old global settings into its channel settings). `src/relay/channels.py`:
   channels keep their numeric ID through renames; topic; archive (history readable, posts
@@ -86,6 +91,31 @@ Newest first.
   `contracts/`, write the TypeScript client and adapter runtime and port the four adapters; Wren
   writes the Python client and subscriber semantics and moves Relay's per-harness code into
   adapters. Harness Bridge skeleton committed locally (waiting on the GitHub repo to push).
+
+## Design: Relay on the Bridge (step 2c)
+
+- **`relay-bridge`**, a small per-host Relay process (systemd user unit, like
+  `relay-switchboard-sync`), using the Python client `harness_bridge`:
+  - every few seconds, `list_bindings()` from the local registry; for each new binding: `hello`
+    (role subscriber, client "relay"), `snapshot`, `subscribe`;
+  - events become the reports Relay's server already takes: `conversation.changed` (and the first
+    snapshot with a conversation) → `POST /v1/sessions/start` (harness = adapterId, session_id =
+    conversationId, source from the reason, cwd, model, profile); `turn.started` /
+    `turn.completed` / `turn.failed` → `POST /v1/sessions/turn`; `session.ended` →
+    `POST /v1/sessions/end` with `hadActivity`;
+  - wakes: long-polls `POST /v1/sessions/wait` per conversation and hands each wake to the binding
+    with `deliver` (mode immediate, conversationId set, idempotency key from the wake's message
+    IDs), replacing the Claude listener hook and Pi's extension listener;
+  - context: `inject_context("relay.identity", ..., "everyTurn")` and
+    `inject_context("relay.inbox", notice, "nextAction")` (falls back to nextTurn without the
+    capability), re-set after every attach and conversation change.
+  - Because it reads local sockets, it works on hosts without Switchboard, so Relay doesn't need
+    the standalone Bridge host service before removing its own listeners.
+- **relay-shim** finds its session through `HARNESS_BRIDGE_SOCKET` + `whoami` (peer-credential
+  checked) and registers with the conversation it names, replacing process-ancestry matching.
+  Ancestry stays as the fallback until every harness has a binding.
+- Relay's own hooks and Pi extension are removed one harness at a time, once that harness's
+  adapter has a binding and the behaviour is verified live.
 
 ## Notes for whoever picks this up
 
