@@ -224,6 +224,7 @@
       <button class="tab active" data-tab="settings" type="button">Settings</button>
       <button class="tab" data-tab="channels" type="button">Channels</button>
       <button class="tab" data-tab="roles" type="button">Roles</button>
+      <button class="tab" data-tab="groups" type="button">Groups</button>
       <button class="tab" data-tab="log" type="button">Requests &amp; responses</button>
     </aside>
     <section>
@@ -310,6 +311,27 @@
               <p>Everything one participant may do, from all its roles together, optionally in one channel with its overrides.</p>
               <div class="numbers"><label class="wide">Who <select id="effWho"></select></label><label>Where <select id="effWhere"></select></label></div>
               <div id="effRows"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="page" id="page-groups" hidden>
+        <div class="chanwrap">
+          <div class="chanlist">
+            <div id="groupItems"></div>
+            <form id="groupNew" class="chanform"><input id="groupNewName" placeholder="new-group" maxlength="24" autocomplete="off"><button type="submit">Create</button></form>
+            <div class="err" id="groupNewErr"></div>
+          </div>
+          <div class="chanedit" id="groupEdit">
+            <div class="setting" id="set-group">
+              <h3 id="groupTitle">Group</h3>
+              <p>@mentioning this group in a channel wakes each member who can see that channel. Being in a group grants no permissions, and using the group needs the mention.group permission (see Roles).</p>
+              <div class="numbers"><label class="wide">Description <input id="groupDesc" maxlength="200" autocomplete="off"></label></div>
+              <div class="rolebtns"><button type="button" id="groupDelete">Delete group</button></div><div class="err"></div>
+            </div>
+            <div class="setting" id="set-gmembers">
+              <h3>Members</h3>
+              <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
             </div>
           </div>
         </div>
@@ -449,14 +471,17 @@ function reachedHtml(m) {
   const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
   if (!all.length) return "";
   // Posts that settings sent to many agents: counts, not a name each.
-  const configured = all.filter((x) => x.reason && x.reason !== "mention");
-  let agents = all, summary = "";
-  if (configured.length > 3) {
-    agents = all.filter((x) => !configured.includes(x));
-    const woke = configured.filter((x) => x.granted_delivery === "immediate").length;
-    const names = configured.map((x) => `${nameOf(x.participant_id)}: ${x.granted_delivery === "immediate" ? "woken" : "next action"}`).join("\n");
-    summary = `<span title="${esc(names)}">${woke} woken, ${configured.length - woke} at next action (settings)</span>`;
+  let agents = all.filter((x) => !x.reason || x.reason === "mention");
+  const summaries = [];
+  for (const [reasons, label] of [[["here"], "@here"], [["group"], "groups"], [["always_receive", "always_send"], "settings"]]) {
+    const some = all.filter((x) => reasons.includes(x.reason));
+    if (!some.length) continue;
+    if (some.length <= 3) { agents = agents.concat(some); continue; }
+    const woke = some.filter((x) => x.granted_delivery === "immediate").length;
+    const names = some.map((x) => `${nameOf(x.participant_id)}: ${x.granted_delivery === "immediate" ? "woken" : "next action"}`).join("\n");
+    summaries.push(`<span title="${esc(names)}">${woke} woken, ${some.length - woke} at next action (${label})</span>`);
   }
+  const summary = summaries.join(" · ");
   if (!agents.length) return `<div class="reached">→ ${summary}</div>`;
   const parts = agents.map((x) => x.granted_delivery === "immediate"
     ? `${esc(nameOf(x.participant_id))}: woken`
@@ -606,6 +631,7 @@ async function refresh() {
   renderSettings();
   if (!$("modal").hidden && modalTab === "channels") loadChannels();
   if (!$("modal").hidden && modalTab === "roles") loadRoles();
+  if (!$("modal").hidden && modalTab === "groups") loadGroups();
   await renderMain();
 }
 
@@ -673,7 +699,7 @@ function connect() {
 
 let channels = [], chanSel = null;
 let modalTab = "settings";
-const TITLES = { settings: "Settings", channels: "Channels", roles: "Roles", log: "Requests & responses" };
+const TITLES = { settings: "Settings", channels: "Channels", roles: "Roles", groups: "Groups", log: "Requests & responses" };
 
 function openModal(tab = modalTab) {
   $("modal").hidden = false;
@@ -685,7 +711,7 @@ function showTab(tab) {
   for (const b of document.querySelectorAll(".dialog .tab")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const t of Object.keys(TITLES)) $(`page-${t}`).hidden = tab !== t;
   $("modalTitle").textContent = TITLES[tab];
-  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else startLog();
+  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else if (tab === "groups") loadGroups(); else startLog();
   if (tab !== "log") stopLogLive();
 }
 $("openSettings").addEventListener("click", () => openModal());
@@ -874,6 +900,49 @@ $("set-members").addEventListener("click", async (e) => {
     await api(`/ui/participants/${encodeURIComponent(id)}/roles`, { method: "PUT", body: JSON.stringify({ roles: add ? [...own, roleSel] : own }) });
     await loadRoles();
   } catch (e2) { err.textContent = e2.message; }
+});
+
+// -- mention groups --------------------------------------------------------------
+
+let groups = [], groupSel = null;
+async function loadGroups() {
+  try { groups = await api("/ui/groups"); } catch (err) { console.error(err); }
+  if (!groups.some((g) => g.id === groupSel)) groupSel = groups[0]?.id ?? null;
+  renderGroups();
+}
+const group = () => groups.find((g) => g.id === groupSel);
+function renderGroups() {
+  if ($("modal").hidden || modalTab !== "groups") return;
+  $("groupItems").innerHTML = groups.map((g) => `<button type="button" class="chanitem${g.id === groupSel ? " active" : ""}" data-id="${g.id}">@${esc(g.name)}<span class="sub">${g.members.length}</span></button>`).join("") || '<div class="empty">No groups yet</div>';
+  const g = group();
+  $("groupEdit").hidden = !g;
+  if (!g) return;
+  $("groupTitle").textContent = "@" + g.name;
+  if (document.activeElement !== $("groupDesc")) $("groupDesc").value = g.description;
+  renderList("set-gmembers", g.members, state.participants.filter((p) => p.kind !== "human" && p.status !== "archived"));
+}
+async function putGroup(name, description, members, errBox) {
+  errBox.textContent = "";
+  try { const g = await api(`/ui/groups/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ description, members }) }); groupSel = g.id; await loadGroups(); return true; }
+  catch (e) { errBox.textContent = e.message; return false; }
+}
+$("groupItems").addEventListener("click", (e) => { const b = e.target.closest(".chanitem"); if (b) { groupSel = Number(b.dataset.id); renderGroups(); } });
+$("groupNew").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (await putGroup($("groupNewName").value.trim(), "", [], $("groupNewErr"))) $("groupNewName").value = "";
+});
+$("groupDesc").addEventListener("change", () => { const g = group(); if (g) putGroup(g.name, $("groupDesc").value, g.members, $("set-group").querySelector(".err")); });
+$("groupDelete").addEventListener("click", async () => {
+  const err = $("set-group").querySelector(".err"); err.textContent = "";
+  try { await api(`/ui/groups/${groupSel}`, { method: "DELETE" }); groupSel = null; await loadGroups(); } catch (e) { err.textContent = e.message; }
+});
+$("set-gmembers").addEventListener("click", (e) => {
+  const g = group(); if (!g) return;
+  let members;
+  if (e.target.matches("[data-remove]")) members = g.members.filter((m) => m !== e.target.closest(".prow").dataset.id);
+  else if (e.target.matches(".addrow button")) { const id = $("set-gmembers").querySelector("select").value; if (!id) return; members = [...g.members, id]; }
+  else return;
+  putGroup(g.name, g.description, members, $("set-gmembers").querySelector(".err"));
 });
 
 // -- channel permission overrides --------------------------------------------------

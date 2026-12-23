@@ -76,6 +76,11 @@ class OverrideBody(BaseModel):
     effect: str         # allow | deny | inherit
 
 
+class GroupBody(BaseModel):
+    description: str = ""
+    members: list[str] = []
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -472,6 +477,19 @@ def create_app(
     @app.get("/ui/participants/{participant_id}/permissions")
     def ui_permissions(participant_id: str, channel: int | None = None) -> dict[str, Any]:
         return store.effective_permissions(participant_id, channel)
+
+    @app.get("/ui/groups")
+    def ui_groups() -> list[dict[str, Any]]:
+        return store.list_groups()
+
+    @app.put("/ui/groups/{name}")
+    def ui_save_group(name: str, body: GroupBody) -> dict[str, Any]:
+        return store.save_group(name, body.description, body.members, actor=HUMAN_ID)
+
+    @app.delete("/ui/groups/{group_id}")
+    def ui_delete_group(group_id: int) -> dict[str, Any]:
+        store.delete_group(group_id, actor=HUMAN_ID)
+        return {"ok": True}
 
     @app.get("/ui/audit")
     def ui_audit(limit: int = 200) -> list[dict[str, Any]]:

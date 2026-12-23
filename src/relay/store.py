@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterator
 
 from .db import Database
 from .channels import ChannelsMixin
+from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label
 from .restore import RestoreMixin
@@ -34,6 +35,10 @@ MAX_ANCESTOR_DEPTH = 4
 
 # Hard limits on waking other agents (immediate DMs and mentions), per sender. Past
 # them a message is downgraded to normal, never refused. Thomas is exempt.
+# Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
+# settings, so the sender's overall immediate limit doesn't apply to them.
+MENTION_REASONS = ("mention", "group", "here")
+CONFIGURED_REASONS = ("always_receive", "always_send")
 IMMEDIATE_WINDOW = 600.0
 IMMEDIATE_PER_PAIR = 4
 IMMEDIATE_PER_SENDER = 12
@@ -155,7 +160,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -784,6 +789,15 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
+        try:
+            return self._post(sender, channel, body)
+        except Forbidden as e:
+            if getattr(e, "audit", None):
+                with self.tx() as c:
+                    self._audit(c, sender, "mention.refused", e.audit)
+            raise
+
+    def _post(self, sender: str, channel: str, body: str) -> dict[str, Any]:
         with self.tx() as c:
             row = self._channel_row(c, channel)
             if row["archived_at"] is not None:
@@ -791,12 +805,10 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
             cid = row["id"]
             self._require(c, sender, "channel.view", cid, what=f"#{row['name']}")
             self._require(c, sender, "channel.post", cid, what=f"posting in #{row['name']}")
-            targets = self._channel_targets(c, cid, body, sender)
-            if any(why == "mention" for why in targets.values()):
-                self._require(c, sender, "mention.user", cid, what="an @mention")
+            targets = self._channel_targets(c, cid, body, sender, row["name"])
             msg = self._insert_message(c, cid, sender, body, "normal")
             for pid, why in targets.items():
-                granted, reason = self._grant(c, pid, "immediate", sender, configured=why != "mention")
+                granted, reason = self._grant(c, pid, "immediate", sender, configured=why in CONFIGURED_REASONS)
                 c.execute(
                     "INSERT INTO mentions (message_id, participant_id, granted_delivery, downgrade_reason, reason)"
                     " VALUES (?, ?, ?, ?, ?)",
@@ -808,11 +820,18 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
         self._emit("message", msg)
         return {"message": msg, "channel": row["name"]}
 
-    def _channel_targets(self, c: Any, cid: int, body: str, sender: str) -> dict[str, str]:
-        """Who a channel post reaches beyond the channel itself, and why: its @mentions,
-        then the channel's always-receive agents and, for an always-send sender, every
-        online agent. Each gets it as immediate where it can, else in its inbox."""
-        targets = {pid: "mention" for pid in self._mention_targets(c, body, sender)}
+    def _channel_targets(self, c: Any, cid: int, body: str, sender: str, channel_name: str = "") -> dict[str, str]:
+        """Who a channel post reaches beyond the channel itself, with one reason each (the
+        first that applies): an @mention by name, an @group, @here, the channel's
+        always-receive agents, then, for an always-send sender, every online agent. Only
+        participants who can see the channel. Each gets it as immediate where it can, else
+        in its inbox. Mentions in code, quotes or escaped (\\@name) don't count."""
+        text = live_text(body)
+        targets = {pid: "mention" for pid in self._mention_targets(c, text, sender)}
+        if targets:
+            self._require(c, sender, "mention.user", cid, what="an @mention")
+        for pid, why in self._broad_targets(c, cid, text, sender, channel_name).items():
+            targets.setdefault(pid, why)
         receive = self.channel_setting(c, cid, "receive_immediate")
         send = self.channel_setting(c, cid, "send_immediate")
         if receive or sender in send:
@@ -1058,7 +1077,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
             c.execute("UPDATE participants SET notified_message_id = ? WHERE id = ?", (fresh[-1]["id"], me))
             counts: dict[tuple[str, str | None, bool], int] = {}
             for r in rows:
-                key = (r["sender_id"], r["channel"], r["reason"] in (None, "mention"))
+                key = (r["sender_id"], r["channel"], r["reason"] in (None, *MENTION_REASONS))
                 counts[key] = counts.get(key, 0) + 1
             ids = sorted({pid for pid, _, _ in counts})
             senders = {
@@ -1170,7 +1189,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
         hidden = max(0, len(new) - NEW_CAP)
         new = new[hidden:]
         addressed = {r["message_id"] for r in c.execute(
-            "SELECT message_id FROM mentions WHERE participant_id = ? AND reason = 'mention' AND message_id >= ?",
+            "SELECT message_id FROM mentions WHERE participant_id = ? AND reason IN ('mention', 'group', 'here')"
+            " AND message_id >= ?",
             (me, first_id))}
         ids = sorted({r["sender_id"] for r in [*previous, *new]})
         people = {p["id"]: p for p in c.execute(

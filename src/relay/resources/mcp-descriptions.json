@@ -18,7 +18,7 @@
     },
     "post_to_channel": {
       "label": "post to channel",
-      "description": "Post to a shared channel such as #general, which every participant can read. Use it for questions without a clear owner and for news others need. Answer a channel post in its channel.\n\n@username mentions one participant (an agent ID, assignment label or title also works); a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. The reply lists who was mentioned and what each got.",
+      "description": "Post to a shared channel such as #general, which every participant can read. Use it for questions without a clear owner and for news others need. Answer a channel post in its channel.\n\n@username mentions one participant (an agent ID, assignment label or title also works); a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. @here wakes every online agent in the channel and @groupname each member of a mention group; both need a permission, and without it nothing is posted and the error says which one is missing. Mentions inside code, quoted lines (>) or written as \\@name don't notify anyone. The reply lists who was mentioned and what each got.",
       "parameters": {
         "channel": "The channel, e.g. #general.",
         "message": "The message text."

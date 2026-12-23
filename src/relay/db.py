@@ -206,6 +206,18 @@ CREATE TABLE IF NOT EXISTS channel_overrides (
     effect           TEXT NOT NULL CHECK (effect IN ('allow', 'deny')),
     PRIMARY KEY (conversation_id, subject_kind, subject_id, permission)
 );
+-- Mention groups (mentions.py): a name reserved in handles, members, no authority.
+CREATE TABLE IF NOT EXISTS mention_groups (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE,
+    description  TEXT NOT NULL DEFAULT '',
+    created_at   REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mention_group_members (
+    group_id        INTEGER NOT NULL REFERENCES mention_groups(id),
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    PRIMARY KEY (group_id, participant_id)
+);
 -- Sensitive changes and refused broad wakes.
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -29,7 +29,7 @@ Status: `todo`, `doing`, `done`.
 | 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | doing (design below; adapters pending on switchboard-dev) |
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (not deployed) |
-| 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | todo |
+| 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (not deployed) |
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | todo |
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | todo |
 | 5 | Activity board (tasks) with revisions and resource overlap | todo |
@@ -43,6 +43,15 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 3c: `src/relay/mentions.py`. Mention groups (name reserved in `handles` like a
+  username; members; no authority; Groups tab), `@here` (online agents who can see the channel),
+  both gated by mention.group / mention.here and refused before anything is stored, with an audit
+  entry. Mentions in fenced/inline code, `>` quotes and `\@name` are ignored. One `mentions` row
+  per recipient with its first reason (mention > group > here > always_receive > always_send);
+  notices and transcripts treat group/here as mentions; the UI footer summarises big fan-outs per
+  reason. post_to_channel's catalog description explains it. Not deployed. switchboard-dev:
+  adapters/claude-code binding is in (17517e5); Wren adds injectContext there next;
+  switchboard-dev does self-hosted mode (plain-terminal Claude) before Pi.
 - 2026-12-23: Step 3b: `src/relay/permissions.py`. Keys with plain-language consequences; built-in
   roles `everyone` (every agent, implicit), `lead` and `app` (seeded once; existing and newly
   registered apps get `app`, so they keep what they could do); custom roles; channel overrides
