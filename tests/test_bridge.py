@@ -1,0 +1,140 @@
+"""relay-bridge against a scripted binding on a real Unix socket and an in-process Relay server."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from relay import bridge
+from relay.api import create_app
+from relay.db import Database
+from relay.store import Caller, Store
+
+SESSION = {"id": "s1", "generation": 0}
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+class FakeBinding:
+    """Answers hello/snapshot/subscribe/injectContext/deliver and lets the test push events."""
+
+    def __init__(self, path, conversation="conv-1", caps=("deliver", "injectContext", "injectContext.nextAction")):
+        self.path, self.conversation, self.caps = path, conversation, list(caps)
+        self.seq = 0
+        self.writers = []
+        self.injected = []
+        self.delivered = []
+
+    async def start(self):
+        self.server = await asyncio.start_unix_server(self.handle, self.path)
+
+    def event(self, type_, data=None, conversation=None):
+        self.seq += 1
+        frame = {"event": {"id": f"e{self.seq}", "seq": self.seq, "type": type_, "session": SESSION,
+                           "conversationId": conversation or self.conversation, "at": "2026-12-23T20:00:00Z",
+                           "data": data or {}}}
+        for w in self.writers:
+            w.write((json.dumps(frame) + "\n").encode())
+
+    async def handle(self, reader, writer):
+        self.writers.append(writer)
+        while line := await reader.readline():
+            f = json.loads(line)
+            op, rid = f["op"], f["requestId"]
+            result = {}
+            if op == "hello":
+                result = {"adapterId": "claude-code", "adapterRevision": 1, "bridgeVersion": "1.0.0",
+                          "session": SESSION, "capabilities": self.caps}
+            elif op == "snapshot":
+                result = {"seq": self.seq, "conversationId": self.conversation, "title": None, "model": "opus",
+                          "profile": None, "cwd": "/work/repo", "ready": True, "turn": "idle", "attention": []}
+            elif op == "subscribe":
+                result = {"seq": self.seq, "gap": False}
+            elif op == "injectContext":
+                self.injected.append(f["args"])
+                result = {"accepted": True}
+            elif op == "deliver":
+                self.delivered.append({**f["args"], "conversationId": f.get("conversationId")})
+                result = {"deliveryId": f"d{len(self.delivered)}", "state": "queued", "conversationId": None}
+            writer.write((json.dumps({"requestId": rid, "ok": True, "result": result}) + "\n").encode())
+            await writer.drain()
+
+
+async def until(pred, timeout=5.0):
+    for _ in range(int(timeout / 0.02)):
+        if pred():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("condition not met in time")
+
+
+@pytest.fixture
+def store():
+    return Store(Database(":memory:"))
+
+
+async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.1)
+    binding = FakeBinding(str(tmp_path / "s1.sock"))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        link = bridge.SessionLink(record, http, "testhost")
+        task = asyncio.ensure_future(link.run())
+
+        # Attach: the conversation becomes a Relay participant, with the identity in its context.
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
+        p = store.get_participant(pid)
+        assert (p["harness"], p["host"], p["model"]) == ("claude-code", "testhost", "opus")
+        await until(lambda: binding.injected)
+        assert binding.injected[0]["key"] == "relay.inbox" and binding.injected[0]["scope"] == "nextAction"
+
+        # A turn holds wakes; its end releases them, delivered through the binding.
+        binding.event("turn.started")
+        await until(lambda: store._one("SELECT turn_busy_at FROM participants WHERE id = ?", (pid,))["turn_busy_at"])
+        sender = store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")["participant_id"]
+        store.register_shim("claude-code", "testhost", [9])
+        store.send_dm(Caller(sender), pid, "can you look at the parser?", delivery="immediate")
+        await asyncio.sleep(0.3)
+        assert binding.delivered == []
+        binding.event("turn.completed")
+        await until(lambda: binding.delivered, timeout=8)
+        assert binding.delivered[0]["mode"] == "immediate" and binding.delivered[0]["conversationId"] == "conv-1"
+
+        # A /clear moves the binding to a new conversation: a new Relay identity.
+        binding.conversation = "conv-2"
+        binding.event("conversation.changed", {"conversationId": "conv-2", "previousConversationId": "conv-1",
+                                               "reason": "clear"}, conversation="conv-2")
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-2'"))
+        assert store._one("SELECT ended_at FROM harness_sessions WHERE session_id = 'conv-1'")["ended_at"]
+
+        # The session ends: Relay hears it and the link stops.
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True},
+                      conversation="conv-2")
+        await asyncio.wait_for(task, 5)
+        assert store._one("SELECT ended_at FROM harness_sessions WHERE session_id = 'conv-2'")["ended_at"]
+    binding.server.close()
+
+
+async def test_without_inject_context_no_notice_is_attempted(store, tmp_path):
+    binding = FakeBinding(str(tmp_path / "s1.sock"), caps=("deliver",))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "pi", "socket": binding.path, "harnessPid": 4243,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        task = asyncio.ensure_future(bridge.SessionLink(record, http, "h").run())
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        await asyncio.sleep(0.2)
+        assert binding.injected == []
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": False})
+        await asyncio.wait_for(task, 5)
+    binding.server.close()

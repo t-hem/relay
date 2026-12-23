@@ -1,0 +1,218 @@
+"""relay-bridge: Relay's per-host link to harness sessions through Harness Bridge bindings.
+
+It finds the live bindings on this host (their registry records), subscribes to each as a
+"relay" subscriber, and turns what the binding reports into the reports Relay's server already
+takes from harness hooks: session start and end, turn start and end. In the other direction it
+hands each immediate wake to the session with `deliver`, and keeps Relay's unread notice in the
+session's context (`injectContext`). Nothing in here knows a harness: the adapter does that.
+
+See docs/overhaul/PROGRESS.md, "Design: Relay on the Bridge".
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import logging
+from typing import Any
+
+import httpx
+from harness_bridge import BindingClient, BridgeError, ConnectionClosed, GapDetected, list_bindings
+
+from . import config, procs
+
+log = logging.getLogger("relay.bridge")
+
+SCAN_EVERY = 3.0      # seconds between registry scans
+NOTICE_EVERY = 5.0    # seconds between unread-notice checks
+WAIT_TIMEOUT = 25.0   # the server's wake long-poll
+# Bridge conversation.changed reasons -> Relay session-start sources.
+SOURCES = {"start": "startup", "resume": "resume", "clear": "clear", "fork": "startup", "switch": "resume"}
+
+
+class SessionLink:
+    """One binding: its events go to Relay, Relay's wakes and notices come back."""
+
+    def __init__(self, record: dict[str, Any], http: httpx.AsyncClient, host: str):
+        self.record = record
+        self.http = http
+        self.host = host
+        self.harness = str(record["adapterId"])
+        self.conversation: str | None = None
+        self.binding: BindingClient | None = None
+        self.scope: str | None = None  # how the unread notice is injected, if at all
+        self._wake_task: asyncio.Task[None] | None = None
+
+    # -- Relay's server -------------------------------------------------------------------------
+
+    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        r = await self.http.post(path, json=body)
+        r.raise_for_status()
+        return r.json()
+
+    async def _start(self, conversation: str, source: str, snap: dict[str, Any], parent: str | None = None) -> None:
+        self.conversation = conversation
+        caps = self.binding.capabilities if self.binding else frozenset()
+        await self._post("/v1/sessions/start", {
+            "harness": self.harness, "host": self.host, "session_id": conversation, "source": source,
+            # The harness process: Relay's MCP shim descends from it, which binds the shim to this
+            # conversation until shims identify themselves through the binding (whoami).
+            "ancestors": [int(self.record["harnessPid"])],
+            "cwd": snap.get("cwd") or "", "model": snap.get("model") or "", "profile": snap.get("profile") or "",
+            "parent_session_id": parent, "tools_revision": config.TOOLS_REVISION,
+            "delivery_modes": ["immediate"] if "deliver" in caps else [],
+        })
+        await self._notice(start=True)
+        if self._wake_task is None or self._wake_task.done():
+            self._wake_task = asyncio.ensure_future(self._wakes())
+
+    async def _end(self, reason: str, had_activity: bool | None) -> None:
+        if self.conversation is None:
+            return
+        await self._post("/v1/sessions/end", {"harness": self.harness, "session_id": self.conversation,
+                                              "reason": reason, "had_activity": had_activity})
+
+    async def _turn(self, state: str) -> None:
+        if self.conversation is not None:
+            await self._post("/v1/sessions/turn", {"harness": self.harness, "session_id": self.conversation, "state": state})
+
+    async def _notice(self, turn: bool = False, start: bool = False) -> None:
+        """Ask Relay what the agent should hear (new unread messages, identity, a username request)
+        and put it in the session's context for its next action or turn."""
+        if self.conversation is None or self.scope is None or self.binding is None:
+            return
+        said = await self._post("/v1/sessions/inbox", {"harness": self.harness, "session_id": self.conversation,
+                                                       "turn": turn, "start": start})
+        if said.get("context"):
+            await self.binding.inject_context("relay.inbox", said["context"], self.scope)
+
+    # -- the binding ----------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        self.binding = await BindingClient.connect(str(self.record["socket"]))
+        try:
+            await self.binding.hello("relay", role="subscriber")
+            caps = self.binding.capabilities
+            self.scope = ("nextAction" if "injectContext.nextAction" in caps
+                          else "nextTurn" if "injectContext" in caps else None)
+            await self._attach(first=True)
+            notices = asyncio.ensure_future(self._notices())
+            try:
+                await self._events()
+            finally:
+                notices.cancel()
+        finally:
+            if self._wake_task:
+                self._wake_task.cancel()
+            await self.binding.close()
+
+    async def _attach(self, first: bool) -> None:
+        assert self.binding is not None
+        snap = await self.binding.snapshot()
+        await self.binding.subscribe(after_seq=snap["seq"])
+        conv = snap.get("conversationId")
+        if conv and conv != self.conversation:
+            await self._start(conv, "resume" if first else "resume", snap)
+
+    async def _events(self) -> None:
+        assert self.binding is not None
+        while True:
+            try:
+                async for event in self.binding.events():
+                    if await self._on_event(event):
+                        return
+                return  # the binding closed
+            except GapDetected:
+                await self._attach(first=False)
+            except ConnectionClosed:
+                return
+
+    async def _on_event(self, event: dict[str, Any]) -> bool:
+        """Returns True once the session has ended."""
+        kind, data = event.get("type"), event.get("data") or {}
+        if kind == "conversation.changed":
+            previous = self.conversation
+            if previous and previous != data.get("conversationId"):
+                await self._end(str(data.get("reason", "switch")), None)
+            snap = await self.binding.snapshot() if self.binding else {}
+            await self._start(str(data["conversationId"]), SOURCES.get(str(data.get("reason")), "resume"), snap,
+                              parent=data.get("previousConversationId") if data.get("reason") == "fork" else None)
+        elif kind == "turn.started":
+            await self._turn("start")
+            await self._notice(turn=True)
+        elif kind in ("turn.completed", "turn.failed"):
+            await self._turn("end")
+        elif kind == "model.changed" and self.conversation:
+            pass  # recorded at the next session start; Relay shows the model from start reports
+        elif kind == "session.ended":
+            await self._end(str(data.get("reason", "")), data.get("hadActivity"))
+            return True
+        return False
+
+    async def _notices(self) -> None:
+        """While the binding lives, the session is alive: keep it online in Relay, and keep its
+        unread notice current."""
+        while True:
+            try:
+                if self.conversation is not None:
+                    await self._post("/v1/sessions/heartbeat", {"harness": self.harness, "session_id": self.conversation})
+                await self._notice()
+            except (httpx.HTTPError, BridgeError) as e:
+                log.warning("notice for %s failed: %s", self.conversation, e)
+            await asyncio.sleep(NOTICE_EVERY)
+
+    async def _wakes(self) -> None:
+        """Long-poll Relay for this conversation's immediate wakes and deliver each through the binding."""
+        while self.conversation is not None and self.binding is not None:
+            conv = self.conversation
+            try:
+                out = await self._post("/v1/sessions/wait", {"harness": self.harness, "session_id": conv,
+                                                             "timeout": WAIT_TIMEOUT})
+            except httpx.HTTPError as e:
+                log.warning("wake poll for %s failed: %s", conv, e)
+                await asyncio.sleep(5)
+                continue
+            if not out.get("current", True) and conv == self.conversation:
+                return
+            text = out.get("wake")
+            if not text or conv != self.conversation:
+                continue
+            key = "relay-wake-" + hashlib.sha256(
+                (conv + ":" + ",".join(map(str, out.get("message_ids") or [])) + ":" + text).encode()).hexdigest()[:24]
+            try:
+                receipt = await self.binding.deliver(text, key, mode="immediate", conversation_id=conv)
+                log.info("wake for %s: %s", conv, receipt.get("state"))
+            except BridgeError as e:
+                # The messages stay unread in Relay; the agent still hears of them in its notice.
+                log.warning("wake for %s not delivered: %s", conv, e)
+
+
+async def run(url: str, once: bool = False) -> None:
+    host = procs.hostname()
+    links: dict[str, asyncio.Task[None]] = {}
+    async with httpx.AsyncClient(base_url=url, timeout=WAIT_TIMEOUT + 10) as http:
+        while True:
+            for record in list_bindings():
+                sid = str(record.get("session", {}).get("id"))
+                if sid not in links or links[sid].done():
+                    links[sid] = asyncio.ensure_future(_guarded(SessionLink(record, http, host)))
+            if once:
+                await asyncio.gather(*links.values(), return_exceptions=True)
+                return
+            await asyncio.sleep(SCAN_EVERY)
+
+
+async def _guarded(link: SessionLink) -> None:
+    try:
+        await link.run()
+    except Exception as e:  # one session's failure must not stop the others
+        log.warning("binding %s: %s", link.record.get("socket"), e)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Link this host's Harness Bridge sessions to Relay")
+    ap.add_argument("--url", default=None, help="Relay server URL (default: the configured one)")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    asyncio.run(run(args.url or config.service_url()))

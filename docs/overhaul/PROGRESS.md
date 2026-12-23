@@ -43,6 +43,15 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 2c, Relay side: `src/relay/bridge.py` (`relay-bridge`) built and tested against a
+  scripted binding (`tests/test_bridge.py`): attach → session start (harness = adapterId,
+  conversation = session ID, harness PID as the ancestry so today's shim still binds), turn events
+  → turn reports, wakes → `deliver`, unread notice → `injectContext` (nextAction, else nextTurn,
+  else none), heartbeats while the binding lives, conversation change → end + start,
+  session.ended → end. **Not deployed or enabled anywhere.** Before enabling on a host: clone
+  harness-bridge next to relay (Relay's `pyproject.toml` takes it as a path dependency until it is
+  on PyPI), reinstall relay, add a systemd user unit, and switch that harness's own Relay hooks
+  off for sessions that have a binding (otherwise both report and race for wakes).
 - 2026-12-23: Step 2b: Bridge Python client in harness-bridge `clients/python/` (774ceb1): replays
   all contract fixtures, validates every frame against the schemas. switchboard-dev's TypeScript
   client is f8ebe68. Adapters (binding runtime + the four harnesses) are switchboard-dev's next
