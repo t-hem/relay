@@ -181,6 +181,40 @@ CREATE TABLE IF NOT EXISTS wakes (
 );
 CREATE INDEX IF NOT EXISTS wakes_pending ON wakes (participant_id, state);
 
+-- Roles and permissions (permissions.py).
+CREATE TABLE IF NOT EXISTS roles (
+    id           TEXT PRIMARY KEY,
+    description  TEXT NOT NULL DEFAULT '',
+    builtin      INTEGER NOT NULL DEFAULT 0,
+    created_at   REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS role_grants (
+    role_id     TEXT NOT NULL REFERENCES roles(id),
+    permission  TEXT NOT NULL,
+    PRIMARY KEY (role_id, permission)
+);
+CREATE TABLE IF NOT EXISTS participant_roles (
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    role_id         TEXT NOT NULL REFERENCES roles(id),
+    PRIMARY KEY (participant_id, role_id)
+);
+CREATE TABLE IF NOT EXISTS channel_overrides (
+    conversation_id  INTEGER NOT NULL REFERENCES conversations(id),
+    subject_kind     TEXT NOT NULL CHECK (subject_kind IN ('role', 'participant')),
+    subject_id       TEXT NOT NULL,
+    permission       TEXT NOT NULL,
+    effect           TEXT NOT NULL CHECK (effect IN ('allow', 'deny')),
+    PRIMARY KEY (conversation_id, subject_kind, subject_id, permission)
+);
+-- Sensitive changes and refused broad wakes.
+CREATE TABLE IF NOT EXISTS audit_log (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      REAL NOT NULL,
+    actor   TEXT,
+    action  TEXT NOT NULL,
+    detail  TEXT NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS read_state (
     participant_id        TEXT NOT NULL REFERENCES participants(id),
     conversation_id       INTEGER NOT NULL REFERENCES conversations(id),

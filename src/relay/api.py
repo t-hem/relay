@@ -60,6 +60,22 @@ class ChannelUpdate(BaseModel):
     archived: bool | None = None
 
 
+class RoleBody(BaseModel):
+    description: str = ""
+    grants: list[str] = []
+
+
+class RolesBody(BaseModel):
+    roles: list[str]
+
+
+class OverrideBody(BaseModel):
+    subject_kind: str   # role | participant
+    subject_id: str
+    permission: str
+    effect: str         # allow | deny | inherit
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -421,11 +437,45 @@ def create_app(
 
     @app.patch("/ui/channels/{channel_id}")
     def ui_update_channel(channel_id: int, body: ChannelUpdate) -> dict[str, Any]:
-        return store.update_channel(channel_id, name=body.name, topic=body.topic, archived=body.archived)
+        return store.update_channel(channel_id, name=body.name, topic=body.topic, archived=body.archived, actor=HUMAN_ID)
 
     @app.put("/ui/channels/{channel_id}/settings/{key}")
     def ui_set_channel_setting(channel_id: int, key: str, body: SettingValue) -> dict[str, Any]:
-        return store.set_channel_setting(channel_id, key, body.participant_ids, body.value)
+        return store.set_channel_setting(channel_id, key, body.participant_ids, body.value, actor=HUMAN_ID)
+
+    @app.get("/ui/channels/{channel_id}/overrides")
+    def ui_channel_overrides(channel_id: int) -> list[dict[str, Any]]:
+        return store.channel_overrides(channel_id)
+
+    @app.put("/ui/channels/{channel_id}/overrides")
+    def ui_set_channel_override(channel_id: int, body: OverrideBody) -> list[dict[str, Any]]:
+        return store.set_channel_override(channel_id, body.subject_kind, body.subject_id, body.permission,
+                                          body.effect, actor=HUMAN_ID)
+
+    @app.get("/ui/roles")
+    def ui_roles() -> dict[str, Any]:
+        return {"roles": store.list_roles(), "permissions": store.permission_catalog()}
+
+    @app.put("/ui/roles/{role_id}")
+    def ui_save_role(role_id: str, body: RoleBody) -> dict[str, Any]:
+        return store.save_role(role_id, body.description, body.grants, actor=HUMAN_ID)
+
+    @app.delete("/ui/roles/{role_id}")
+    def ui_delete_role(role_id: str) -> dict[str, Any]:
+        store.delete_role(role_id, actor=HUMAN_ID)
+        return {"ok": True}
+
+    @app.put("/ui/participants/{participant_id}/roles")
+    def ui_set_roles(participant_id: str, body: RolesBody) -> dict[str, Any]:
+        return store.set_participant_roles(participant_id, body.roles, actor=HUMAN_ID)
+
+    @app.get("/ui/participants/{participant_id}/permissions")
+    def ui_permissions(participant_id: str, channel: int | None = None) -> dict[str, Any]:
+        return store.effective_permissions(participant_id, channel)
+
+    @app.get("/ui/audit")
+    def ui_audit(limit: int = 200) -> list[dict[str, Any]]:
+        return store.audit_entries(limit)
 
     @app.get("/ui/log")
     def ui_log(after: int = 0, before: int | None = None, limit: int = 200, polling: bool = False,

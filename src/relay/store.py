@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterator
 
 from .db import Database
 from .channels import ChannelsMixin
+from .permissions import PermissionsMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label
 from .restore import RestoreMixin
 
@@ -63,6 +64,14 @@ class Unauthorized(RelayError):
 
 class RateLimited(RelayError):
     status = 429
+
+
+class Forbidden(RelayError):
+    status = 403
+
+    def __init__(self, message: str, permission: str | None = None):
+        super().__init__(message)
+        self.permission = permission
 
 
 Listener = Callable[[str, dict[str, Any]], None]
@@ -146,7 +155,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -206,6 +215,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
                     "INSERT INTO conversations (kind, name, created_at) VALUES ('channel', 'general', ?)", (_now(),)
                 )
             self._move_general_settings(c)
+            self._seed_roles(c)
 
     # -- participants -------------------------------------------------------
 
@@ -304,6 +314,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
                     " VALUES (?, 'app', 'permanent', ?, ?, ?, ?, ?)",
                     (pid, description, model, app_key, token, _now()),
                 )
+                # A new app starts with the app role; Thomas can take it away or replace it.
+                c.execute("INSERT OR IGNORE INTO participant_roles (participant_id, role_id) VALUES (?, 'app')", (pid,))
             self.reserve_app_handle(c, pid, app_key)
         return {"participant": self.get_participant(pid), "token": token}
 
@@ -665,7 +677,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
         }
 
     def _grant(
-        self, c: Any, recipient: str | None, requested: str, sender: str, configured: bool = False
+        self, c: Any, recipient: str | None, requested: str, sender: str, configured: bool = False, dm: bool = False
     ) -> tuple[str, str | None]:
         """The delivery mode a message gets, and why it got less than it asked for.
 
@@ -678,6 +690,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
         row = c.execute("SELECT * FROM participants WHERE id = ?", (recipient,)).fetchone()
         if row["kind"] == "human":
             return "normal", None  # Thomas sees everything live in the web UI
+        if dm and not self._allowed(c, sender, "dm.immediate"):
+            return "normal", f"you don't have the dm.immediate permission{INBOX_SUFFIX}"
         now = _now()
         if not self._is_online(row, now):
             return "normal", "the recipient is offline; it will see the message when it next checks Relay"
@@ -733,7 +747,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
                 raise RateLimited(
                     f"rate limit: at most {self.messages_per_minute} messages a minute; try again shortly"
                 )
-        granted, reason = self._grant(c, recipient, requested, sender)
+        granted, reason = self._grant(c, recipient, requested, sender, dm=True)
         cur = c.execute(
             "INSERT INTO messages (conversation_id, sender_id, body, requested_delivery, granted_delivery,"
             " downgrade_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -760,6 +774,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
             raise RelayError("cannot DM yourself")
         self.get_participant(recipient_id)  # raises NotFound
         with self.tx() as c:
+            self._require(c, sender, "dm.send", what="sending a direct message")
             cid = self._dm(c, sender, recipient_id, create=True)
             msg = self._insert_message(c, cid, sender, body, delivery, recipient=recipient_id)
         self._emit("message", msg)
@@ -774,8 +789,13 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
             if row["archived_at"] is not None:
                 raise RelayError(f"#{row['name']} is archived: its history stays readable, but it takes no new posts")
             cid = row["id"]
+            self._require(c, sender, "channel.view", cid, what=f"#{row['name']}")
+            self._require(c, sender, "channel.post", cid, what=f"posting in #{row['name']}")
+            targets = self._channel_targets(c, cid, body, sender)
+            if any(why == "mention" for why in targets.values()):
+                self._require(c, sender, "mention.user", cid, what="an @mention")
             msg = self._insert_message(c, cid, sender, body, "normal")
-            for pid, why in self._channel_targets(c, cid, body, sender).items():
+            for pid, why in targets.items():
                 granted, reason = self._grant(c, pid, "immediate", sender, configured=why != "mention")
                 c.execute(
                     "INSERT INTO mentions (message_id, participant_id, granted_delivery, downgrade_reason, reason)"
@@ -806,7 +826,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
                 for pid, row in agents.items():
                     if self._is_online(row, now):
                         targets.setdefault(pid, "always_send")
-        return targets
+        return {pid: why for pid, why in targets.items() if self._allowed(c, pid, "channel.view", cid)}
 
     def delete_participants(self, ids: list[str]) -> dict[str, int]:
         """Delete agents for good, with their DMs, the messages they sent and everything
@@ -945,6 +965,12 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
             """,
             (me,),
         ).fetchall()
+        # Checked again when read: access may have been taken away since the post.
+        visible: dict[int, bool] = {}
+        for r in mentions:
+            if r["conversation_id"] not in visible:
+                visible[r["conversation_id"]] = self._allowed(c, me, "channel.view", r["conversation_id"])
+        mentions = [r for r in mentions if visible[r["conversation_id"]]]
         return sorted([*dms, *mentions], key=lambda r: r["id"])
 
     def get_unread(self, caller: Caller) -> list[dict[str, Any]]:
@@ -1204,6 +1230,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin):
             c = self.db.conn
             if with_.startswith("#"):
                 cid: int | None = self._channel(c, with_)
+                self._require(c, viewer, "channel.view", cid, what=with_)
             else:
                 self.get_participant(with_)
                 cid = self._dm(c, viewer, with_, create=False)

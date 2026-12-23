@@ -113,7 +113,11 @@ class ChannelsMixin:
         return topic
 
     def create_channel(self, name: str, topic: str = "", created_by: str | None = None) -> dict[str, Any]:
+        """`created_by` is who asks: Thomas, or an agent with channel.create (which then manages
+        the channel if it has channel.manage)."""
         with self.tx() as c:
+            if created_by is not None:
+                self._require(c, created_by, "channel.create", what="creating a channel")
             name = self._check_name(c, name)
             cur = c.execute(
                 "INSERT INTO conversations (kind, name, topic, created_by, created_at) VALUES ('channel', ?, ?, ?, ?)",
@@ -124,12 +128,15 @@ class ChannelsMixin:
         return info
 
     def update_channel(
-        self, ref: str | int, name: str | None = None, topic: str | None = None, archived: bool | None = None
+        self, ref: str | int, name: str | None = None, topic: str | None = None, archived: bool | None = None,
+        actor: str | None = None,
     ) -> dict[str, Any]:
         from .store import RelayError
 
         with self.tx() as c:
             row = self._channel_row(c, ref)
+            if actor is not None:
+                self._require_manage(c, actor, row)
             default = row["name"] == DEFAULT_CHANNEL
             if name is not None and name.strip().lstrip("#").lower() != row["name"]:
                 if default:
@@ -149,12 +156,18 @@ class ChannelsMixin:
         return info
 
     def set_channel_setting(
-        self, ref: str | int, key: str, participant_ids: list[str] | None = None, value: int | None = None
+        self, ref: str | int, key: str, participant_ids: list[str] | None = None, value: int | None = None,
+        actor: str | None = None,
     ) -> dict[str, Any]:
-        from .store import NotFound, RelayError
+        from .store import HUMAN_ID, Forbidden, NotFound, RelayError
 
         with self.tx() as c:
-            cid = self._channel_row(c, ref)["id"]
+            row = self._channel_row(c, ref)
+            cid = row["id"]
+            if actor is not None:
+                self._require_manage(c, actor, row)
+                if key in CHANNEL_LISTS and actor != HUMAN_ID:
+                    raise Forbidden(f"{key} decides who gets woken; only Thomas changes it")
             if key in CHANNEL_NUMBERS:
                 _, low, high = CHANNEL_NUMBERS[key]
                 if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:

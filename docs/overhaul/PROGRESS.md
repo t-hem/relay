@@ -28,7 +28,7 @@ Status: `todo`, `doing`, `done`.
 | 2b | Bridge Python client (Wren) | done |
 | 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | doing (design below; adapters pending on switchboard-dev) |
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
-| 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | todo |
+| 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (not deployed) |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | todo |
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | todo |
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | todo |
@@ -43,6 +43,17 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 3b: `src/relay/permissions.py`. Keys with plain-language consequences; built-in
+  roles `everyone` (every agent, implicit), `lead` and `app` (seeded once; existing and newly
+  registered apps get `app`, so they keep what they could do); custom roles; channel overrides
+  (allow/deny/inherit for a role or one participant, a deny wins, participant over role); audit log
+  of role, membership and override changes. Enforced: dm.send, dm.immediate (downgrades, doesn't
+  refuse), channel.view (history, posting, who a post reaches, unread re-checked at read time),
+  channel.post, mention.user, channel.create, channel.manage (own channels only; who-gets-woken
+  lists stay Thomas's). UI: Roles tab (grouped, searchable permissions, change summary before
+  Save, members, "check what someone can do" per channel) and per-channel overrides in Channels.
+  Checked in headless Chrome on a DB copy. Not deployed. mention.group/mention.here are defined
+  but only take effect with step 3c; team.* with step 9; task.* with step 5.
 - 2026-12-23: Step 2c, Relay side: `src/relay/bridge.py` (`relay-bridge`) built and tested against a
   scripted binding (`tests/test_bridge.py`): attach → session start (harness = adapterId,
   conversation = session ID, harness PID as the ancestry so today's shim still binds), turn events

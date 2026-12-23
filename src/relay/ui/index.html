@@ -78,6 +78,23 @@
   .chanform { display: flex; gap: 6px; margin-top: 10px; }
   .chanform input { flex: 1; min-width: 0; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   .chanedit { flex: 1; min-width: 0; }
+  .permgroup { margin: 14px 0 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .permrow { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid #35373c; font-size: 13px; }
+  .permrow input[type=checkbox] { margin-top: 3px; }
+  .permrow .key { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text); min-width: 140px; }
+  .permrow .what { color: var(--muted); flex: 1; }
+  .permrow .src { color: var(--muted); font-size: 12px; }
+  .permrow.yes .key::before { content: "✓ "; color: #23a55a; }
+  .permrow.no .key::before { content: "✕ "; color: #f23f43; }
+  .permrow.changed { background: #2e3035; }
+  .permrow select { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; font: inherit; font-size: 12px; }
+  #permFilter, #page-roles select, #set-overrides select { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  #permFilter { width: 100%; box-sizing: border-box; margin-top: 10px; }
+  .rolebtns { display: flex; gap: 8px; margin-top: 8px; }
+  .rolebtns button { background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .rolebtns button:hover { background: #6d6f78; }
+  .rolebtns button:disabled { opacity: .4; cursor: default; }
+  #roleSave:not(:disabled) { background: #5865f2; color: #fff; }
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .numbers input { width: 80px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   /* requests & responses */
@@ -206,6 +223,7 @@
     <aside>
       <button class="tab active" data-tab="settings" type="button">Settings</button>
       <button class="tab" data-tab="channels" type="button">Channels</button>
+      <button class="tab" data-tab="roles" type="button">Roles</button>
       <button class="tab" data-tab="log" type="button">Requests &amp; responses</button>
     </aside>
     <section>
@@ -247,6 +265,12 @@
               <p>Every post these participants make in this channel wakes every online agent. Each agent still gets at most 4 immediate messages from the same sender in 10 minutes; past that, posts wait in its inbox.</p>
               <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
             </div>
+            <div class="setting" id="set-overrides">
+              <h3>Permission overrides</h3>
+              <p>Change what a role or one participant may do in this channel only. Inherit uses their roles; a Deny wins over any Allow, and a participant's own override wins over its roles'.</p>
+              <div class="numbers"><label class="wide">For <select id="ovSubject"></select></label></div>
+              <div id="ovRows"></div><div class="err"></div>
+            </div>
             <div class="setting" id="set-context">
               <h3>Previous context</h3>
               <p>When an agent gets new posts from this channel, as an immediate message or from get_unread_messages, they come after up to this many earlier posts, from no further back than this many minutes before the first new one. Set either to 0 for none.</p>
@@ -254,6 +278,38 @@
                 <label>Max messages <input type="number" id="ctxMessages" min="0" max="50" step="1"></label>
                 <label>Max minutes <input type="number" id="ctxMinutes" min="0" max="1440" step="1"></label>
               </div><div class="err"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="page" id="page-roles" hidden>
+        <div class="chanwrap">
+          <div class="chanlist">
+            <div id="roleItems"></div>
+            <form id="roleNew" class="chanform"><input id="roleNewName" placeholder="new-role" maxlength="24" autocomplete="off"><button type="submit">Create</button></form>
+            <div class="err" id="roleNewErr"></div>
+          </div>
+          <div class="chanedit" id="roleEdit">
+            <div class="setting" id="set-role">
+              <h3 id="roleTitle">Role</h3>
+              <div class="numbers"><label class="wide">Description <input id="roleDesc" maxlength="200" autocomplete="off"></label></div>
+              <p id="roleHint"></p>
+              <input type="search" id="permFilter" placeholder="Search permissions">
+              <div id="permRows"></div>
+              <p id="roleDiff"></p>
+              <div class="rolebtns"><button type="button" id="roleSave">Save</button><button type="button" id="roleReset">Discard changes</button><button type="button" id="roleDelete">Delete role</button></div>
+              <div class="err"></div>
+            </div>
+            <div class="setting" id="set-members">
+              <h3>Members</h3>
+              <p id="membersNote"></p>
+              <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+            </div>
+            <div class="setting" id="set-effective">
+              <h3>Check what someone can do</h3>
+              <p>Everything one participant may do, from all its roles together, optionally in one channel with its overrides.</p>
+              <div class="numbers"><label class="wide">Who <select id="effWho"></select></label><label>Where <select id="effWhere"></select></label></div>
+              <div id="effRows"></div>
             </div>
           </div>
         </div>
@@ -549,6 +605,7 @@ async function refresh() {
   renderSidebar();
   renderSettings();
   if (!$("modal").hidden && modalTab === "channels") loadChannels();
+  if (!$("modal").hidden && modalTab === "roles") loadRoles();
   await renderMain();
 }
 
@@ -616,7 +673,7 @@ function connect() {
 
 let channels = [], chanSel = null;
 let modalTab = "settings";
-const TITLES = { settings: "Settings", channels: "Channels", log: "Requests & responses" };
+const TITLES = { settings: "Settings", channels: "Channels", roles: "Roles", log: "Requests & responses" };
 
 function openModal(tab = modalTab) {
   $("modal").hidden = false;
@@ -628,7 +685,7 @@ function showTab(tab) {
   for (const b of document.querySelectorAll(".dialog .tab")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const t of Object.keys(TITLES)) $(`page-${t}`).hidden = tab !== t;
   $("modalTitle").textContent = TITLES[tab];
-  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else startLog();
+  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else startLog();
   if (tab !== "log") stopLogLive();
 }
 $("openSettings").addEventListener("click", () => openModal());
@@ -682,7 +739,9 @@ function renderChannels() {
   const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived");
   renderList("set-receive", c.settings.receive_immediate, agents);
   renderList("set-send", c.settings.send_immediate, [...state.participants.filter((p) => p.kind === "human"), ...agents]);
+  if (ovFor !== c.id) { ovFor = c.id; loadOverrides(); } else renderOverrides();
 }
+let ovFor = null;
 $("chanItems").addEventListener("click", (e) => {
   const b = e.target.closest(".chanitem"); if (!b) return;
   chanSel = Number(b.dataset.id); renderChannels();
@@ -702,6 +761,155 @@ async function patchChannel(body) {
 $("chanName").addEventListener("change", () => patchChannel({ name: $("chanName").value }));
 $("chanTopic").addEventListener("change", () => patchChannel({ topic: $("chanTopic").value }));
 $("chanArchive").addEventListener("click", () => patchChannel({ archived: !chan()?.archived }));
+
+// -- roles ---------------------------------------------------------------------
+
+let roles = [], perms = [], roleSel = null, roleDraft = null;
+const GROUP_ORDER = ["messages", "channels", "teams", "tasks"];
+async function loadRoles() {
+  try {
+    const r = await api("/ui/roles"); roles = r.roles; perms = r.permissions;
+    if (!channels.length) channels = await api("/ui/channels");
+  } catch (err) { console.error(err); }
+  if (!roles.some((r) => r.id === roleSel)) { roleSel = roles[0]?.id ?? null; roleDraft = null; }
+  renderRoles();
+}
+const role = () => roles.find((r) => r.id === roleSel);
+function renderRoles() {
+  if ($("modal").hidden || modalTab !== "roles") return;
+  $("roleItems").innerHTML = roles.map((r) => `<button type="button" class="chanitem${r.id === roleSel ? " active" : ""}" data-id="${esc(r.id)}">${esc(r.id)}${r.builtin ? '<span class="sub">built in</span>' : ""}</button>`).join("");
+  const r = role();
+  $("roleEdit").hidden = !r;
+  if (!r) return;
+  if (!roleDraft) roleDraft = { description: r.description, grants: new Set(r.grants) };
+  $("roleTitle").textContent = r.id;
+  $("roleHint").textContent = r.id === "everyone" ? "Every agent has these. Apps don't: they have only the roles they're given."
+    : r.id === "app" ? "" : "Adds to what everyone grants: an agent with this role can also do everything the everyone role allows.";
+  if (document.activeElement !== $("roleDesc")) $("roleDesc").value = roleDraft.description;
+  const q = $("permFilter").value.trim().toLowerCase();
+  $("permRows").innerHTML = GROUP_ORDER.map((g) => {
+    const rows = perms.filter((p) => p.group === g && (!q || (p.key + " " + p.consequence).toLowerCase().includes(q)));
+    if (!rows.length) return "";
+    return `<div class="permgroup">${esc(g)}</div>` + rows.map((p) => {
+      const on = roleDraft.grants.has(p.key), was = r.grants.includes(p.key);
+      return `<label class="permrow${on !== was ? " changed" : ""}"><input type="checkbox" data-perm="${esc(p.key)}"${on ? " checked" : ""}><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}${p.channel_scoped ? " <i>(can be overridden per channel)</i>" : ""}</span></label>`;
+    }).join("");
+  }).join("");
+  const added = [...roleDraft.grants].filter((k) => !r.grants.includes(k)), removed = r.grants.filter((k) => !roleDraft.grants.has(k));
+  const descChanged = roleDraft.description !== r.description;
+  const dirty = added.length || removed.length || descChanged;
+  const members = r.members === "all agents" ? "every agent" : `${r.members.length} member${r.members.length === 1 ? "" : "s"}`;
+  $("roleDiff").textContent = dirty ? [added.length && `Grants ${added.join(", ")}`, removed.length && `Takes away ${removed.join(", ")}`, descChanged && "Changes the description"].filter(Boolean).join(". ") + `. Affects ${members}.` : "";
+  $("roleSave").disabled = $("roleReset").disabled = !dirty;
+  $("roleDelete").hidden = r.builtin;
+  if (r.members === "all agents") {
+    $("membersNote").textContent = "Every agent has this role. It can't be taken away from one agent; use a channel override or a role without it instead.";
+    $("set-members").querySelector(".plist").innerHTML = ""; $("set-members").querySelector(".addrow").hidden = true;
+  } else {
+    $("membersNote").textContent = r.id === "app" ? "Registered apps get this role when they first register." : "";
+    $("set-members").querySelector(".addrow").hidden = false;
+    renderList("set-members", r.members, state.participants.filter((p) => p.kind !== "human" && p.status !== "archived"));
+  }
+  const who = $("effWho"), where = $("effWhere"), keepWho = who.value, keepWhere = where.value;
+  const cands = state.participants.filter((p) => p.kind !== "human" && p.status !== "archived").sort(byName);
+  who.innerHTML = cands.map(option).join("");
+  if (cands.some((p) => p.id === keepWho)) who.value = keepWho;
+  where.innerHTML = '<option value="">Anywhere</option>' + channels.map((c) => `<option value="${c.id}">#${esc(c.name)}</option>`).join("");
+  where.value = keepWhere;
+  loadEffective();
+}
+let effSeq = 0;
+async function loadEffective() {
+  const who = $("effWho").value; if (!who) { $("effRows").innerHTML = ""; return; }
+  const n = ++effSeq, where = $("effWhere").value;
+  const eff = await api(`/ui/participants/${encodeURIComponent(who)}/permissions${where ? `?channel=${where}` : ""}`).catch(() => null);
+  if (!eff || n !== effSeq) return;
+  $("effRows").innerHTML = `<p>Roles: ${eff.roles.map(esc).join(", ") || "none"}</p>` + perms.map((p) => {
+    const d = eff.permissions[p.key];
+    return `<div class="permrow ${d.allowed ? "yes" : "no"}"><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}</span><span class="src">${esc(d.source)}</span></div>`;
+  }).join("");
+}
+$("roleItems").addEventListener("click", (e) => {
+  const b = e.target.closest(".chanitem"); if (!b) return;
+  roleSel = b.dataset.id; roleDraft = null; renderRoles();
+});
+$("permRows").addEventListener("change", (e) => {
+  const k = e.target.dataset.perm; if (!k) return;
+  if (e.target.checked) roleDraft.grants.add(k); else roleDraft.grants.delete(k);
+  renderRoles();
+});
+$("permFilter").addEventListener("input", renderRoles);
+$("roleDesc").addEventListener("input", () => { roleDraft.description = $("roleDesc").value; renderRoles(); });
+$("roleReset").addEventListener("click", () => { roleDraft = null; renderRoles(); });
+$("effWho").addEventListener("change", loadEffective);
+$("effWhere").addEventListener("change", loadEffective);
+async function saveRole(id, description, grants, errBox) {
+  errBox.textContent = "";
+  try { await api(`/ui/roles/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ description, grants }) }); return true; }
+  catch (e) { errBox.textContent = e.message; return false; }
+}
+$("roleSave").addEventListener("click", async () => {
+  if (await saveRole(roleSel, roleDraft.description, [...roleDraft.grants], $("set-role").querySelector(".err"))) { roleDraft = null; await loadRoles(); }
+});
+$("roleDelete").addEventListener("click", async () => {
+  const err = $("set-role").querySelector(".err"); err.textContent = "";
+  try { await api(`/ui/roles/${encodeURIComponent(roleSel)}`, { method: "DELETE" }); roleSel = null; roleDraft = null; await loadRoles(); }
+  catch (e) { err.textContent = e.message; }
+});
+$("roleNew").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = $("roleNewName").value.trim().toLowerCase();
+  if (await saveRole(id, "", [], $("roleNewErr"))) { $("roleNewName").value = ""; roleSel = id; roleDraft = null; await loadRoles(); }
+});
+$("set-members").addEventListener("click", async (e) => {
+  const err = $("set-members").querySelector(".err"); err.textContent = "";
+  let id, add;
+  if (e.target.matches("[data-remove]")) { id = e.target.closest(".prow").dataset.id; add = false; }
+  else if (e.target.matches(".addrow button")) { id = $("set-members").querySelector("select").value; add = true; }
+  else return;
+  if (!id) return;
+  try {
+    const eff = await api(`/ui/participants/${encodeURIComponent(id)}/permissions`);
+    const own = eff.roles.filter((r) => r !== "everyone" && r !== roleSel);
+    await api(`/ui/participants/${encodeURIComponent(id)}/roles`, { method: "PUT", body: JSON.stringify({ roles: add ? [...own, roleSel] : own }) });
+    await loadRoles();
+  } catch (e2) { err.textContent = e2.message; }
+});
+
+// -- channel permission overrides --------------------------------------------------
+
+let overrides = [];
+async function loadOverrides() {
+  const c = chan(); if (!c) return;
+  try { overrides = await api(`/ui/channels/${c.id}/overrides`); if (!perms.length) { const r = await api("/ui/roles"); roles = r.roles; perms = r.permissions; } }
+  catch (err) { console.error(err); return; }
+  renderOverrides();
+}
+function renderOverrides() {
+  const sel = $("ovSubject"), keep = sel.value;
+  const subjects = [...roles.map((r) => ({ v: `role:${r.id}`, t: `Role: ${r.id}` })),
+    ...state.participants.filter((p) => p.kind !== "human" && p.status !== "archived").sort(byName).map((p) => ({ v: `participant:${p.id}`, t: `${p.display_name} — ${whereOf(p.id) || p.kind}` }))];
+  sel.innerHTML = subjects.map((s) => `<option value="${esc(s.v)}">${esc(s.t)}</option>`).join("");
+  if (subjects.some((s) => s.v === keep)) sel.value = keep;
+  const [kind, ...rest] = sel.value.split(":"); const id = rest.join(":");
+  const set = (k) => overrides.find((o) => o.subject_kind === kind && o.subject_id === id && o.permission === k)?.effect || "inherit";
+  const marks = new Map(); for (const o of overrides) marks.set(`${o.subject_kind}:${o.subject_id}`, (marks.get(`${o.subject_kind}:${o.subject_id}`) || 0) + 1);
+  for (const o of sel.options) { const n = marks.get(o.value); if (n && !o.textContent.includes("(")) o.textContent += ` (${n} override${n === 1 ? "" : "s"})`; }
+  $("ovRows").innerHTML = perms.filter((p) => p.channel_scoped).map((p) => {
+    const v = set(p.key);
+    return `<div class="permrow${v !== "inherit" ? " changed" : ""}"><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}</span><select data-perm="${esc(p.key)}">${["inherit", "allow", "deny"].map((e) => `<option value="${e}"${e === v ? " selected" : ""}>${e[0].toUpperCase() + e.slice(1)}</option>`).join("")}</select></div>`;
+  }).join("");
+}
+$("ovSubject").addEventListener("change", renderOverrides);
+$("ovRows").addEventListener("change", async (e) => {
+  const k = e.target.dataset.perm; if (!k) return;
+  const err = $("set-overrides").querySelector(".err"); err.textContent = "";
+  const [subject_kind, ...rest] = $("ovSubject").value.split(":");
+  try {
+    overrides = await api(`/ui/channels/${chanSel}/overrides`, { method: "PUT", body: JSON.stringify({ subject_kind, subject_id: rest.join(":"), permission: k, effect: e.target.value }) });
+    renderOverrides();
+  } catch (e2) { err.textContent = e2.message; renderOverrides(); }
+});
 
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
