@@ -197,19 +197,14 @@ JSON costs more tokens (counted with Haiku):
 | Context, 40 agents | 2613 | 5349 |
 | History, 20 posts | 801 | 3032 |
 
-**With the new acknowledgements** (`ack-json` all 16 scenarios, `ack-md` four of them, commit 4f7b644): incomplete.
-The Claude usage limit was reached partway, and the runs that only returned the limit message are left out
-of the saved results (114 JSON, 24 Markdown). Of the rest, JSON passed 201 of 206 and Markdown 54 of 56.
-Opus and Haiku are therefore largely untested with the new behaviour.
-Both `acked_question` misses are scoring mistakes: the agents said they still needed the result, and the
-check matched "closing the incident". One Vibe `overlap` run timed out.
+**With the new acknowledgements** (JSON on all 16 scenarios, Markdown on `ack_request`, `acked_question`,
+`acked_notice` and `chatter`; commit 4f7b644): JSON passed 313 of 320, Markdown 79 of 80. Codex, Pi and Vibe are
+labels `ack-json` and `ack-md`. Opus and Haiku are `ack2-json` and `ack2-md`, because the Claude usage limit cut
+their first run short; the runs that only returned the limit message were left out of the saved files.
 
-**Left to do**
-
-1. Fix the `did_not_take_it_as_an_answer` pattern in `run.py`.
-2. Run Opus and Haiku again under a new label:
-   `uv run python evals/matrix.py ack2-json --format json --jobs 8 --setup opus --setup haiku` (and `ack2-md`
-   with `--format markdown` for `ack_request`, `acked_question`, `acked_notice` and `chatter`).
-3. Choose the live format. `config.text_format()` defaults to JSON on this branch.
-4. Deploy: notice in #general, database backup (the wakes table is rebuilt; rehearsed on a copy of the live
-   database), merge `json-acks`, restart `relay.service`, then `relay-bridge` on all three machines.
+- Asked for a receipt, every JSON run and all but one Markdown run gave one. The miss was Codex saying it had
+  acknowledged without calling the tool.
+- Nobody replied to chatter, or to a receipt for an announcement, so no loops.
+- No agent took a receipt for an answer. The first version of that check wrongly failed "before closing the
+  incident"; the totals here use the corrected pattern, the saved files have the original scores.
+- The other misses are the same kinds as before the change (mostly `activity_empty`), plus one Vibe timeout.
