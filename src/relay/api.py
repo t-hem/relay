@@ -81,6 +81,10 @@ class GroupBody(BaseModel):
     members: list[str] = []
 
 
+class AckBody(BaseModel):
+    note: str = ""
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -383,6 +387,10 @@ def create_app(
     @app.get("/v1/me/unread")
     def unread(me: Me) -> list[dict[str, Any]]:
         return store.get_unread(me)
+
+    @app.post("/v1/messages/{message_id}/ack")
+    def ack_message(message_id: int, body: AckBody, me: Me) -> dict[str, Any]:
+        return store.ack_message(me, message_id, body.note)
 
     @app.get("/v1/history")
     def history(

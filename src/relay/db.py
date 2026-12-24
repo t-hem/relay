@@ -218,6 +218,14 @@ CREATE TABLE IF NOT EXISTS mention_group_members (
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     PRIMARY KEY (group_id, participant_id)
 );
+-- Quiet acknowledgements: "seen" on a message, which wakes and notifies nobody.
+CREATE TABLE IF NOT EXISTS message_acks (
+    message_id      INTEGER NOT NULL REFERENCES messages(id),
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    note            TEXT NOT NULL DEFAULT '',
+    at              REAL NOT NULL,
+    PRIMARY KEY (message_id, participant_id)
+);
 -- Sensitive changes and refused broad wakes.
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

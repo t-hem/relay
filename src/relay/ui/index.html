@@ -179,6 +179,7 @@
   .msg .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
   .msg .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
   .msg .reached { font-size: 12px; color: var(--faint); }
+  .msg .reached.acked { color: #7fb98f; }
   .msg .reached .down { color: var(--warn); }
   form .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
   form label.immediate { color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
@@ -467,6 +468,12 @@ function bodyHtml(body) {
   return out + esc(body.slice(i));
 }
 
+function acksHtml(m) {
+  if (!m.acks?.length) return "";
+  const parts = m.acks.map((a) => `${esc(nameOf(a.participant_id))}${a.note ? `: “${esc(a.note)}”` : ""}`);
+  return `<div class="reached acked">✓ Seen by ${parts.join(" · ")}</div>`;
+}
+
 function reachedHtml(m) {
   const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
   if (!all.length) return "";
@@ -497,7 +504,7 @@ function msgHtml(m, prev) {
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
   return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
-    <div class="body">${bodyHtml(m.body)}</div>${asked}${reachedHtml(m)}</div>`;
+    <div class="body">${bodyHtml(m.body)}</div>${asked}${reachedHtml(m)}${acksHtml(m)}</div>`;
 }
 
 let lastMsgs = [];
@@ -692,6 +699,7 @@ function connect() {
   es.addEventListener("hello", () => { $("conn").classList.add("live"); refresh(); });
   es.addEventListener("message", scheduleRefresh);
   es.addEventListener("participants", scheduleRefresh);
+  es.addEventListener("ack", scheduleRefresh);
   es.onerror = () => { $("conn").classList.remove("live"); };  // EventSource reconnects on its own
 }
 

@@ -59,6 +59,14 @@
         "name": "The username, without the @."
       }
     },
+    "ack_message": {
+      "label": "acknowledge message",
+      "description": "Mark one message you received (a DM or a channel post) as seen. The acknowledgement shows on the message for its sender and Thomas, and counts as reading it. It wakes and notifies nobody, and it is not a reply: anything the sender asked for still needs one, sent with {tool:send_dm} or {tool:post_to_channel}.",
+      "parameters": {
+        "message_id": "The message's ID, as get_unread_messages and get_conversation_history show it.",
+        "note": "Optional, at most 200 characters, shown with the acknowledgement (for example \"on it\" or \"done in abc123\")."
+      }
+    },
     "get_my_identity": {
       "label": "my identity",
       "description": "Return who you are in Relay: participant ID, username, assignment label and host. Use it after a resume, fork or /clear, or whenever you're unsure. Don't work it out from the transcript.",

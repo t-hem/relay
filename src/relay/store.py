@@ -959,10 +959,67 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             r["id"]: self.display_name(r)
             for r in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(senders))})", list(senders))
         }
+        acks: dict[int, list[dict[str, Any]]] = {}
+        for r in c.execute(f"SELECT * FROM message_acks WHERE message_id IN ({marks}) ORDER BY at", ids):
+            acks.setdefault(r["message_id"], []).append({"participant_id": r["participant_id"], "note": r["note"], "at": r["at"]})
         for m in msgs:
             m["mentions"] = by_msg.get(m["id"], [])
+            m["acks"] = acks.get(m["id"], [])
             m["sender_name"] = names.get(m["sender_id"], m["sender_id"])
         return msgs
+
+    def _advance_cursor(self, c: Any, pid: str, cid: int, message_id: int) -> None:
+        """`pid` has now seen `cid` up to `message_id` (never moves back)."""
+        c.execute(
+            "INSERT INTO read_state (participant_id, conversation_id, last_read_message_id) VALUES (?, ?, ?)"
+            " ON CONFLICT DO UPDATE SET last_read_message_id = MAX(last_read_message_id, excluded.last_read_message_id)",
+            (pid, cid, message_id),
+        )
+
+    def channel_unread_counts(self, pid: str) -> dict[int, int]:
+        """Per visible channel, posts by others after `pid`'s read cursor (stable channel IDs, so a
+        rename keeps it)."""
+        with self.tx() as c:
+            out = {}
+            for cid in self.can_view_channel_ids(c, pid):
+                out[cid] = c.execute(
+                    "SELECT COUNT(*) FROM messages m LEFT JOIN read_state r ON r.conversation_id = m.conversation_id"
+                    " AND r.participant_id = ? WHERE m.conversation_id = ? AND m.sender_id != ?"
+                    " AND m.id > COALESCE(r.last_read_message_id, 0)", (pid, cid, pid)).fetchone()[0]
+            return out
+
+    def ack_message(self, caller: Caller, message_id: int, note: str = "") -> dict[str, Any]:
+        """Record that the caller has seen a message. It wakes and notifies nobody; the sender and
+        Thomas see it on the message. It also counts as reading that message."""
+        me = self._require_bound(caller)
+        note = " ".join(str(note or "").split())[:200]
+        with self.tx() as c:
+            m = c.execute("SELECT m.*, conv.kind AS conv_kind, conv.name AS conv_name FROM messages m"
+                          " JOIN conversations conv ON conv.id = m.conversation_id WHERE m.id = ?", (message_id,)).fetchone()
+            if m is None:
+                raise NotFound(f"no message {message_id}")
+            if m["conv_kind"] == "channel":
+                self._require(c, me, "channel.view", m["conversation_id"], what=f"#{m['conv_name']}")
+            elif c.execute("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND participant_id = ?",
+                           (m["conversation_id"], me)).fetchone() is None:
+                raise NotFound(f"no message {message_id}")
+            if m["sender_id"] == me:
+                raise RelayError("that is your own message")
+            c.execute("INSERT INTO message_acks (message_id, participant_id, note, at) VALUES (?, ?, ?, ?)"
+                      " ON CONFLICT DO UPDATE SET note = excluded.note, at = excluded.at", (message_id, me, note, _now()))
+            self._mark_mentions_read(c, me, [message_id])
+            if m["conv_kind"] == "dm":
+                # A DM counts as read up to it only if nothing earlier in the DM is still unread.
+                cur = c.execute("SELECT last_read_message_id FROM read_state WHERE participant_id = ? AND conversation_id = ?",
+                                (me, m["conversation_id"])).fetchone()
+                earlier = c.execute("SELECT 1 FROM messages WHERE conversation_id = ? AND sender_id != ? AND id > ? AND id < ?",
+                                    (m["conversation_id"], me, cur["last_read_message_id"] if cur else 0, message_id)).fetchone()
+                if earlier is None:
+                    self._advance_cursor(c, me, m["conversation_id"], message_id)
+            c.execute("UPDATE wakes SET state = 'dropped' WHERE participant_id = ? AND message_id = ? AND state = 'pending'",
+                      (me, message_id))
+        self._emit("ack", {"message_id": message_id, "participant_id": me})
+        return {"acknowledged": message_id, "note": note}
 
     def _unread_rows(self, c: Any, me: str) -> list[Any]:
         """Unread DMs and unread mentions of `me`, oldest first; `channel` is set for mentions."""
@@ -1216,6 +1273,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                 f" Additional history is available through get_conversation_history."]
         c.execute("UPDATE mentions SET read_at = ? WHERE participant_id = ? AND read_at IS NULL AND message_id IN"
                   " (SELECT id FROM messages WHERE conversation_id = ? AND id >= ?)", (_now(), me, cid, first_id))
+        if new:
+            self._advance_cursor(c, me, cid, new[-1]["id"])
         return "\n".join(out)
 
     def turn_event(self, harness: str, session_id: str, state: str) -> dict[str, Any]:
@@ -1241,6 +1300,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         if with_.startswith("#"):
             with self.tx() as c:
                 self._mark_mentions_read(c, me, [m["id"] for m in msgs])
+                if msgs and before is None:  # the newest posts were fetched
+                    self._advance_cursor(c, me, msgs[-1]["conversation_id"], msgs[-1]["id"])
         return msgs
 
     def conversation_messages(self, viewer: str, with_: str, limit: int = 50,

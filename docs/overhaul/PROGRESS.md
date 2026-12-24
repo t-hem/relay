@@ -30,7 +30,7 @@ Status: `todo`, `doing`, `done`.
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (not deployed) |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (not deployed) |
-| 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | todo |
+| 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (not deployed) |
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | todo |
 | 5 | Activity board (tasks) with revisions and resource overlap | todo |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | todo |
@@ -43,6 +43,16 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 3d: per-channel read cursors in `read_state` (keyed by the stable channel ID, so
+  renames keep them), advanced only by what was delivered or fetched: a channel transcript (wake or
+  get_unread_messages) up to its last shown post, get_conversation_history's newest page (not an
+  older `before` page). `channel_unread_counts(pid)` for the step 7 tools. New tool `ack_message`
+  (MCP, Pi, `POST /v1/messages/{id}/ack`, table `message_acks`): marks one message seen with an
+  optional note, reads it (a DM only if nothing earlier is unread), drops its pending wake, wakes
+  and notifies nobody; the UI shows "✓ Seen by". Its catalog text is purely functional and says an
+  ack is not a reply; nothing says replying is optional (memory rule reply-wording; the plan's
+  "skip routine acknowledgements" stays out). Running sessions see the tool after a restart.
+  Not deployed.
 - 2026-12-23: Step 3c: `src/relay/mentions.py`. Mention groups (name reserved in `handles` like a
   username; members; no authority; Groups tab), `@here` (online agents who can see the channel),
   both gated by mention.group / mention.here and refused before anything is stored, with an audit
