@@ -393,5 +393,20 @@ export default function (pi: ExtensionAPI) {
   tool("pin_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }), pinned: optBool(d("pinned")) }),
     (p) => call("PUT", `/v1/messages/${p.message_id}/pin`, { pinned: p.pinned ?? true }));
 
+  tool("list_teammates", (d) => Type.Object({ application: optStr(d("application")), availability: optStr(d("availability")) }),
+    (p) => call("GET", `/v1/team?${query(p)}`));
+
+  tool("start_teammate", (d) => Type.Object({
+      mode: Type.String({ description: d("mode") }), idempotency_key: Type.String({ description: d("idempotency_key") }),
+      member_id: optStr(d("member_id")), profile: optStr(d("profile")), brief: optStr(d("brief")), application: optStr(d("application")),
+    }),
+    (p) => call("POST", "/v1/team/launches", defined(p)));
+
+  tool("get_launch_status", (d) => Type.Object({ launch_id: Type.String({ description: d("launch_id") }) }),
+    (p) => call("GET", `/v1/team/launches/${encodeURIComponent(p.launch_id)}`));
+
+  tool("stop_teammate", (d) => Type.Object({ member_id: Type.String({ description: d("member_id") }) }),
+    (p) => call("POST", `/v1/team/${encodeURIComponent(p.member_id)}/stop`));
+
   tool("get_my_identity", () => Type.Object({}), () => call("GET", "/v1/me/identity"));
 }

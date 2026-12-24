@@ -257,6 +257,47 @@ CREATE TABLE IF NOT EXISTS pins (
     pinned_by        TEXT,
     at               REAL NOT NULL
 );
+-- Teams (teams.py). Profiles are Thomas's approved launch targets.
+CREATE TABLE IF NOT EXISTS execution_profiles (
+    name         TEXT PRIMARY KEY,
+    host         TEXT NOT NULL,
+    agent        TEXT NOT NULL,      -- Switchboard agent, e.g. claude
+    cwd          TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    created_at   REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+    member_id          TEXT PRIMARY KEY REFERENCES participants(id),
+    lead_id            TEXT NOT NULL REFERENCES participants(id),
+    profile            TEXT,
+    application        TEXT NOT NULL DEFAULT '',
+    responsibilities   TEXT NOT NULL DEFAULT '',
+    state              TEXT NOT NULL DEFAULT 'active',  -- active, stopping, stopped
+    stop_session_id    TEXT,
+    stop_requested_at  REAL,
+    retired_at         REAL,
+    created_at         REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_launches (
+    id               TEXT PRIMARY KEY,
+    lead_id          TEXT NOT NULL REFERENCES participants(id),
+    request_key      TEXT NOT NULL,
+    mode             TEXT NOT NULL,
+    member_id        TEXT,
+    profile          TEXT,
+    host             TEXT,
+    agent            TEXT,
+    cwd              TEXT,
+    conversation_id  TEXT,             -- resume this conversation; NULL for a new hire
+    application      TEXT NOT NULL DEFAULT '',
+    brief            TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL,    -- pending, launching, started, failed
+    sb_session_id    TEXT,
+    detail           TEXT,
+    created_at       REAL NOT NULL,
+    updated_at       REAL NOT NULL,
+    UNIQUE (lead_id, request_key)
+);
 -- Sensitive changes and refused broad wakes.
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

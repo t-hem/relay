@@ -121,6 +121,33 @@ class TaskFinish(BaseModel):
     note: str = ""
 
 
+class LaunchOutcome(BaseModel):
+    ok: bool
+    session_id: str | None = None
+    error: str | None = None
+
+
+class StartTeammate(BaseModel):
+    mode: str
+    idempotency_key: str
+    member_id: str | None = None
+    profile: str | None = None
+    brief: str = ""
+    application: str | None = None
+
+
+class ProfileDef(BaseModel):
+    host: str
+    agent: str
+    cwd: str
+    description: str = ""
+
+
+class TeamMemberBody(BaseModel):
+    lead_id: str
+    profile: str | None = None
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -264,6 +291,11 @@ def create_app(
                                 store.restore_result, req["restore_id"], outcome["ok"], outcome.get("session_id"),
                                 outcome.get("error"), outcome.get("status"),
                             )
+
+                        async def report(launch_id: str, outcome: dict[str, Any]) -> None:
+                            await asyncio.to_thread(store.launch_result, launch_id, outcome["ok"],
+                                                    outcome.get("session_id"), outcome.get("error"))
+                        await switchboard.carry_out(sb, result, report)
                     await asyncio.sleep(10)
 
             tasks.append(asyncio.create_task(switchboard_titles()))
@@ -386,6 +418,10 @@ def create_app(
         """Another machine's Switchboard sessions, pushed by its relay-switchboard-sync."""
         return store.switchboard_inventory(body.host, switchboard.slim(body.sessions))
 
+    @app.post("/v1/switchboard/launches/{launch_id}")
+    def switchboard_launch_result(launch_id: str, body: LaunchOutcome) -> dict[str, Any]:
+        return store.launch_result(launch_id, body.ok, body.session_id, body.error)
+
     @app.post("/v1/switchboard/restores/{restore_id}")
     def switchboard_restore_result(restore_id: str, body: RestoreResult) -> dict[str, Any]:
         """A host's outcome for a Keep active restore it was handed."""
@@ -451,6 +487,23 @@ def create_app(
     @app.post("/v1/messages/{message_id}/ack")
     def ack_message(message_id: int, body: AckBody, me: Me) -> dict[str, Any]:
         return store.ack_message(me, message_id, body.note)
+
+    @app.get("/v1/team")
+    def team(me: Me, application: str | None = None, availability: str | None = None) -> list[dict[str, Any]]:
+        return store.list_teammates(store._require_bound(me), application, availability)
+
+    @app.post("/v1/team/launches")
+    def start_teammate(body: StartTeammate, me: Me) -> dict[str, Any]:
+        return store.start_teammate(store._require_bound(me), body.mode, body.idempotency_key, body.member_id,
+                                    body.profile, body.brief, body.application)
+
+    @app.get("/v1/team/launches/{launch_id}")
+    def launch_status(launch_id: str, me: Me) -> dict[str, Any]:
+        return store.get_launch_status(store._require_bound(me), launch_id)
+
+    @app.post("/v1/team/{member_id}/stop")
+    def stop_teammate(member_id: str, me: Me) -> dict[str, Any]:
+        return store.stop_teammate(store._require_bound(me), member_id)
 
     @app.get("/v1/me/context")
     def my_context(me: Me) -> str:
@@ -609,6 +662,32 @@ def create_app(
     @app.post("/ui/tasks/{ref}/finish")
     def ui_finish_task(ref: str, body: TaskFinish) -> dict[str, Any]:
         return store.finish_task(HUMAN_ID, ref, body.outcome, body.note)
+
+    @app.get("/ui/teams")
+    def ui_teams() -> dict[str, Any]:
+        return {"members": store.list_teammates(HUMAN_ID), "profiles": store.list_profiles()}
+
+    @app.put("/ui/teams/members/{member_id}")
+    def ui_add_teammate(member_id: str, body: TeamMemberBody) -> dict[str, Any]:
+        return store.add_teammate(body.lead_id, member_id, body.profile)
+
+    @app.post("/ui/teams/members/{member_id}/retire")
+    def ui_retire_teammate(member_id: str) -> dict[str, Any]:
+        store.retire_teammate(member_id)
+        return {"ok": True}
+
+    @app.post("/ui/teams/members/{member_id}/stop")
+    def ui_stop_teammate(member_id: str) -> dict[str, Any]:
+        return store.stop_teammate(HUMAN_ID, member_id)
+
+    @app.put("/ui/profiles/{name}")
+    def ui_save_profile(name: str, body: ProfileDef) -> dict[str, Any]:
+        return store.save_profile(name, body.host, body.agent, body.cwd, body.description)
+
+    @app.delete("/ui/profiles/{name}")
+    def ui_delete_profile(name: str) -> dict[str, Any]:
+        store.delete_profile(name)
+        return {"ok": True}
 
     @app.get("/ui/groups")
     def ui_groups() -> list[dict[str, Any]]:

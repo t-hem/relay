@@ -108,8 +108,49 @@ class SwitchboardClient:
             error = r.text
         return {"ok": False, "status": r.status_code, "error": f"Switchboard refused the launch: {error}"[:500]}
 
+    async def launch(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Start one teammate for Relay: a new conversation, or a resume of its own."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        body: dict[str, Any] = {"agent": req["agent"], "cwd": req["cwd"], "idempotencyKey": req["launch_id"]}
+        if req.get("conversation_id"):
+            body["resume"] = {"conversationId": req["conversation_id"]}
+        try:
+            r = await self.http.post("/sessions", json=body, headers=headers, timeout=30)
+        except httpx.HTTPError as e:
+            return {"ok": False, "error": f"Switchboard unreachable: {e}"}
+        if r.is_success:
+            return {"ok": True, "session_id": r.json().get("id")}
+        try:
+            error = r.json().get("error") or r.json().get("message") or r.text
+        except ValueError:
+            error = r.text
+        return {"ok": False, "error": f"Switchboard refused the launch: {error}"[:500]}
+
+    async def stop(self, session_id: str) -> bool:
+        """Close one terminal (a teammate's). Its conversation stays resumable."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        try:
+            r = await self.http.delete(f"/sessions/{session_id}", headers=headers, timeout=15)
+            return r.is_success or r.status_code == 404
+        except httpx.HTTPError:
+            return False
+
     async def close(self) -> None:
         await self.http.aclose()
+
+
+async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> None:
+    """Teammate launches and stops Relay asked this host for (the restores are handled by the
+    caller). `report(launch_id, outcome)` sends a launch's result back to Relay."""
+    for req in result.get("launches", []):
+        log.info("starting a teammate for Relay (%s)", req["launch_id"])
+        outcome = await sb.launch(req)
+        if not outcome["ok"]:
+            log.warning("teammate launch %s failed: %s", req["launch_id"], outcome["error"])
+        await report(req["launch_id"], outcome)
+    for req in result.get("stops", []):
+        log.info("stopping teammate %s for Relay", req["member_id"])
+        await sb.stop(req["session_id"])
 
 
 async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
@@ -138,6 +179,10 @@ async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
                         if not result["ok"]:
                             log.warning("restore of %s failed: %s", req["participant_id"], result["error"])
                         await relay.post(f"/v1/switchboard/restores/{req['restore_id']}", json=result)
+
+                    async def report(launch_id: str, outcome: dict[str, Any]) -> None:
+                        await relay.post(f"/v1/switchboard/launches/{launch_id}", json=outcome)
+                    await carry_out(sb, r.json(), report)
                 except httpx.HTTPError as e:
                     if not warned:
                         log.warning("Relay not reachable at %s (%s)", relay_url, e)

@@ -310,6 +310,35 @@ def build_server(client: RelayClient) -> MCPServer:
     ) -> str:
         return as_text(await client.call("PUT", f"/v1/messages/{message_id}/pin", json={"pinned": pinned}))
 
+    @described("list_teammates")
+    async def list_teammates(
+        application: Annotated[str | None, arg("list_teammates", "application")] = None,
+        availability: Annotated[str | None, arg("list_teammates", "availability")] = None,
+    ) -> str:
+        params = {k: v for k, v in (("application", application), ("availability", availability)) if v}
+        return as_text(await client.call("GET", "/v1/team", params=params))
+
+    @described("start_teammate")
+    async def start_teammate(
+        mode: Annotated[str, arg("start_teammate", "mode")],
+        idempotency_key: Annotated[str, arg("start_teammate", "idempotency_key")],
+        member_id: Annotated[str | None, arg("start_teammate", "member_id")] = None,
+        profile: Annotated[str | None, arg("start_teammate", "profile")] = None,
+        brief: Annotated[str, arg("start_teammate", "brief")] = "",
+        application: Annotated[str | None, arg("start_teammate", "application")] = None,
+    ) -> str:
+        body = {k: v for k, v in dict(mode=mode, idempotency_key=idempotency_key, member_id=member_id, profile=profile,
+                                      brief=brief, application=application).items() if v not in (None, "")}
+        return as_text(await client.call("POST", "/v1/team/launches", json=body))
+
+    @described("get_launch_status")
+    async def get_launch_status(launch_id: Annotated[str, arg("get_launch_status", "launch_id")]) -> str:
+        return as_text(await client.call("GET", f"/v1/team/launches/{launch_id}"))
+
+    @described("stop_teammate")
+    async def stop_teammate(member_id: Annotated[str, arg("stop_teammate", "member_id")]) -> str:
+        return as_text(await client.call("POST", f"/v1/team/{member_id}/stop"))
+
     @described("get_my_identity")
     async def get_my_identity() -> str:
         return as_text(await client.call("GET", "/v1/me/identity"))

@@ -161,6 +161,40 @@
         "pinned": "true (default) to pin, false to unpin."
       }
     },
+    "list_teammates": {
+      "label": "list teammates",
+      "description": "Your team's roster, kept by Relay even while teammates are stopped: each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host, open tasks and what it says it is doing. A teammate sees its own team. Needs team.view.",
+      "parameters": {
+        "application": "Only teammates for this application.",
+        "availability": "Only teammates with this availability, e.g. offline."
+      }
+    },
+    "start_teammate": {
+      "label": "start teammate",
+      "description": "Give work to a teammate, starting it if needed. mode existing: a named teammate; random: any idle teammate of yours that can come back (none means no candidate); new: hire a new teammate from a profile Thomas approved, only when you mean to. A live teammate is reused; an offline one is resumed in its own conversation. The brief arrives as a DM from you, so it waits in its inbox until read. Check progress with {tool:get_launch_status}. Leads only (team.spawn for new, team.resume otherwise); teammates can't start teammates.",
+      "parameters": {
+        "mode": "existing, random or new.",
+        "idempotency_key": "Any unique string for this request, e.g. \"parser-review-1\". Retrying with the same key returns the same launch instead of starting another teammate.",
+        "member_id": "For mode existing: the teammate's ID.",
+        "profile": "For mode new: the approved profile name.",
+        "brief": "The assignment: what to do, with task IDs (T42) and message IDs it needs.",
+        "application": "For mode random: only teammates for this application. For mode new: the new teammate's application."
+      }
+    },
+    "get_launch_status": {
+      "label": "launch status",
+      "description": "Where a {tool:start_teammate} request stands: pending, launching, started (with the teammate's ID) or failed (with why). A started launch means the terminal is up, not that the brief was read.",
+      "parameters": {
+        "launch_id": "The launch ID from start_teammate, or the idempotency key you used."
+      }
+    },
+    "stop_teammate": {
+      "label": "stop teammate",
+      "description": "Close one of your teammates' terminals when its work is done or paused. It stays on your roster and can be resumed later with {tool:start_teammate}. Write a handoff first (a DM, or a note on its task with {tool:finish_task}). Its host confirms the stop within about 10 seconds. Leads only (team.stop).",
+      "parameters": {
+        "member_id": "The teammate's ID."
+      }
+    },
     "get_my_identity": {
       "label": "my identity",
       "description": "Return who you are in Relay: participant ID, username, assignment label and host. Use it after a resume, fork or /clear, or whenever you're unsure. Don't work it out from the transcript.",

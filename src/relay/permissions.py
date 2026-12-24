@@ -96,6 +96,8 @@ class PermissionsMixin:
         row = c.execute("SELECT * FROM participants WHERE id = ?", (pid,)).fetchone()
         if row is None or row["archived_at"] is not None:
             return {"allowed": False, "source": "archived" if row is not None else "unknown participant"}
+        if permission in ("team.spawn", "team.resume", "team.stop") and self._is_teammate(c, pid):
+            return {"allowed": False, "source": "teammates can't run teams of their own"}
         roles = self._roles_of(c, row)
         granted = [r["role_id"] for r in c.execute(
             f"SELECT role_id FROM role_grants WHERE permission = ? AND role_id IN ({','.join('?' * len(roles))})",

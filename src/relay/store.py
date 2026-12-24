@@ -22,6 +22,7 @@ from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
 from .tasks import TasksMixin
 from .context import ContextMixin
+from .teams import TeamsMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 from .restore import RestoreMixin
 
@@ -173,7 +174,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -1414,8 +1415,10 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             row = c.execute("SELECT * FROM participants WHERE id = ?", (participant_id,)).fetchone()
             if row is None:
                 raise NotFound(f"no participant {participant_id!r}")
-            if actor != HUMAN_ID:
-                raise Forbidden("only Thomas sets an agent's application and responsibilities")
+            lead = c.execute("SELECT lead_id FROM team_members WHERE member_id = ? AND retired_at IS NULL",
+                             (participant_id,)).fetchone()
+            if actor != HUMAN_ID and not (lead is not None and lead["lead_id"] == actor):
+                raise Forbidden("only Thomas, or the agent's team lead, sets its application and responsibilities")
             before = {"application": row["application"], "responsibilities": row["responsibilities"]}
             if application is not None:
                 application = one_line(application)[:80]
@@ -1423,7 +1426,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             if responsibilities is not None:
                 responsibilities = one_line(responsibilities)[:300]
                 c.execute("UPDATE participants SET responsibilities = ?, responsibilities_source = ? WHERE id = ?",
-                          (responsibilities, "operator" if responsibilities else None, participant_id))
+                          (responsibilities, ("operator" if actor == HUMAN_ID else "lead") if responsibilities else None,
+                           participant_id))
             self._audit(c, actor, "participant.profile", {"participant": participant_id, "before": before,
                                                           "after": {"application": application, "responsibilities": responsibilities}})
         return self.get_participant(participant_id)
@@ -1446,7 +1450,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         """One host's Switchboard sessions: titles and Codex threads first, then Keep
         active, whose launches for that host come back in "restores"."""
         changed = self.apply_switchboard_sessions(host, sessions)
-        return {"changed": changed, "restores": self.reconcile_restores(host, sessions)}
+        restores = self.reconcile_restores(host, sessions)
+        return {"changed": changed, "restores": restores, **self.team_requests(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Copy Switchboard session titles onto the participants they belong to.

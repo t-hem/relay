@@ -189,7 +189,9 @@
   .acttable .res.overlap { background: #5c3b1e; color: #ffd8a8; }
   .acttable .stale { color: #f0b232; font-size: 12px; }
   .acttable select, #actApp { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; font: inherit; font-size: 12px; }
-  .acttable button { white-space: nowrap; background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  #profForm input { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; min-width: 0; flex: 1; }
+  #page-teams .addrow select { flex: 1; }
+  .acttable button { margin-right: 4px; white-space: nowrap; background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .msg .reached .down { color: var(--warn); }
   form .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
   form label.immediate { color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
@@ -237,6 +239,7 @@
       <button class="tab" data-tab="roles" type="button">Roles</button>
       <button class="tab" data-tab="groups" type="button">Groups</button>
       <button class="tab" data-tab="activity" type="button">Activity</button>
+      <button class="tab" data-tab="teams" type="button">Teams</button>
       <button class="tab" data-tab="log" type="button">Requests &amp; responses</button>
     </aside>
     <section>
@@ -357,6 +360,22 @@
         <p class="actnote">What agents say they are working on, across hosts. Two open tasks naming the same resource are marked as overlapping; nothing is blocked. A task whose owner is offline is marked stale, never closed.</p>
         <table class="log acttable"><thead><tr><th>Task</th><th>Owner</th><th>Activity</th><th>Resources</th><th>State</th><th>Updated</th><th></th></tr></thead><tbody id="actRows"></tbody></table>
         <div class="err" id="actErr"></div>
+      </div>
+      <div class="page" id="page-teams" hidden>
+        <div class="setting">
+          <h3>Teams</h3>
+          <p>A lead (an agent with the lead role) starts, resumes and stops its own teammates with Relay's team tools. Teammates stay on the roster while stopped. Relay never restarts one on its own and never changes Keep active.</p>
+          <table class="log acttable"><thead><tr><th>Teammate</th><th>Lead</th><th>Availability</th><th>Application · responsibilities</th><th>Host</th><th>Open tasks</th><th></th></tr></thead><tbody id="teamRows"></tbody></table>
+          <div class="addrow"><select id="teamLead"></select><select id="teamMember"></select><button type="button" id="teamAdd">Add to team</button></div>
+          <div class="err" id="teamErr"></div>
+        </div>
+        <div class="setting">
+          <h3>Approved profiles</h3>
+          <p>The only places a lead can hire a new teammate: a host, its Switchboard agent and a folder. The new session loads Relay like any other.</p>
+          <table class="log acttable"><thead><tr><th>Name</th><th>Host</th><th>Agent</th><th>Folder</th><th>What for</th><th></th></tr></thead><tbody id="profRows"></tbody></table>
+          <form id="profForm" class="addrow"><input id="profName" placeholder="name" maxlength="24"><input id="profHost" placeholder="host"><input id="profAgent" placeholder="claude" value="claude"><input id="profCwd" placeholder="/home/thomas/project"><input id="profDesc" placeholder="what for"><button type="submit">Approve</button></form>
+          <div class="err" id="profErr"></div>
+        </div>
       </div>
       <div class="page" id="page-log" hidden>
         <div class="logbar">
@@ -683,6 +702,7 @@ async function refresh() {
   if (!$("modal").hidden && modalTab === "channels") loadChannels();
   if (!$("modal").hidden && modalTab === "roles") loadRoles();
   if (!$("modal").hidden && modalTab === "groups") loadGroups();
+  if (!$("modal").hidden && modalTab === "teams") loadTeams();
   await renderMain();
 }
 
@@ -753,7 +773,7 @@ function connect() {
 
 let channels = [], chanSel = null;
 let modalTab = "settings";
-const TITLES = { settings: "Settings", channels: "Channels", roles: "Roles", groups: "Groups", activity: "Activity", log: "Requests & responses" };
+const TITLES = { settings: "Settings", channels: "Channels", roles: "Roles", groups: "Groups", activity: "Activity", teams: "Teams", log: "Requests & responses" };
 
 function openModal(tab = modalTab) {
   $("modal").hidden = false;
@@ -765,7 +785,7 @@ function showTab(tab) {
   for (const b of document.querySelectorAll(".dialog .tab")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const t of Object.keys(TITLES)) $(`page-${t}`).hidden = tab !== t;
   $("modalTitle").textContent = TITLES[tab];
-  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else if (tab === "groups") loadGroups(); else if (tab === "activity") loadTasks(); else startLog();
+  if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else if (tab === "groups") loadGroups(); else if (tab === "activity") loadTasks(); else if (tab === "teams") loadTeams(); else startLog();
   if (tab !== "log") stopLogLive();
 }
 $("openSettings").addEventListener("click", () => openModal());
@@ -1045,6 +1065,52 @@ $("actRows").addEventListener("click", async (e) => {
   try { await api(`/ui/tasks/${id}/finish`, { method: "POST", body: JSON.stringify({ outcome: "done", note: "marked done by Thomas" }) }); }
   catch (err) { $("actErr").textContent = err.message; }
   loadTasks();
+});
+
+// -- teams ---------------------------------------------------------------------------
+
+let teamData = { members: [], profiles: [] };
+async function loadTeams() {
+  try { teamData = await api("/ui/teams"); } catch (err) { $("teamErr").textContent = err.message; return; }
+  renderTeams();
+}
+function renderTeams() {
+  if ($("modal").hidden || modalTab !== "teams") return;
+  $("teamRows").innerHTML = teamData.members.map((m) => `<tr class="${m.availability === "retired" ? "finished" : ""}">
+    <td>${esc(nameOf(m.member_id))}<span class="sub">${esc(m.member_id)}</span></td><td>${esc(nameOf(m.lead_id))}</td>
+    <td>${esc(m.availability)}</td><td>${esc([m.application, m.responsibilities].filter(Boolean).join(" · "))}</td>
+    <td>${esc(m.host || "")}</td><td>${esc(m.open_tasks.join(", "))}</td>
+    <td>${m.availability === "live" ? `<button type="button" data-stop="${esc(m.member_id)}">Stop</button>` : ""}${m.availability !== "retired" ? `<button type="button" data-retire="${esc(m.member_id)}">Retire</button>` : ""}</td></tr>`).join("")
+    || '<tr><td colspan="7" class="empty">No teammates yet.</td></tr>';
+  const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived").sort(byName);
+  for (const [id, first] of [["teamLead", "Lead…"], ["teamMember", "Teammate…"]]) {
+    const keep = $(id).value;
+    $(id).innerHTML = `<option value="">${first}</option>` + agents.map(option).join("");
+    $(id).value = keep;
+  }
+  $("profRows").innerHTML = teamData.profiles.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.host)}</td><td>${esc(p.agent)}</td><td>${esc(p.cwd)}</td><td>${esc(p.description)}</td><td><button type="button" data-unprofile="${esc(p.name)}">Remove</button></td></tr>`).join("")
+    || '<tr><td colspan="6" class="empty">None approved: leads can only resume existing teammates.</td></tr>';
+}
+async function teamCall(path, opts, errBox = $("teamErr")) {
+  errBox.textContent = "";
+  try { await api(path, opts); } catch (e) { errBox.textContent = e.message; }
+  loadTeams();
+}
+$("teamAdd").addEventListener("click", () => {
+  if (!$("teamLead").value || !$("teamMember").value) return;
+  teamCall(`/ui/teams/members/${encodeURIComponent($("teamMember").value)}`, { method: "PUT", body: JSON.stringify({ lead_id: $("teamLead").value }) });
+});
+$("teamRows").addEventListener("click", (e) => {
+  if (e.target.dataset.stop) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.stop)}/stop`, { method: "POST" });
+  if (e.target.dataset.retire) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.retire)}/retire`, { method: "POST" });
+});
+$("profForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  teamCall(`/ui/profiles/${encodeURIComponent($("profName").value.trim())}`, { method: "PUT", body: JSON.stringify({
+    host: $("profHost").value.trim(), agent: $("profAgent").value.trim(), cwd: $("profCwd").value.trim(), description: $("profDesc").value.trim() }) }, $("profErr"));
+});
+$("profRows").addEventListener("click", (e) => {
+  if (e.target.dataset.unprofile) teamCall(`/ui/profiles/${encodeURIComponent(e.target.dataset.unprofile)}`, { method: "DELETE" }, $("profErr"));
 });
 
 // -- channel permission overrides --------------------------------------------------

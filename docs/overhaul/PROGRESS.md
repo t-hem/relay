@@ -36,13 +36,29 @@ Status: `todo`, `doing`, `done`.
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (not deployed) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (not deployed) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
-| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | todo |
+| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (not deployed; not tried against a real Switchboard yet) |
 | 10 | Prompt-quality runs across harnesses and models | todo |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Step 9: `src/relay/teams.py`. Durable roster (`team_members`: lead, profile,
+  state active/stopping/stopped, retired) separate from sessions; availability computed (live,
+  starting, offline = resumable via the Keep-active resume target, stopping, stopped, missing,
+  retired). `team_launches` with a per-lead idempotency key: existing (reuse if live, else resume
+  its own conversation), random (idle = no open task, resumable; empty → no_candidate), new (only
+  from Thomas's `execution_profiles`). Launches/stops are queued per host and returned with each
+  Switchboard inventory (`launches`, `stops`); both the server's local loop and
+  relay-switchboard-sync carry them out (`POST /sessions` with idempotencyKey and optional resume,
+  `DELETE /sessions/{id}`) with the host's own token, and report to
+  `/v1/switchboard/launches/{id}`. A new hire is matched by its Switchboard session ID only (a
+  different startup thread can't take the membership); stop is confirmed when the session is gone.
+  The brief is a DM from the lead. Teammates can't spawn/resume/stop (also shown in effective
+  permissions); teams don't nest; leads set their teammates' profile. Tools: list_teammates,
+  start_teammate, get_launch_status, stop_teammate (24 tools). UI: Teams tab (roster, add, stop,
+  retire, approved profiles). Nothing touches Keep active or Switchboard persistence. Not deployed,
+  and not yet tried against a real Switchboard; told switchboard-dev which endpoints it uses.
 - 2026-12-23: Step 7: `src/relay/context.py`. New tools get_context (Markdown packet: self with
   roles and profile, what you can do, unread count, board with yours first and overlaps, online
   roster table self first, channels with unread; agent text bounded, one line, pipes escaped in
