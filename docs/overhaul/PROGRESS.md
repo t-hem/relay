@@ -32,7 +32,7 @@ Status: `todo`, `doing`, `done`.
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (not deployed) |
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (not deployed) |
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (not deployed) |
-| 5 | Activity board (tasks) with revisions and resource overlap | todo |
+| 5 | Activity board (tasks) with revisions and resource overlap | done (not deployed) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | todo |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | todo |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
@@ -43,6 +43,19 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 5: `src/relay/tasks.py`, the activity board (tables `tasks`,
+  `task_collaborators`; "tasks" here are never Switchboard's). Fields per the plan (ID shown as T42,
+  application, scope, owner, lead, collaborators, action, resources, state active/waiting/blocked/
+  done/abandoned, blocker or closing note, refs, private, revision). Edits need the current
+  revision (409 + `current` otherwise). Overlap: open tasks of different owners naming the same
+  resource (case/trailing-slash-insensitive), shown on both with a DM suggestion, never blocking,
+  and only across tasks the viewer may see. Stale = open task, owner offline (computed, never
+  closes); a returning owner's start notice lists its open tasks not updated for 30 min.
+  Permissions: task.manage_own (owner/collaborator), task.manage_team (tasks you lead; creating
+  for someone else makes you lead). Tools: list_tasks, get_task, create_task, update_task,
+  finish_task (MCP, Pi, `/v1/tasks...`), catalog text. UI: Activity tab (filter by application,
+  finished; state change; Done). Pins and message links are left for step 7's get_message.
+  Not deployed.
 - 2026-12-23: Step 4: participants get `application`, `responsibilities` and
   `responsibilities_source` (label, operator; lead comes with teams). A manual assignment label is
   copied verbatim into Responsibilities once at startup (NULL = never set; clearing stores '', so

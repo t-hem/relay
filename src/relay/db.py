@@ -226,6 +226,30 @@ CREATE TABLE IF NOT EXISTS message_acks (
     at              REAL NOT NULL,
     PRIMARY KEY (message_id, participant_id)
 );
+-- The activity board (tasks.py). Not Switchboard's tasks.
+CREATE TABLE IF NOT EXISTS tasks (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    application  TEXT NOT NULL DEFAULT '',
+    scope        TEXT NOT NULL DEFAULT '',
+    owner_id     TEXT NOT NULL REFERENCES participants(id),
+    lead_id      TEXT REFERENCES participants(id),
+    action       TEXT NOT NULL,
+    resources    TEXT NOT NULL DEFAULT '[]',   -- JSON list of strings
+    state        TEXT NOT NULL CHECK (state IN ('active', 'waiting', 'blocked', 'done', 'abandoned')),
+    blocker      TEXT NOT NULL DEFAULT '',     -- or the closing note once finished
+    refs         TEXT NOT NULL DEFAULT '[]',   -- JSON list: message IDs, commits, paths, URLs
+    private      INTEGER NOT NULL DEFAULT 0,
+    revision     INTEGER NOT NULL DEFAULT 1,
+    created_by   TEXT,
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL,
+    finished_at  REAL
+);
+CREATE TABLE IF NOT EXISTS task_collaborators (
+    task_id         INTEGER NOT NULL REFERENCES tasks(id),
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    PRIMARY KEY (task_id, participant_id)
+);
 -- Sensitive changes and refused broad wakes.
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

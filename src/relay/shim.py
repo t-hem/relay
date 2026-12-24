@@ -214,6 +214,69 @@ def build_server(client: RelayClient) -> MCPServer:
     ) -> str:
         return as_text(await client.call("POST", f"/v1/messages/{message_id}/ack", json={"note": note}))
 
+    @described("list_tasks")
+    async def list_tasks(
+        mine: Annotated[bool, arg("list_tasks", "mine")] = False,
+        application: Annotated[str | None, arg("list_tasks", "application")] = None,
+        resource: Annotated[str | None, arg("list_tasks", "resource")] = None,
+        include_finished: Annotated[bool, arg("list_tasks", "include_finished")] = False,
+    ) -> str:
+        params: dict[str, Any] = {"mine": mine, "include_finished": include_finished}
+        if application:
+            params["application"] = application
+        if resource:
+            params["resource"] = resource
+        return as_text(await client.call("GET", "/v1/tasks", params=params))
+
+    @described("get_task")
+    async def get_task(task_id: Annotated[str, arg("get_task", "task_id")]) -> str:
+        return as_text(await client.call("GET", f"/v1/tasks/{task_id}"))
+
+    @described("create_task")
+    async def create_task(
+        action: Annotated[str, arg("create_task", "action")],
+        resources: Annotated[list[str] | None, arg("create_task", "resources")] = None,
+        application: Annotated[str | None, arg("create_task", "application")] = None,
+        scope: Annotated[str | None, arg("create_task", "scope")] = None,
+        state: Annotated[str | None, arg("create_task", "state")] = None,
+        blocker: Annotated[str | None, arg("create_task", "blocker")] = None,
+        refs: Annotated[list[str] | None, arg("create_task", "refs")] = None,
+        collaborators: Annotated[list[str] | None, arg("create_task", "collaborators")] = None,
+        private: Annotated[bool | None, arg("create_task", "private")] = None,
+        owner_id: Annotated[str | None, arg("create_task", "owner_id")] = None,
+    ) -> str:
+        body = {k: v for k, v in dict(action=action, resources=resources, application=application, scope=scope,
+                                      state=state, blocker=blocker, refs=refs, collaborators=collaborators,
+                                      private=private, owner_id=owner_id).items() if v is not None}
+        return as_text(await client.call("POST", "/v1/tasks", json=body))
+
+    @described("update_task")
+    async def update_task(
+        task_id: Annotated[str, arg("update_task", "task_id")],
+        revision: Annotated[int, arg("update_task", "revision")],
+        action: Annotated[str | None, arg("update_task", "action")] = None,
+        resources: Annotated[list[str] | None, arg("update_task", "resources")] = None,
+        application: Annotated[str | None, arg("update_task", "application")] = None,
+        scope: Annotated[str | None, arg("update_task", "scope")] = None,
+        state: Annotated[str | None, arg("update_task", "state")] = None,
+        blocker: Annotated[str | None, arg("update_task", "blocker")] = None,
+        refs: Annotated[list[str] | None, arg("update_task", "refs")] = None,
+        collaborators: Annotated[list[str] | None, arg("update_task", "collaborators")] = None,
+        private: Annotated[bool | None, arg("update_task", "private")] = None,
+    ) -> str:
+        body = {k: v for k, v in dict(revision=revision, action=action, resources=resources, application=application,
+                                      scope=scope, state=state, blocker=blocker, refs=refs,
+                                      collaborators=collaborators, private=private).items() if v is not None}
+        return as_text(await client.call("PATCH", f"/v1/tasks/{task_id}", json=body))
+
+    @described("finish_task")
+    async def finish_task(
+        task_id: Annotated[str, arg("finish_task", "task_id")],
+        outcome: Annotated[str, arg("finish_task", "outcome")] = "done",
+        note: Annotated[str, arg("finish_task", "note")] = "",
+    ) -> str:
+        return as_text(await client.call("POST", f"/v1/tasks/{task_id}/finish", json={"outcome": outcome, "note": note}))
+
     @described("get_my_identity")
     async def get_my_identity() -> str:
         return as_text(await client.call("GET", "/v1/me/identity"))

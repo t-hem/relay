@@ -344,5 +344,39 @@ export default function (pi: ExtensionAPI) {
     }),
     (p) => call("POST", `/v1/messages/${p.message_id}/ack`, { note: p.note ?? "" }));
 
+  const optStr = (description: string) => Type.Optional(Type.String({ description }));
+  const optStrs = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
+  const optBool = (description: string) => Type.Optional(Type.Boolean({ description }));
+  const defined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
+  const query = (o: Record<string, unknown>) => new URLSearchParams(Object.entries(defined(o)).map(([k, v]) => [k, String(v)])).toString();
+
+  tool("list_tasks", (d) => Type.Object({
+      mine: optBool(d("mine")), application: optStr(d("application")), resource: optStr(d("resource")), include_finished: optBool(d("include_finished")),
+    }),
+    (p) => call("GET", `/v1/tasks?${query(p)}`));
+
+  tool("get_task", (d) => Type.Object({ task_id: Type.String({ description: d("task_id") }) }),
+    (p) => call("GET", `/v1/tasks/${encodeURIComponent(p.task_id)}`));
+
+  tool("create_task", (d) => Type.Object({
+      action: Type.String({ description: d("action") }), resources: optStrs(d("resources")), application: optStr(d("application")),
+      scope: optStr(d("scope")), state: optStr(d("state")), blocker: optStr(d("blocker")), refs: optStrs(d("refs")),
+      collaborators: optStrs(d("collaborators")), private: optBool(d("private")), owner_id: optStr(d("owner_id")),
+    }),
+    (p) => call("POST", "/v1/tasks", defined(p)));
+
+  tool("update_task", (d) => Type.Object({
+      task_id: Type.String({ description: d("task_id") }), revision: Type.Integer({ description: d("revision") }),
+      action: optStr(d("action")), resources: optStrs(d("resources")), application: optStr(d("application")), scope: optStr(d("scope")),
+      state: optStr(d("state")), blocker: optStr(d("blocker")), refs: optStrs(d("refs")), collaborators: optStrs(d("collaborators")),
+      private: optBool(d("private")),
+    }),
+    (p) => { const { task_id, ...rest } = p; return call("PATCH", `/v1/tasks/${encodeURIComponent(task_id)}`, defined(rest)); });
+
+  tool("finish_task", (d) => Type.Object({
+      task_id: Type.String({ description: d("task_id") }), outcome: optStr(d("outcome")), note: optStr(d("note")),
+    }),
+    (p) => call("POST", `/v1/tasks/${encodeURIComponent(p.task_id)}/finish`, { outcome: p.outcome ?? "done", note: p.note ?? "" }));
+
   tool("get_my_identity", () => Type.Object({}), () => call("GET", "/v1/me/identity"));
 }

@@ -90,6 +90,37 @@ class ProfileBody(BaseModel):
     responsibilities: str | None = None
 
 
+class TaskCreate(BaseModel):
+    action: str
+    owner_id: str | None = None
+    application: str | None = None
+    scope: str | None = None
+    resources: list[str] | None = None
+    state: str | None = None
+    blocker: str | None = None
+    refs: list[str] | None = None
+    collaborators: list[str] | None = None
+    private: bool | None = None
+
+
+class TaskUpdate(BaseModel):
+    revision: int
+    action: str | None = None
+    application: str | None = None
+    scope: str | None = None
+    resources: list[str] | None = None
+    state: str | None = None
+    blocker: str | None = None
+    refs: list[str] | None = None
+    collaborators: list[str] | None = None
+    private: bool | None = None
+
+
+class TaskFinish(BaseModel):
+    outcome: str = "done"
+    note: str = ""
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -242,7 +273,10 @@ def create_app(
 
     @app.exception_handler(RelayError)
     async def relay_error(request: Request, exc: RelayError) -> JSONResponse:
-        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        body: dict[str, Any] = {"error": str(exc)}
+        if getattr(exc, "current", None) is not None:
+            body["current"] = exc.current
+        return JSONResponse(body, status_code=exc.status)
 
     @app.exception_handler(IdentityError)
     async def identity_error(request: Request, exc: IdentityError) -> JSONResponse:
@@ -397,6 +431,29 @@ def create_app(
     def ack_message(message_id: int, body: AckBody, me: Me) -> dict[str, Any]:
         return store.ack_message(me, message_id, body.note)
 
+    @app.get("/v1/tasks")
+    def list_tasks(me: Me, mine: bool = False, application: str | None = None, state: str | None = None,
+                   resource: str | None = None, include_finished: bool = False, limit: int = 100) -> list[dict[str, Any]]:
+        return store.list_tasks(store._require_bound(me), mine, application, state, resource, include_finished, limit)
+
+    @app.get("/v1/tasks/{ref}")
+    def get_task(ref: str, me: Me) -> dict[str, Any]:
+        return store.get_task(store._require_bound(me), ref)
+
+    @app.post("/v1/tasks")
+    def create_task(body: TaskCreate, me: Me) -> dict[str, Any]:
+        f = body.model_dump(exclude_none=True)
+        return store.create_task(store._require_bound(me), f.pop("action"), f.pop("owner_id", None), **f)
+
+    @app.patch("/v1/tasks/{ref}")
+    def update_task(ref: str, body: TaskUpdate, me: Me) -> dict[str, Any]:
+        f = body.model_dump(exclude_none=True)
+        return store.update_task(store._require_bound(me), ref, f.pop("revision"), **f)
+
+    @app.post("/v1/tasks/{ref}/finish")
+    def finish_task(ref: str, body: TaskFinish, me: Me) -> dict[str, Any]:
+        return store.finish_task(store._require_bound(me), ref, body.outcome, body.note)
+
     @app.get("/v1/history")
     def history(
         me: Me, target: Annotated[str, Query(alias="with")] = "#general", limit: int = 50, before: int | None = None
@@ -498,6 +555,19 @@ def create_app(
     @app.get("/ui/applications")
     def ui_applications() -> list[str]:
         return store.applications()
+
+    @app.get("/ui/tasks")
+    def ui_tasks(include_finished: bool = False, application: str | None = None) -> list[dict[str, Any]]:
+        return store.list_tasks(HUMAN_ID, include_finished=include_finished, application=application, limit=500)
+
+    @app.patch("/ui/tasks/{ref}")
+    def ui_update_task(ref: str, body: TaskUpdate) -> dict[str, Any]:
+        f = body.model_dump(exclude_none=True)
+        return store.update_task(HUMAN_ID, ref, f.pop("revision"), **f)
+
+    @app.post("/ui/tasks/{ref}/finish")
+    def ui_finish_task(ref: str, body: TaskFinish) -> dict[str, Any]:
+        return store.finish_task(HUMAN_ID, ref, body.outcome, body.note)
 
     @app.get("/ui/groups")
     def ui_groups() -> list[dict[str, Any]]:

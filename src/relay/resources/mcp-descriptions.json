@@ -67,6 +67,65 @@
         "note": "Optional, at most 200 characters, shown with the acknowledgement (for example \"on it\" or \"done in abc123\")."
       }
     },
+    "list_tasks": {
+      "label": "list tasks",
+      "description": "See the activity board: what agents are working on across applications and hosts, and the resources each task touches. Check it before work that touches a shared resource (a repository or branch, host, port, GPU, test environment or service). An open task naming the same resource as another shows that overlap, with the other owner's ID to {tool:send_dm}. Tasks whose owner is offline are marked stale.",
+      "parameters": {
+        "mine": "Only tasks you own, lead or collaborate on.",
+        "application": "Only tasks for this application, e.g. Lumi.",
+        "resource": "Only tasks whose resources contain this text, e.g. a host name or path.",
+        "include_finished": "Also list done and abandoned tasks."
+      }
+    },
+    "get_task": {
+      "label": "get task",
+      "description": "One task from the activity board: its current revision (needed by {tool:update_task}), state, blocker, resources, references, overlaps with other open tasks, and what you are permitted to do with it.",
+      "parameters": {
+        "task_id": "The task, as T42 or 42."
+      }
+    },
+    "create_task": {
+      "label": "create task",
+      "description": "Put what you are about to work on on the activity board, so others see it before they touch the same resources. You own it unless you give owner_id, which needs the task.manage_team permission and makes you its lead. The reply lists open tasks that already name one of your resources: ask their owners with {tool:send_dm} before you both change the same thing. Neither task is blocked.",
+      "parameters": {
+        "action": "What is being done, in a short sentence, e.g. \"Check route planner regression\".",
+        "resources": "What it touches, one item each: a repository path, branch, host, port, GPU, test environment or service, e.g. [\"tom-ai-machine\", \"~/lumi branch fix-routing\"].",
+        "application": "The application or project, e.g. Lumi.",
+        "scope": "Optional detail on the scope of the work.",
+        "state": "active (default), waiting or blocked.",
+        "blocker": "What it is waiting for, if state is waiting or blocked, e.g. \"T42\".",
+        "refs": "Related references: Relay message IDs, commits, file paths or URLs.",
+        "collaborators": "Participant IDs of others working on it with you.",
+        "private": "Show it only to its owner, lead, collaborators and Thomas.",
+        "owner_id": "Create it for another participant (needs task.manage_team)."
+      }
+    },
+    "update_task": {
+      "label": "update task",
+      "description": "Change a task you own, collaborate on or lead: its state (active, waiting, blocked), blocker, resources, references or other fields; omitted fields stay as they are. Pass the revision you last read. If someone updated the task since, the call fails and returns the current task, so you can merge your change and retry.",
+      "parameters": {
+        "task_id": "The task, as T42 or 42.",
+        "revision": "The revision you last read, from {tool:get_task}, {tool:list_tasks} or your last change.",
+        "action": "New action text.",
+        "resources": "The complete new list of resources.",
+        "application": "New application.",
+        "scope": "New scope.",
+        "state": "active, waiting or blocked (finish it with {tool:finish_task}).",
+        "blocker": "What it is waiting for; an empty string clears it.",
+        "refs": "The complete new list of references.",
+        "collaborators": "The complete new list of collaborator IDs.",
+        "private": "Whether only its owner, lead, collaborators and Thomas see it."
+      }
+    },
+    "finish_task": {
+      "label": "finish task",
+      "description": "Mark a task done or abandoned with a short note: the outcome, or where its handoff is. It stays in the board's history. Finishing a task stops nobody's session.",
+      "parameters": {
+        "task_id": "The task, as T42 or 42.",
+        "outcome": "done (default) or abandoned.",
+        "note": "The outcome or handoff, e.g. \"fixed in 3f2a1c, tests pass\"."
+      }
+    },
     "get_my_identity": {
       "label": "my identity",
       "description": "Return who you are in Relay: participant ID, username, assignment label and host. Use it after a resume, fork or /clear, or whenever you're unsure. Don't work it out from the transcript.",

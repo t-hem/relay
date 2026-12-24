@@ -20,6 +20,7 @@ from .db import Database
 from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
+from .tasks import TasksMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 from .restore import RestoreMixin
 
@@ -69,6 +70,16 @@ class Unauthorized(RelayError):
 
 class RateLimited(RelayError):
     status = 429
+
+
+class Conflict(RelayError):
+    """An edit based on an old revision. `current` is the record as it is now."""
+
+    status = 409
+
+    def __init__(self, message: str, current: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.current = current
 
 
 class Forbidden(RelayError):
@@ -160,7 +171,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -1134,6 +1145,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             if ask:
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
             extra = [self.naming_request(harness)] if ask else []
+            if start and (note := self.stale_task_note(c, me)):
+                extra.append(note)
             rows = self._unread_rows(c, me)
             fresh = [r for r in rows if r["id"] > row["notified_message_id"]]  # not mentioned before
             if not fresh:

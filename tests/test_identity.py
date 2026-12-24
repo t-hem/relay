@@ -229,7 +229,7 @@ def test_mcp_tool_results_keep_their_payload_and_add_identity(monkeypatch):
         client.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay")
         server = shim.build_server(client)
         names = {t.name for t in await server.list_tools()}
-        assert {"set_my_name", "get_my_identity", "who_is_online", "send_dm"} <= names and len(names) == 10
+        assert {"set_my_name", "get_my_identity", "who_is_online", "send_dm"} <= names and len(names) == 15
 
         r = await server.call_tool("get_unread_messages", {})
         assert r.content[-1].text.endswith("(Relay identity pending)") or '"binding":"pending"' in r.content[-1].text
