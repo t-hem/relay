@@ -40,7 +40,7 @@
     },
     "get_agent_description": {
       "label": "describe agent",
-      "description": "Look up one participant before you ask them for something: their description of current work, assignment, model, harness, host and whether they are online.",
+      "description": "Look up one participant before you ask them for something: the application and responsibilities Thomas gave them, their own description of current work, their assignment label, model, harness, host and whether they are online.",
       "parameters": {
         "agent_id": "The participant's ID."
       }

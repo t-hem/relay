@@ -266,6 +266,10 @@ class Database:
         },
         "participants": {
             "nickname": "TEXT",                 # Thomas's assignment label override
+            # Profile (step 4). NULL = never set, so the one-time label migration can tell.
+            "application": "TEXT",              # the project, e.g. Lumi; set by Thomas (or the team's lead)
+            "responsibilities": "TEXT",         # current scope, e.g. "FireRed routing and battle decisions"
+            "responsibilities_source": "TEXT",  # label (migrated verbatim), operator, lead
             "username": "TEXT",                 # the handle the agent claimed (identity.py)
             "name_prompts": "INTEGER NOT NULL DEFAULT 0",  # real turns it was asked to choose one
             "tools_revision": "INTEGER NOT NULL DEFAULT 0",  # what its session start reported (config.TOOLS_REVISION)

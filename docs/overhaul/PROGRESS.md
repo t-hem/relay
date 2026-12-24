@@ -31,7 +31,7 @@ Status: `todo`, `doing`, `done`.
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (not deployed) |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (not deployed) |
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (not deployed) |
-| 4 | Profiles: application, responsibilities, observed model/harness; label migration | todo |
+| 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (not deployed) |
 | 5 | Activity board (tasks) with revisions and resource overlap | todo |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | todo |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | todo |
@@ -43,6 +43,14 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 4: participants get `application`, `responsibilities` and
+  `responsibilities_source` (label, operator; lead comes with teams). A manual assignment label is
+  copied verbatim into Responsibilities once at startup (NULL = never set; clearing stores '', so
+  it isn't refilled); the label stays as the title/lookup fallback, Application stays unset.
+  (Live DB has no manual labels today, so it changes nothing there.) Thomas edits both from the
+  conversation header (`PUT /ui/participants/{id}/profile`, audited); the header line shows them
+  and "model unknown" when the model wasn't observed. who_is_online/get_agent_description return
+  them; the catalog says so. Not deployed. Roles/lead/teammates in the profile come with step 9.
 - 2026-12-23: Step 3d: per-channel read cursors in `read_state` (keyed by the stable channel ID, so
   renames keep them), advanced only by what was delivered or fetched: a channel transcript (wake or
   get_unread_messages) up to its last shown post, get_conversation_history's newest page (not an

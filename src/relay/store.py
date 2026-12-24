@@ -20,7 +20,7 @@ from .db import Database
 from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
-from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label
+from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 from .restore import RestoreMixin
 
 DELIVERY_MODES = ("normal", "immediate")
@@ -221,6 +221,11 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                 )
             self._move_general_settings(c)
             self._seed_roles(c)
+            # A manual assignment label becomes Responsibilities, verbatim, once. The label
+            # stays as it was (titles, lookups and mentions keep using it); Application waits
+            # for Thomas.
+            c.execute("UPDATE participants SET responsibilities = trim(nickname), responsibilities_source = 'label'"
+                      " WHERE responsibilities IS NULL AND nickname IS NOT NULL AND trim(nickname) != ''")
 
     # -- participants -------------------------------------------------------
 
@@ -266,6 +271,9 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             "harness_profile": row["sb_agent"] or row["harness_profile"],
             "nickname": row["nickname"],
             "username": row["username"],
+            "application": row["application"] or None,
+            "responsibilities": row["responsibilities"] or None,
+            "responsibilities_source": row["responsibilities_source"] if row["responsibilities"] else None,
             "assignment_label": label,
             "assignment_label_source": label_source,
             "inherited_label": inherited,
@@ -1325,6 +1333,35 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             return self._decorate(c, [self._message_dict(r) for r in rows])
 
     # -- operator actions and views (web UI) ---------------------------------
+
+    @_changes_presence
+    def set_profile(self, participant_id: str, application: str | None = None, responsibilities: str | None = None,
+                    actor: str = HUMAN_ID) -> dict[str, Any]:
+        """Thomas sets what an agent works on: Application (the project) and Responsibilities (its
+        current scope). None leaves a field; an empty string clears it. Leads will set these for
+        their own team (step 9)."""
+        with self.tx() as c:
+            row = c.execute("SELECT * FROM participants WHERE id = ?", (participant_id,)).fetchone()
+            if row is None:
+                raise NotFound(f"no participant {participant_id!r}")
+            if actor != HUMAN_ID:
+                raise Forbidden("only Thomas sets an agent's application and responsibilities")
+            before = {"application": row["application"], "responsibilities": row["responsibilities"]}
+            if application is not None:
+                application = one_line(application)[:80]
+                c.execute("UPDATE participants SET application = ? WHERE id = ?", (application, participant_id))
+            if responsibilities is not None:
+                responsibilities = one_line(responsibilities)[:300]
+                c.execute("UPDATE participants SET responsibilities = ?, responsibilities_source = ? WHERE id = ?",
+                          (responsibilities, "operator" if responsibilities else None, participant_id))
+            self._audit(c, actor, "participant.profile", {"participant": participant_id, "before": before,
+                                                          "after": {"application": application, "responsibilities": responsibilities}})
+        return self.get_participant(participant_id)
+
+    def applications(self) -> list[str]:
+        return [r["application"] for r in self._all(
+            "SELECT DISTINCT application FROM participants WHERE application IS NOT NULL AND application != ''"
+            " ORDER BY lower(application)")]
 
     @_changes_presence
     def set_nickname(self, participant_id: str, nickname: str | None) -> dict[str, Any]:

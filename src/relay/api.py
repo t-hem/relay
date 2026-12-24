@@ -85,6 +85,11 @@ class AckBody(BaseModel):
     note: str = ""
 
 
+class ProfileBody(BaseModel):
+    application: str | None = None
+    responsibilities: str | None = None
+
+
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
@@ -485,6 +490,14 @@ def create_app(
     @app.get("/ui/participants/{participant_id}/permissions")
     def ui_permissions(participant_id: str, channel: int | None = None) -> dict[str, Any]:
         return store.effective_permissions(participant_id, channel)
+
+    @app.put("/ui/participants/{participant_id}/profile")
+    def ui_set_profile(participant_id: str, body: ProfileBody) -> dict[str, Any]:
+        return store.set_profile(participant_id, body.application, body.responsibilities, actor=HUMAN_ID)
+
+    @app.get("/ui/applications")
+    def ui_applications() -> list[str]:
+        return store.applications()
 
     @app.get("/ui/groups")
     def ui_groups() -> list[dict[str, Any]]:

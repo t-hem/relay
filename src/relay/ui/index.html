@@ -210,7 +210,7 @@
   </div>
 </nav>
 <main>
-  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Edit assignment label</button><button class="rename" id="username" type="button" hidden>Username</button><button class="rename keep" id="keep" type="button" hidden>Keep active</button><span class="keepstate" id="keepState" hidden></span><button class="rename" id="retry" type="button" hidden>Retry</button><span class="info" id="info"></span></header>
+  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Edit assignment label</button><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button><button class="rename keep" id="keep" type="button" hidden>Keep active</button><span class="keepstate" id="keepState" hidden></span><button class="rename" id="retry" type="button" hidden>Retry</button><span class="info" id="info"></span></header>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
@@ -533,6 +533,7 @@ async function renderMain() {
   }
   $("rename").hidden = !headerPerson;
   $("username").hidden = !(headerPerson && headerPerson.kind === "agent");
+  $("application").hidden = $("responsibilities").hidden = !(headerPerson && headerPerson.kind !== "human");
   renderKeep(headerPerson);
   const canPost = !conv || (conv.kind === "channel" ? !conv.archived : conv.members.includes(state.me));
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
@@ -558,7 +559,8 @@ async function renderMain() {
 function describe(p) {
   if (!p) return "";
   const label = p.assignment_label ? `label: ${p.assignment_label_source}` : "";
-  return [p.status, p.username ? "@" + p.username : "", label, p.model, p.harness, p.harness_profile, p.host, p.lifetime, p.id]
+  const work = [p.application, p.responsibilities].filter(Boolean).join(": ");
+  return [p.status, p.username ? "@" + p.username : "", work, label, p.model || "model unknown", p.harness, p.harness_profile, p.host, p.lifetime, p.id]
     .filter(Boolean).join(" · ");
 }
 
@@ -570,7 +572,9 @@ function editInPlace(value, placeholder, save) {
   const title = $("title");
   const input = document.createElement("input");
   input.className = "title"; input.value = value || ""; input.placeholder = placeholder; input.title = placeholder;
-  title.replaceWith(input); input.id = "title"; $("rename").hidden = $("username").hidden = true; input.focus();
+  title.replaceWith(input); input.id = "title";
+  for (const b of ["rename", "username", "application", "responsibilities"]) $(b).hidden = true;
+  input.focus();
   let done = false;
   const finish = async (keep) => {
     if (done) return; done = true;
@@ -592,6 +596,18 @@ $("rename").addEventListener("click", () => {
   const inherited = who.inherited_label ? `"${who.inherited_label}" (${who.inherited_label_source})` : "no label";
   editInPlace(who.nickname, `Assignment label; empty restores ${inherited}`, (v) =>
     api(`/ui/participants/${who.id}`, { method: "PATCH", body: JSON.stringify({ nickname: v }) }));
+});
+
+// Application and Responsibilities: what the agent works on, set by Thomas.
+$("application").addEventListener("click", () => {
+  const who = headerPerson;
+  editInPlace(who.application, "Application (the project, e.g. Lumi); empty clears it", (v) =>
+    api(`/ui/participants/${who.id}/profile`, { method: "PUT", body: JSON.stringify({ application: v }) }));
+});
+$("responsibilities").addEventListener("click", () => {
+  const who = headerPerson;
+  editInPlace(who.responsibilities, "Responsibilities (its current scope); empty clears it", (v) =>
+    api(`/ui/participants/${who.id}/profile`, { method: "PUT", body: JSON.stringify({ responsibilities: v }) }));
 });
 
 // The username: normally the agent's own choice. A replaced one stays reserved to this agent.
