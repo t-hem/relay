@@ -30,12 +30,15 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "relay-client",
 ]
 
 [tool.pytest.ini_options]
 markers = ["markdown: checks the Markdown agent text"]
-testpaths = ["tests"]
+testpaths = ["tests", "clients/python/tests"]
+pythonpath = ["tests"]
 
 # Until harness-bridge is on PyPI: the checkout next to this one (~/harness-bridge).
 [tool.uv.sources]
 harness-bridge = { path = "../harness-bridge/clients/python", editable = true }
+relay-client = { path = "clients/python", editable = true }

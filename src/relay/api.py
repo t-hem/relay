@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agentview, catalog, config, procs, switchboard
+from . import agentview, catalog, config, external_api, procs, switchboard
 from .db import Database
 from .identity import IdentityError
 from .reqlog import LoggingTransport, LogMiddleware, RequestLog
@@ -208,12 +208,6 @@ class SwitchboardSessions(BaseModel):
     sessions: list[dict[str, Any]]
 
 
-class AppRegistration(BaseModel):
-    app_key: str
-    description: str
-    model: str = ""
-
-
 class Profile(BaseModel):
     description: str | None = None
     model: str | None = None
@@ -293,7 +287,8 @@ def create_app(
 
             tasks.append(asyncio.create_task(switchboard_titles()))
         try:
-            yield
+            async with mcp.running():
+                yield
         finally:
             for t in tasks:
                 t.cancel()
@@ -303,6 +298,7 @@ def create_app(
 
     app = FastAPI(title="Relay", lifespan=lifespan)
     app.state.store = store
+    mcp = external_api.install(app, store, reqlog)
 
     def token_owner(token: str | None) -> str | None:
         try:
@@ -443,10 +439,6 @@ def create_app(
     @app.post("/v1/switchboard/launches/{launch_id}")
     def switchboard_launch_result(launch_id: str, body: LaunchOutcome) -> dict[str, Any]:
         return store.launch_result(launch_id, body.ok, body.session_id, body.error)
-
-    @app.post("/v1/apps")
-    def register_app(body: AppRegistration) -> dict[str, Any]:
-        return store.register_app(body.app_key, body.description, body.model)
 
     @app.post("/v1/heartbeat")
     def heartbeat(me: Me) -> dict[str, Any]:

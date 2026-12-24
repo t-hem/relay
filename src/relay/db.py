@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS participants (
     harness       TEXT NOT NULL DEFAULT '',
     host          TEXT NOT NULL DEFAULT '',
     app_key       TEXT UNIQUE,          -- stable ID an app registers under
-    app_token     TEXT UNIQUE,          -- bearer token for app participants
+    app_token     TEXT UNIQUE,          -- SHA-256 of an external agent's token
     last_seen     REAL,                 -- NULL = offline
     archived_at   REAL,
     created_at    REAL NOT NULL
@@ -305,6 +305,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
     actor   TEXT,
     action  TEXT NOT NULL,
     detail  TEXT NOT NULL DEFAULT '{}'
+);
+
+-- A wake sent to an external agent (external.py), until its program confirms it.
+CREATE TABLE IF NOT EXISTS external_wakes (
+    id              TEXT PRIMARY KEY,
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    wake_ids        TEXT NOT NULL,      -- JSON lists
+    message_ids     TEXT NOT NULL,
+    text            TEXT NOT NULL,
+    created_at      REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS read_state (

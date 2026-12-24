@@ -70,14 +70,6 @@ def test_access_taken_away_after_a_mention_hides_it(store):
     assert len(store.get_unread(Caller(b))) == 1
 
 
-def test_apps_keep_their_abilities_through_the_app_role(store):
-    app = store.register_app("lumi", "Lumi")["participant"]["id"]
-    eff = store.effective_permissions(app)
-    assert eff["roles"] == ["app"] and eff["permissions"]["channel.post"]["allowed"]
-    store.set_participant_roles(app, [], actor=HUMAN_ID)
-    assert not store.effective_permissions(app)["permissions"]["channel.post"]["allowed"]
-
-
 def test_builtin_roles_cannot_be_deleted_and_custom_ones_clean_up(store):
     a = agent(store, 1)
     store.save_role("monitor", "Posts alerts", ["channel.post", "mention.group"], actor=HUMAN_ID)

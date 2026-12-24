@@ -175,17 +175,6 @@ def test_who_is_online_and_profile(store):
     assert (online[a]["description"], online[a]["model"]) == ("Investigate TTS failures", "GLM 5.3")
 
 
-def test_app_registration_is_stable(store):
-    first = store.register_app("lumi", "Lumi", "Qwen")
-    again = store.register_app("lumi", "Lumi", "Qwen 2")
-    assert first["participant"]["id"] == again["participant"]["id"]
-    assert first["token"] == again["token"]
-    c = store.authenticate(first["token"])
-    store.heartbeat(c)
-    assert store.get_participant(c.participant_id)["status"] == "online"
-    assert store.get_participant(c.participant_id)["lifetime"] == "permanent"
-
-
 def test_ambiguous_match_refuses_to_bind(store):
     # Two shims under the same parent process: a hook from that parent must not guess.
     a = shim(store, [100])
@@ -658,3 +647,15 @@ def test_a_handed_over_wake_is_waiting_before_it_is_unconfirmed(store):
     assert shown() == "delivered"
     store.record_delivery("claude-code", "sb", [wid], None, "uncertain", "timeout: no answer")
     assert shown() == "uncertain"  # a reported problem shows at once
+
+
+def test_a_reply_leaves_dms_that_came_meanwhile_unread(store):
+    _, a, _, b = two_agents(store)
+    first = store.send_dm(Caller(a), b, "one")["message"]["id"]
+    assert [m["body"] for m in store.get_unread(Caller(b))] == ["one"]
+    store.send_dm(Caller(a), b, "two")
+    store.send_dm(Caller(b), a, "answer to one", reply_to=first)
+    assert [m["body"] for m in store.get_unread(Caller(b))] == ["two"]
+    store.send_dm(Caller(a), b, "three")
+    assert store.history(Caller(b), a)[-1]["body"] == "three"  # reading the conversation counts as well
+    assert store.get_unread(Caller(b)) == []

@@ -874,6 +874,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "relay-client" },
 ]
 
 [package.metadata]
@@ -887,7 +888,25 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+dev = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "relay-client", editable = "clients/python" },
+]
+
+[[package]]
+name = "relay-client"
+version = "0.1.0"
+source = { editable = "clients/python" }
+dependencies = [
+    { name = "httpx" },
+    { name = "websockets" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "websockets", specifier = ">=14" },
+]
 
 [[package]]
 name = "rpds-py"

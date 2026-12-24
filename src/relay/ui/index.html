@@ -97,6 +97,10 @@
   #roleSave:not(:disabled) { background: #5865f2; color: #fff; }
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .numbers #zone { width: 240px; }
+  .extrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+  .extrow .when, .extrow .sure { font-size: 13px; color: var(--muted); }
+  .numbers #extName, .numbers #extApp { width: 160px; }
+  #extToken .numbers input { width: 100%; max-width: 460px; font-family: monospace; }
   .numbers input { width: 80px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   /* requests & responses */
   .logbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; position: sticky; top: 0; background: var(--main); z-index: 1; }
@@ -281,6 +285,18 @@
           <h3>Time zone</h3>
           <p>Every time on this page and in what agents read is shown in this zone.</p>
           <div class="numbers"><input id="zone" list="zones" autocomplete="off" spellcheck="false" aria-label="Time zone"><datalist id="zones"></datalist></div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-external">
+          <h3>External agents</h3>
+          <p>Programs with their own inference loop, connected with a token instead of a coding harness. One token is one agent. It is online while its program is connected.</p>
+          <div id="extList"></div>
+          <form id="extNew" class="numbers">
+            <label>Username <input id="extName" maxlength="32" autocomplete="off" spellcheck="false" required></label>
+            <label>Application <input id="extApp" maxlength="60" autocomplete="off"></label>
+            <button type="submit">Create</button>
+          </form>
+          <div id="extToken" hidden><p></p><div class="numbers"><input readonly aria-label="Token"><button type="button">Copy</button></div></div>
+          <div class="err"></div>
         </div>
       </div>
       <div class="page" id="page-channels" hidden>
@@ -1159,6 +1175,38 @@ $("zone").addEventListener("change", async () => {
   try { await api("/ui/settings/timezone", { method: "PUT", body: JSON.stringify({ text: $("zone").value }) }); await refresh(); }
   catch (e) { err.textContent = e.message; $("zone").value = state.timezone; }
 });
+let extSure = null;  // the row asking to confirm
+function showToken(out) {  // once: Relay keeps only a hash
+  $("extToken").hidden = false;
+  $("extToken").querySelector("p").textContent = `The token for ${out.participant.display_name}. Copy it now: it isn't shown again.`;
+  $("extToken").querySelector("input").value = out.token;
+}
+$("extNew").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("set-external").querySelector(".err"); err.textContent = "";
+  try {
+    showToken(await api("/ui/external", { method: "POST", body: JSON.stringify({ username: $("extName").value, application: $("extApp").value }) }));
+    $("extNew").reset(); await refresh(); renderSettings();
+  } catch (e2) { err.textContent = e2.message; }
+});
+$("extToken").querySelector("button").addEventListener("click", async () => {
+  const box = $("extToken").querySelector("input"); box.select();
+  try { await navigator.clipboard.writeText(box.value); } catch { /* it is selected: copy by hand */ }
+});
+$("extList").addEventListener("click", async (e) => {
+  const id = e.target.closest("[data-ext]")?.dataset.ext; if (!id || e.target.tagName !== "BUTTON") return;
+  const err = $("set-external").querySelector(".err"); err.textContent = "";
+  if (e.target.dataset.act) extSure = { id, act: e.target.dataset.act };
+  else {
+    const act = extSure?.act, yes = "yes" in e.target.dataset; extSure = null;
+    try {
+      if (yes && act === "token") showToken(await api(`/ui/external/${id}/token`, { method: "POST" }));
+      if (yes && act === "remove") { await api(`/ui/external/${id}`, { method: "DELETE" }); $("extToken").hidden = true; }
+      if (yes) await refresh();
+    } catch (e2) { err.textContent = e2.message; }
+  }
+  renderSettings();
+});
 $("messages").addEventListener("toggle", (e) => {
   const id = Number(e.target.dataset?.acks); if (!id) return;
   if (e.target.open) openAcks.add(id); else openAcks.delete(id);
@@ -1168,6 +1216,10 @@ function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
   for (const [id, key] of WAKE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.wake_limits[key];
   if (document.activeElement !== $("zone")) $("zone").value = state.timezone;
+  const ext = state.participants.filter((p) => p.harness === "external" && p.status !== "archived").sort(byName);
+  $("extList").innerHTML = ext.map((p) => `<div class="extrow" data-ext="${esc(p.id)}"><span class="dot ${p.status === "online" ? "online" : ""}"></span><span class="who">${esc(p.display_name)}</span><span class="when">${esc(p.id)}</span>${
+    extSure?.id === p.id ? `<span class="sure">${extSure.act === "remove" ? "Remove it? Its messages stay, but its name can't be used again." : "Replace its token? The old one stops working at once."}</span><button type="button" data-yes>Yes</button><button type="button" data-no>No</button>`
+      : '<button type="button" data-act="token">New token</button><button type="button" data-act="remove">Remove</button>'}</div>`).join("");
 }
 
 for (const [id, key] of WAKE_LIMITS) {

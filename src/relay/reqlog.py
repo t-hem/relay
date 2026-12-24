@@ -28,7 +28,7 @@ KEEP_OTHER = 7 * 86400.0
 PRUNE_EVERY = 500  # entries between prunes
 SECRET_KEY = re.compile(r"token|secret|password|passwd|authorization|api[_-]?key|cookie", re.IGNORECASE)
 # Requests that are not logged at all: the web UI reading its own state, and this log.
-SKIP = re.compile(r"^/(ui/(state|events|conversations/\d+/messages|log)|$|favicon)")
+SKIP = re.compile(r"^/(ui/(state|events|conversations/\d+/messages|log)|$|favicon|mcp$)")  # an MCP call shows as the /v1 request it makes
 POLL_PATHS = {"/v1/heartbeat", "/v1/sessions/turn", "/v1/sessions/heartbeat", "/v1/sessions/wait", "/v1/sessions/inbox",
               "/v1/switchboard/sessions", "/sessions"}
 

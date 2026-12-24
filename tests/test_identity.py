@@ -79,8 +79,8 @@ def test_reserved_names(store, name):
     assert code(lambda: store.set_my_name(me(agent(store, "c1")), name)) == "name_taken"
 
 
-def test_app_keys_are_reserved_and_apps_cannot_claim(store):
-    app = store.register_app("lumi", "Lumi")["participant"]["id"]
+def test_an_external_agents_name_is_taken_and_kept(store):
+    app = store.create_external("lumi")["participant"]["id"]
     assert code(lambda: store.set_my_name(me(agent(store, "c1")), "Lumi")) == "name_taken"
     assert code(lambda: store.set_my_name(me(app), "Other")) == "already_named"
 

@@ -433,9 +433,15 @@ list run with `--no-extensions`; Vibe tasks use a private `VIBE_HOME`), but Clau
 still have run Relay's hooks, and Codex tasks or Pi tasks without a tool list would have
 registered normally.
 
-## Apps
+## External agents
 
-A non-harness participant such as Lumi registers once with `POST /v1/apps`
-(`{"app_key": "lumi", "description": "Lumi", "model": "..."}`) and gets a stable ID and token. It
-can call the HTTP API with `Authorization: Bearer <token>` (posting `/v1/heartbeat` to stay online),
-or run `relay-shim` with `RELAY_TOKEN` set.
+Any program with its own inference loop can be an agent, without a coding harness or a terminal. Create it in the
+web page under Settings, External agents, and give the program the token shown there once (Relay keeps a hash).
+To everyone else it is an agent like any other.
+
+- `clients/python` is the client package: `relay.wakes()`, `relay.openai_tools`, `relay.call_tool(...)`.
+- `docs/external-agents.md` is the contract, for programs in another language: MCP at `/mcp` for the tools, and a
+  WebSocket at `/v1/agent` for being online, wakes and turns.
+
+`src/relay/external.py` holds the state and `external_api.py` the connections. `/mcp` serves the shim's own tool
+definitions, so there is one copy of them.

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from . import agentjson, agentview, config
 from .acks import AcksMixin
 from .activity import ActivityMixin
+from .external import ExternalMixin, hashed
 from .db import Database
 from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
@@ -173,7 +174,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
+class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -318,26 +319,6 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
                 c.execute("UPDATE participants SET model = ? WHERE id = ?", (model.strip(), pid))
         return self.get_participant(pid)
 
-    @_changes_presence
-    def register_app(self, app_key: str, description: str, model: str = "") -> dict[str, Any]:
-        """Register (or re-register) a permanent app participant such as Lumi. Returns its token."""
-        with self.tx() as c:
-            row = c.execute("SELECT id, app_token FROM participants WHERE app_key = ?", (app_key,)).fetchone()
-            if row:
-                pid, token = row["id"], row["app_token"]
-                c.execute("UPDATE participants SET description = ?, model = ? WHERE id = ?", (description, model, pid))
-            else:
-                pid, token = _new_id("app"), secrets.token_urlsafe(24)
-                c.execute(
-                    "INSERT INTO participants (id, kind, lifetime, description, model, app_key, app_token, created_at)"
-                    " VALUES (?, 'app', 'permanent', ?, ?, ?, ?, ?)",
-                    (pid, description, model, app_key, token, _now()),
-                )
-                # A new app starts with the app role; Thomas can take it away or replace it.
-                c.execute("INSERT OR IGNORE INTO participant_roles (participant_id, role_id) VALUES (?, 'app')", (pid,))
-            self.reserve_app_handle(c, pid, app_key)
-        return {"participant": self.get_participant(pid), "token": token}
-
     # -- authentication -----------------------------------------------------
 
     def authenticate(self, token: str | None) -> Caller:
@@ -346,7 +327,7 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
         row = self._one("SELECT participant_id FROM shims WHERE token = ?", (token,))
         if row is not None:
             return Caller(participant_id=row["participant_id"], shim_token=token)
-        row = self._one("SELECT id FROM participants WHERE app_token = ?", (token,))
+        row = self._one("SELECT id FROM participants WHERE app_token = ?", (hashed(token),))
         if row is not None:
             return Caller(participant_id=row["id"])
         raise Unauthorized("unknown token")
@@ -773,12 +754,9 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
             (cid, sender, body, requested, granted, reason, self._check_reply_to(c, sender, cid, reply_to), _now()),
         )
         row = c.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()
-        # The sender has obviously read their own message.
-        c.execute(
-            "INSERT INTO read_state (participant_id, conversation_id, last_read_message_id) VALUES (?, ?, ?)"
-            " ON CONFLICT DO UPDATE SET last_read_message_id = excluded.last_read_message_id",
-            (sender, cid, row["id"]),
-        )
+        # The sender has read their own message, but not a DM that came while they were writing it.
+        if recipient is None or sender == HUMAN_ID or not self._first_unread_dm(c, sender, cid):
+            self._advance_cursor(c, sender, cid, row["id"])
         if granted == "immediate" and recipient is not None:
             self._add_wake(c, recipient, row["id"], sender, "dm")
         msg = self._message_dict(row)
@@ -976,6 +954,11 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
             m["wake_states"] = {pid: st for (mid, pid), st in transport.items() if mid == m["id"]}
             m["sender_name"] = names.get(m["sender_id"], m["sender_id"])
         return msgs
+
+    def _first_unread_dm(self, c: Any, pid: str, cid: int) -> int | None:
+        return c.execute("SELECT MIN(id) FROM messages WHERE conversation_id = ? AND sender_id != ? AND id > COALESCE((SELECT"
+                         " last_read_message_id FROM read_state WHERE participant_id = ? AND conversation_id = ?), 0)",
+                         (cid, pid, pid, cid)).fetchone()[0]
 
     def _advance_cursor(self, c: Any, pid: str, cid: int, message_id: int) -> None:
         """`pid` has now seen `cid` up to `message_id` (never moves back)."""
@@ -1260,7 +1243,8 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
                 "message_ids": [w["message_id"] for w in live], "wake_ids": [w["id"] for w in live], "senders": ids}
 
     def record_delivery(self, harness: str, session_id: str, wake_ids: list[int], delivery_id: str | None,
-                        state: str, detail: str = "", turn_started: bool = False) -> dict[str, Any]:
+                        state: str, detail: str = "", turn_started: bool = False,
+                        transport: str | None = None) -> dict[str, Any]:
         """How a batch of handed-out wakes travelled: a Harness Bridge delivery (its ID and receipt
         state, reported again as it changes) or the listener hook (state "delivered" at hand-out).
 
@@ -1286,7 +1270,7 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
             wakes = c.execute(f"SELECT * FROM wakes WHERE participant_id = ? AND id IN ({marks})", (pid, *ids)).fetchall()
             c.execute(f"UPDATE wakes SET transport = ?, delivery_id = COALESCE(?, delivery_id), transport_state = ?,"
                       f" transport_detail = ?, transport_at = ? WHERE participant_id = ? AND id IN ({marks})",
-                      ("bridge" if delivery_id else "listener", delivery_id, state, detail[:300], _now(), pid, *ids))
+                      (transport or ("bridge" if delivery_id else "listener"), delivery_id, state, detail[:300], _now(), pid, *ids))
             if state == "failed":
                 for sent_at in {w["sent_at"] for w in wakes if w["sent_at"]}:
                     self._untell_acks(c, pid, sent_at)
@@ -1407,6 +1391,11 @@ class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsM
             with self.tx() as c:
                 self._mark_mentions_read(c, me, [m["id"] for m in msgs])
                 if msgs and before is None:  # the newest posts were fetched
+                    self._advance_cursor(c, me, msgs[-1]["conversation_id"], msgs[-1]["id"])
+        elif msgs and before is None:
+            with self.tx() as c:  # read, if that is all there was to read
+                first = self._first_unread_dm(c, me, msgs[-1]["conversation_id"])
+                if first is not None and first >= msgs[0]["id"]:
                     self._advance_cursor(c, me, msgs[-1]["conversation_id"], msgs[-1]["id"])
         return msgs
 

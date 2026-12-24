@@ -53,9 +53,7 @@ def test_web_ui_routes():
         assert http.post("/ui/channels/general/messages", json={"body": "hi agents"}).status_code == 200
         msgs = http.get(f"/ui/conversations/{general['id']}/messages").json()
         assert msgs[0]["sender_id"] == "thomas" and msgs[0]["body"] == "hi agents"
-        agent = http.post(
-            "/v1/apps", json={"app_key": "lumi", "description": "Lumi"}
-        ).json()["participant"]["id"]
+        agent = http.post("/ui/external", json={"username": "lumi"}).json()["participant"]["id"]
         r = http.post("/ui/dms", json={"recipient_id": agent, "body": "hello Lumi"})
         assert r.status_code == 200
 
