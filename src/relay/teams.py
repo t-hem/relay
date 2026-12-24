@@ -22,6 +22,7 @@ from .identity import one_line
 
 MODES = ("existing", "random", "new")
 LAUNCH_STALE = 300  # a launch with no session after this long is reported failed
+BRIEF_WAIT = 60     # a new teammate's brief waits this long for its wake listener, then goes to its inbox
 
 
 class TeamsMixin:
@@ -229,11 +230,12 @@ class TeamsMixin:
         return lid
 
     def _send_brief(self, c: Any, lead: str, member: str, brief: str) -> None:
-        """The assignment, as a DM from the lead: it waits in the inbox until read."""
+        """The assignment, as an immediate DM from the lead: it wakes an idle teammate where its
+        harness can be woken, else waits in its inbox."""
         if not brief:
             return
         cid = self._dm(c, lead, member, create=True)
-        msg = self._insert_message(c, cid, lead, brief, "normal", recipient=member)
+        msg = self._insert_message(c, cid, lead, brief, "immediate", recipient=member)  # queues the wake
         self._pending_emits = getattr(self, "_pending_emits", []) + [msg]
 
     def _launch_dict(self, c: Any, r: Any) -> dict[str, Any]:
@@ -298,15 +300,21 @@ class TeamsMixin:
                             c.execute("UPDATE participants SET application = ? WHERE id = ?", (r["application"], p["id"]))
                     c.execute("UPDATE team_launches SET state = 'started', member_id = ?, updated_at = ? WHERE id = ?",
                               (p["id"], now, r["id"]))
-                    briefs.append((r["lead_id"], p["id"], r["brief"]))
                 elif r["sb_session_id"] and r["sb_session_id"] not in running and now - r["updated_at"] > 30:
                     c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",
                               ("the session exited before it reached Relay", now, r["id"]))
                 elif now - r["updated_at"] > LAUNCH_STALE:
                     c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",
                               ("no Relay identity appeared within 5 minutes; check that terminal", now, r["id"]))
-            for lead, member, brief in briefs:
-                self._send_brief(c, lead, member, brief)
+            # Briefs of started teammates: sent once the session listens for immediate delivery
+            # (an idle interactive session only starts on a wake), or after BRIEF_WAIT anyway.
+            for r in c.execute("SELECT l.*, p.wake_listener_at FROM team_launches l JOIN participants p"
+                               " ON p.id = l.member_id WHERE l.host = ? AND l.state = 'started' AND l.brief != ''",
+                               (host,)).fetchall():
+                if r["wake_listener_at"] or now - r["updated_at"] > BRIEF_WAIT:
+                    self._send_brief(c, r["lead_id"], r["member_id"], r["brief"])
+                    c.execute("UPDATE team_launches SET brief = '' WHERE id = ?", (r["id"],))
+                    briefs.append(r["id"])
             # Stops: confirmed once the session is no longer running.
             for m in c.execute("SELECT tm.* FROM team_members tm JOIN participants p ON p.id = tm.member_id"
                                " WHERE tm.state = 'stopping' AND p.host = ?", (host,)).fetchall():

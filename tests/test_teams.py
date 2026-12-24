@@ -50,7 +50,13 @@ def test_hiring_needs_an_approved_profile_and_correlates_the_new_session(store):
     assert (status["state"], status["member_id"]) == ("started", hired)
     roster = store.list_teammates(lead)
     assert [(m["member_id"], m["availability"], m["application"]) for m in roster] == [(hired, "live", "Lumi")]
-    assert [m["body"] for m in store.get_unread(Caller(hired))] == ["Review T1"]  # the brief, from the lead
+    # The brief waits until the new session listens for wakes, then wakes it.
+    assert store.get_unread(Caller(hired)) == []
+    with store.tx() as c:
+        c.execute("UPDATE participants SET wake_listener_at = ? WHERE id = ?", (__import__("time").time(), hired))
+    store.team_requests(HOST, [{"id": "sb-new", "status": "running"}])
+    brief = store.get_unread(Caller(hired))
+    assert [(m["body"], m["granted_delivery"]) for m in brief] == [("Review T1", "immediate")]
 
 
 def test_existing_live_teammate_is_reused_and_an_offline_one_resumed(store):
