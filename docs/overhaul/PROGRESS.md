@@ -43,6 +43,17 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Relay's own listeners retired (Claude asyncRewake, Pi, Switchboard for Codex/Vibe);
+  relay-bridge delivers every wake. The other hooks stand down when `HARNESS_BRIDGE_SOCKET` is set,
+  and stay as the fallback without a binding, where SessionStart is what binds the MCP shim.
+  Codex and Vibe keep the notice hook until their adapters can inject context. Claude plugin
+  0.2.0 installed in both configs on all three hosts; sessions pick it up when they restart, and
+  until then may still have an old listener running (harmless: each wake is handed out once).
+  Pitfall: dropping `--listen` from relay-hook made argparse exit 2, which an asyncRewake hook
+  treats as a wake, so running Claude sessions on tom-ai-machine were woken with a usage error;
+  the old flags now exit 0. Checked: a bridged Pi teammate bound and got its brief through the
+  Bridge; pending_dm passes on Haiku and Pi without a binding. Not checked live: a Claude session
+  restarted onto 0.2.0, and Codex and Vibe in notice-only mode (unit test only).
 - 2026-12-23: Every DM wakes (Tom: no two kinds of DM): `send_dm` lost `delivery`, the
   `dm.immediate` permission is gone (migration deletes its grants), and a DM that can't wake
   waits in the inbox with the reason. Relay's restore loop and Keep active are removed (server,
