@@ -72,6 +72,7 @@ class SessionLink:
             "parent_session_id": parent, "tools_revision": config.TOOLS_REVISION,
             "delivery_modes": ["immediate"] if "deliver" in caps else [],
             "wake_problem": "" if "deliver" in caps else "adapter unverified",
+            "turn": snap.get("turn"),
         })
         await self._notice(start=True)
         if "deliver" in caps and (self._wake_task is None or self._wake_task.done()):
@@ -152,7 +153,8 @@ class SessionLink:
         if conv and conv != self.conversation:
             await self._start(conv, "resume", snap)
         else:
-            await self._model(snap.get("model"))  # it may have changed in the gap
+            await self._model(snap.get("model"))  # these may have changed in the gap
+            await self._turn("start" if snap.get("turn") == "busy" else "end")
 
     async def _events(self) -> None:
         assert self.binding is not None

@@ -45,6 +45,7 @@ class SessionStart(BaseModel):
     delivery_modes: list[str] = []
     tools_revision: int = 0  # 0: a hook from before agent identities
     wake_problem: str | None = None  # relay-bridge: why this harness can't take wakes, "" if it can
+    turn: str | None = None  # relay-bridge: "busy" or "idle"; a hook doesn't know
 
 
 class SessionRef(BaseModel):

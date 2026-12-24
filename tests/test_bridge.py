@@ -26,6 +26,7 @@ class FakeBinding:
     def __init__(self, path, conversation="conv-1", caps=("deliver", "injectContext", "injectContext.nextAction")):
         self.path, self.conversation, self.caps = path, conversation, list(caps)
         self.seq = 0
+        self.turn = "idle"
         self.writers = []
         self.injected = []
         self.delivered = []
@@ -52,7 +53,7 @@ class FakeBinding:
                           "session": SESSION, "capabilities": self.caps}
             elif op == "snapshot":
                 result = {"seq": self.seq, "conversationId": self.conversation, "title": None, "model": "opus",
-                          "profile": None, "cwd": "/work/repo", "ready": True, "turn": "idle", "attention": []}
+                          "profile": None, "cwd": "/work/repo", "ready": True, "turn": self.turn, "attention": []}
             elif op == "subscribe":
                 result = {"seq": self.seq, "gap": False}
             elif op == "injectContext":
@@ -303,3 +304,33 @@ async def test_a_notice_the_binding_did_not_take_is_shown_later(store, monkeypat
     link.conversation, answers[:] = "c2", [{"context": None}]
     await link._notice()
     assert shown == ["1 unread"] and link._unshown is None
+
+
+@pytest.mark.parametrize("turn", ["busy", "idle"])
+async def test_wakes_are_held_from_the_first_turn_after_connecting(store, tmp_path, turn):
+    """Nothing has ended a turn yet: it was under way at the connection (busy), or is the first since (idle)."""
+    binding = FakeBinding(str(tmp_path / "s8.sock"))
+    binding.turn = turn
+    await binding.start()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(store, sweep_interval=0, switchboard_url=None)),
+                                 base_url="http://relay") as http:
+        link = bridge.SessionLink({"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                                   "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}, http, "testhost")
+        task = asyncio.ensure_future(link.run())
+        await until(lambda: binding.injected)
+        pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
+        if turn == "idle":
+            binding.event("turn.started")
+        await until(lambda: store.get_participant(pid) and store._one("SELECT turn_busy_at FROM participants WHERE id = ?", (pid,))[0])
+        sender = store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")["participant_id"]
+        store.register_shim("claude-code", "testhost", [9])
+        for text in ("one", "two"):
+            store.send_dm(Caller(sender), pid, text)
+        await asyncio.sleep(1)
+        assert binding.delivered == []
+        binding.event("turn.completed")
+        await until(lambda: binding.delivered, timeout=8)
+        await asyncio.sleep(0.3)
+        assert len(binding.delivered) == 1  # both in one wake
+        task.cancel()
+    binding.server.close()

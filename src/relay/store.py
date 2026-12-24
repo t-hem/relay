@@ -446,6 +446,7 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
         delivery_modes: list[str] | None = None,
         tools_revision: int = 0,
         wake_problem: str | None = None,
+        turn: str | None = None,
     ) -> dict[str, Any]:
         """Handle a harness session-start hook.
 
@@ -487,8 +488,10 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
             modes = ",".join(m for m in (delivery_modes or []) if m == "immediate")
             c.execute(
                 "UPDATE participants SET harness_profile = ?, delivery_modes = ?, tools_revision = ?,"
-                " turn_busy_at = NULL, turn_events = 0 WHERE id = ?",
-                (profile, modes, tools_revision, pid),
+                " turn_busy_at = ?, turn_events = ? WHERE id = ?",
+                # Without `turn`, whether turns are reported shows only once one ends. relay-bridge says it at
+                # once, also when it reconnects in the middle of a turn, so that wakes are held from the start.
+                (profile, modes, tools_revision, now if turn == "busy" else None, int(turn is not None), pid),
             )
             if wake_problem is not None:  # only relay-bridge knows; a hook's report leaves it alone
                 c.execute("UPDATE participants SET wake_problem = ? WHERE id = ?", (wake_problem[:60], pid))
