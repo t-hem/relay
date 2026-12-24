@@ -12,6 +12,7 @@ See docs/overhaul/PROGRESS.md, "Design: Relay on the Bridge".
 from __future__ import annotations
 
 import argparse
+import os
 import asyncio
 import hashlib
 import logging
@@ -55,6 +56,7 @@ class SessionLink:
 
     async def _start(self, conversation: str, source: str, snap: dict[str, Any], parent: str | None = None) -> None:
         self.conversation = conversation
+        log.info("session %s: conversation %s (%s)", self.record.get("session", {}).get("id"), conversation, source)
         caps = self.binding.capabilities if self.binding else frozenset()
         await self._post("/v1/sessions/start", {
             "harness": self.harness, "host": self.host, "session_id": conversation, "source": source,
@@ -88,6 +90,7 @@ class SessionLink:
                                                        "turn": turn, "start": start})
         if said.get("context"):
             await self.binding.inject_context("relay.inbox", said["context"], self.scope)
+            log.debug("notice for %s (%s): %s", self.conversation, self.scope, said["context"][:120])
 
     # -- the binding ----------------------------------------------------------------------------
 
@@ -99,6 +102,8 @@ class SessionLink:
             self.scope = ("nextAction" if "injectContext.nextAction" in caps
                           else "nextTurn" if "injectContext" in caps else None)
             await self._attach(first=True)
+            log.info("linked %s (%s, notices: %s, conversation: %s)", self.record.get("session", {}).get("id"),
+                     self.record.get("adapterId"), self.scope or "none", self.conversation or "not yet")
             notices = asyncio.ensure_future(self._notices())
             try:
                 await self._events()
@@ -108,6 +113,7 @@ class SessionLink:
             if self._wake_task:
                 self._wake_task.cancel()
             await self.binding.close()
+            log.info("unlinked %s", self.record.get("session", {}).get("id"))
 
     async def _attach(self, first: bool) -> None:
         assert self.binding is not None
@@ -240,5 +246,5 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Link this host's Harness Bridge sessions to Relay")
     ap.add_argument("--url", default=None, help="Relay server URL (default: the configured one)")
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.basicConfig(level=logging.DEBUG if os.environ.get("RELAY_DEBUG") else logging.INFO, format="%(asctime)s %(name)s %(message)s")
     asyncio.run(run(args.url or config.service_url()))

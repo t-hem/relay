@@ -43,6 +43,20 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 2c end-to-end check (throwaway Relay on 7796, relay-bridge, Haiku via
+  `claude --plugin-dir <generated harness-bridge plugin>`, interactive in a private tmux server;
+  Relay's own plugin switched off for the session with `--setting-sources project,local`, so the
+  Bridge was the only path). Works: relay-bridge links the binding, reports the conversation at the
+  first prompt (the adapter has no conversationId until then; Relay's own SessionStart hook covers
+  startup today), Relay creates the agent from the Bridge's start report, the unread notice reaches
+  the model mid-turn through injectContext nextAction, and an immediate DM to an idle session wakes
+  it within a second through Bridge deliver, with the receipt recorded as `bridge | delivered`.
+  Found two adapter issues, reported to switchboard-dev (message 53): `claude -p` hangs because
+  print mode waits for the asyncRewake listener (Relay's listener exits in print mode), and socket
+  paths over 108 bytes are silently truncated. relay-bridge now logs link, unlink and conversation,
+  plus notices with RELAY_DEBUG=1. Remaining for 2c: relay-shim via HARNESS_BRIDGE_SOCKET/whoami,
+  then retiring Relay's own hooks per harness (only after the plugin is installed for real, with
+  Tom's OK).
 - 2026-12-23: Step 9: `src/relay/teams.py`. Durable roster (`team_members`: lead, profile,
   state active/stopping/stopped, retired) separate from sessions; availability computed (live,
   starting, offline = resumable via the Keep-active resume target, stopping, stopped, missing,
