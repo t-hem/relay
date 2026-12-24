@@ -31,6 +31,12 @@ agent sent and its final text.
 
 ## Results
 
+### Wake results and availability (2026-12-24)
+
+`text4`: `send_dm` says what became of the wake, and the agents table says who can be woken. The four
+scenarios this touches (`overlap`, `dm_question`, `dm_unrelated`, `relevant_chatter`), 4 runs each on
+all five setups: 79 of 80 passed. The miss is Haiku not reading a waiting DM once (`dm_unrelated`).
+
 ### Response format (2026-12-24)
 
 `text1`: Thomas's revised descriptions, new wake text, results as JSON. `text2`: the same with one

@@ -28,7 +28,7 @@ is live on tom-ai-machine.
 | C | Baseline: all scenarios on Claude Code (Haiku, Opus), Codex, Pi and Vibe, label `text1-*`; summarise with `evals/summary.py` | done |
 | D | One response format: identity, Relay context, tool result, what to do next. Full context with results, wakes and session starts (about 500 tokens on the live data); identity only with errors and mid-turn notices. Message bodies are quoted, so they can't pass for Relay's own text | done |
 | E | Same suite on the new format (label `text2-*`), compared with C | done, see evals/README.md |
-| F | Deploy to the three machines: merge `agent-text`, restart relay.service (heads-up in #general first), pull on the other two and restart relay-bridge. Running sessions keep the old layout (JSON) until they restart | waiting for Thomas |
+| F | Deploy to the three machines: merge `agent-text`, restart relay.service (heads-up in #general first), pull on the other two and restart relay-bridge. Running sessions keep the old layout (JSON) until they restart | done 2026-12-24, with wake results, wake availability, adjustable limits and pin examples added first |
 
 Writing rule (Thomas): markup stays markup and prose stays prose. A colon may introduce text
 (`Error: ...`) or separate a field from its value (`Host: ...`); no chains of colons in a sentence.
