@@ -26,7 +26,7 @@ Status: `todo`, `doing`, `done`.
 | 1c | Improved server instructions and tool descriptions; rerun scenarios and record the difference | done |
 | 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | done (rc.1) |
 | 2b | Bridge Python client (Wren) | done |
-| 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | doing (design below; adapters pending on switchboard-dev) |
+| 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | done (deployed 2026-12-23); Codex and Vibe keep their hooks until their adapters can inject context |
 | 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (deployed 2026-12-23) |
 | 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (deployed 2026-12-23) |
 | 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (deployed 2026-12-23) |
@@ -43,6 +43,10 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Full evals rerun after the hook changes (evals/README.md): Haiku and Pi pass
+  everything, Vibe missed board once, Codex repeats its known misses. relay-bridge no longer reuses
+  connections as the server closes them, and keeps a notice until the binding takes it. Live:
+  wakes reach restarted Claude sessions and Codex through the Bridge only. Vibe's wake is untested.
 - 2026-12-23: Vibe's Relay tools could stay unbound ("binding: pending"), found by Tom. Vibe starts
   its MCP server when first needed, but the pending binding was swept 45 s after the session
   started unless a shim was already live; it now lasts while the conversation is open. Also,

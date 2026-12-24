@@ -114,3 +114,18 @@ the Claude runner), so it needs no sandbox and its keyring keeps working. A thro
 | identity | 2 | 1, 1 of 1 |
 
 The live Relay got nothing from these runs. Cost isn't read from Vibe's export yet (shows $0).
+
+### After retiring Relay's listeners, 2026-12-23
+
+All six scenarios, twice per harness (`hooks-retired-*`). Runs passing every check:
+
+| Harness (model) | Passed | Misses |
+| --- | --- | --- |
+| Claude Code (Haiku) | 12 of 12 | |
+| Pi (DeepSeek v4.1 flash) | 12 of 12 | |
+| Vibe (GLM 5.3) | 11 of 12 | board, once: asked in #general without looking at the board, so never asked the task's owner |
+| Codex (gpt-6 luna) | 8 of 12 | pending_dm, twice: answered marlo, then waited instead of editing; chatter, twice: posted a pleasantry in #general |
+
+Codex's misses are the ones seen in step 10. Vibe's is new (board passed twice there); one run in
+two says little about how often it happens. These sessions have no Bridge binding, so the runs
+cover the fallback hooks and the wording, not relay-bridge.
