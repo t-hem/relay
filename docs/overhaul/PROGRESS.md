@@ -27,22 +27,31 @@ Status: `todo`, `doing`, `done`.
 | 2a | Harness Bridge contract v1.0.0 agreed with switchboard-dev | done (rc.1) |
 | 2b | Bridge Python client (Wren) | done |
 | 2c | Relay's hooks and Pi extension routed through the Bridge one capability at a time | doing (design below; adapters pending on switchboard-dev) |
-| 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (not deployed) |
-| 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (not deployed) |
-| 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (not deployed) |
-| 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (not deployed) |
-| 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (not deployed) |
-| 5 | Activity board (tasks) with revisions and resource overlap | done (not deployed) |
-| 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (not deployed) |
-| 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (not deployed) |
+| 3a | Stable channel IDs; channel create, rename, topic, archive; per-channel settings (general's lists move here) | done (deployed 2026-12-23) |
+| 3b | Permissions: keys, roles, channel overrides, evaluation order, enforcement on every path; Roles UI | done (deployed 2026-12-23) |
+| 3c | Mention groups, `@here`, quoted/fenced mentions ignored, one recipient record per message | done (deployed 2026-12-23) |
+| 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (deployed 2026-12-23) |
+| 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (deployed 2026-12-23) |
+| 5 | Activity board (tasks) with revisions and resource overlap | done (deployed 2026-12-23) |
+| 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
+| 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
-| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (not deployed; not tried against a real Switchboard yet) |
+| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
 | 10 | Prompt-quality runs across harnesses and models | doing (Claude Code and Pi done; Codex and Vibe blocked, see log) |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Deployed everything up to b1578bd (Tom's OK). Live DB backed up to
+  ~/.local/share/relay/backups/relay-20261223-185512-pre-overhaul.db; migrations rehearsed on a copy
+  first. Server: `uv tool install -e ~/relay --reinstall` (new harness-bridge dependency, new
+  `relay-bridge` command), relay.service restarted after a heads-up in #general. tom-llm-machine:
+  harness-bridge cloned next to relay, pull, uv tool reinstall, relay-switchboard-sync restarted.
+  Laptop: same, but its Relay lives in a pip venv (~/.local/share/relay-venv), so the harness-bridge
+  client is pip-installed editable first (pip ignores uv sources) and it clones over HTTPS. All
+  three hosts report inventories; no 5xx. relay-bridge is installed but not running anywhere (no
+  Bridge plugin installed yet).
 - 2026-12-23: Step 10: evals run on Pi (`--harness pi`, DeepSeek v4.1 flash): all scenarios pass
   twice, $0.03 (evals/README.md). Codex and Vibe are **not** in the runner yet, for two reasons
   found in smoke tests against a throwaway Relay:
