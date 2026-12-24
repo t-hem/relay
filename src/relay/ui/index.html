@@ -547,7 +547,7 @@ function reachedHtml(m) {
 function msgHtml(m, prev) {
   const cont = prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
   const asked = m.requested_delivery !== m.granted_delivery
-    ? `<div class="delivery">asked for ${esc(m.requested_delivery)} delivery, got ${esc(m.granted_delivery)}${m.downgrade_reason ? ": " + esc(m.downgrade_reason) : ""}</div>` : "";
+    ? `<div class="delivery">not woken${m.downgrade_reason ? ": " + esc(m.downgrade_reason) : ""}</div>` : "";
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
   return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}

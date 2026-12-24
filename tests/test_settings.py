@@ -143,7 +143,7 @@ def test_requests_and_wakes_are_logged_without_secrets():
         http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "sb", "timeout": 0})
         pid_b = http.get("/v1/me", headers=hb).json()["id"]
         pid_a = http.get("/v1/me", headers=ha).json()["id"]
-        http.post("/v1/dms", headers=ha, json={"recipient_id": pid_b, "body": "wake up", "delivery": "immediate"})
+        http.post("/v1/dms", headers=ha, json={"recipient_id": pid_b, "body": "wake up"})
         http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "sb", "timeout": 0})
         gid = next(ch["id"] for ch in http.get("/ui/channels").json() if ch["name"] == "general")
         http.put(f"/ui/channels/{gid}/settings/send_immediate", json={"participant_ids": [pid_a]})

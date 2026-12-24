@@ -729,8 +729,6 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         row = c.execute("SELECT * FROM participants WHERE id = ?", (recipient,)).fetchone()
         if row["kind"] == "human":
             return "normal", None  # Thomas sees everything live in the web UI
-        if dm and not self._allowed(c, sender, "dm.immediate"):
-            return "normal", f"you don't have the dm.immediate permission{INBOX_SUFFIX}"
         now = _now()
         if not self._is_online(row, now):
             return "normal", "the recipient is offline; it will see the message when it next checks Relay"
@@ -806,8 +804,9 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         msg["mentions"] = []
         return msg
 
-    def send_dm(self, caller: Caller, recipient_id: str, body: str, delivery: str = "normal",
-                reply_to: int | None = None) -> dict[str, Any]:
+    def send_dm(self, caller: Caller, recipient_id: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
+        """Every DM asks to wake its recipient; it lands in the inbox instead when the recipient
+        can't be woken right now (offline, not listening, or the per-pair limit), and says why."""
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
@@ -817,7 +816,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         with self.tx() as c:
             self._require(c, sender, "dm.send", what="sending a direct message")
             cid = self._dm(c, sender, recipient_id, create=True)
-            msg = self._insert_message(c, cid, sender, body, delivery, recipient=recipient_id, reply_to=reply_to)
+            msg = self._insert_message(c, cid, sender, body, "immediate", recipient=recipient_id, reply_to=reply_to)
         self._emit("message", msg)
         return {"message": msg, "recipient_id": recipient_id}
 

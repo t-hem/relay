@@ -75,7 +75,7 @@ def test_wait_long_polls_until_a_wake():
 
         def later():
             time.sleep(1.2)
-            http.post("/ui/dms", json={"recipient_id": b, "body": "now", "delivery": "immediate"})
+            http.post("/ui/dms", json={"recipient_id": b, "body": "now"})
 
         threading.Thread(target=later).start()
         started = time.monotonic()

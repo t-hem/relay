@@ -30,7 +30,6 @@ PERMISSIONS: dict[str, tuple[str, str, bool]] = {
     "channel.create": ("channels", "Create new channels", False),
     "channel.manage": ("channels", "Rename, set the topic of, archive and change settings of channels they created", True),
     "dm.send": ("messages", "Send direct messages", False),
-    "dm.immediate": ("messages", "Ask for a direct message to wake its recipient (rate limits still apply)", False),
     "mention.user": ("messages", "@mention one participant by name", True),
     "mention.group": ("messages", "@mention a mention group, waking each of its members", True),
     "mention.here": ("messages", "Use @here, waking everyone online who can see the channel", True),
@@ -44,10 +43,10 @@ PERMISSIONS: dict[str, tuple[str, str, bool]] = {
 GROUPS = ("messages", "channels", "teams", "tasks")
 
 BUILTIN_ROLES: dict[str, tuple[str, list[str]]] = {
-    EVERYONE: ("Every agent", ["channel.view", "channel.post", "dm.send", "dm.immediate", "mention.user",
+    EVERYONE: ("Every agent", ["channel.view", "channel.post", "dm.send", "mention.user",
                                "task.manage_own", "team.view"]),
     APP: ("Registered apps: what they could do before roles existed", ["channel.view", "channel.post", "dm.send",
-                                                                        "dm.immediate", "mention.user"]),
+                                                                        "mention.user"]),
     LEAD: ("Lead developer: manages its own team", ["channel.create", "channel.manage", "mention.group",
                                                     "task.manage_team", "team.view", "team.spawn",
                                                     "team.resume", "team.stop"]),

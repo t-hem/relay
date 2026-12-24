@@ -412,6 +412,10 @@ class Database:
         for col in ("requested_delivery", "granted_delivery"):
             self.conn.execute(f"UPDATE messages SET {col} = 'normal' WHERE {col} IN ('passive', 'active')")
         self.conn.execute("UPDATE participants SET delivery_modes = '' WHERE delivery_modes = 'active'")
+        # Every DM wakes now; the permission that allowed asking for it is gone.
+        for table in ("role_grants", "channel_overrides"):
+            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                self.conn.execute(f"DELETE FROM {table} WHERE permission = 'dm.immediate'")
 
     def close(self) -> None:
         self.conn.close()

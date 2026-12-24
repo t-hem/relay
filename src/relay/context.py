@@ -63,7 +63,7 @@ class ContextMixin:
         if postable:
             can.append("post in " + ", ".join(f"#{n}" for n in postable))
         if "dm.send" in allowed:
-            can.append("send DMs" + (" (immediate allowed, with limits)" if "dm.immediate" in allowed else " (normal only)"))
+            can.append("send DMs")
         if "mention.group" in allowed and groups:
             can.append("mention groups " + ", ".join(f"@{g}" for g in groups))
         if here_in:

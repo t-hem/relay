@@ -70,13 +70,6 @@ def test_access_taken_away_after_a_mention_hides_it(store):
     assert len(store.get_unread(Caller(b))) == 1
 
 
-def test_without_dm_immediate_a_dm_is_downgraded_not_refused(store):
-    a, b = agent(store, 1), agent(store, 2)
-    store.save_role("everyone", "Every agent", ["channel.view", "channel.post", "dm.send", "mention.user"], actor=HUMAN_ID)
-    msg = store.send_dm(Caller(a), b, "hi", delivery="immediate")["message"]
-    assert msg["granted_delivery"] == "normal" and "dm.immediate" in msg["downgrade_reason"]
-
-
 def test_apps_keep_their_abilities_through_the_app_role(store):
     app = store.register_app("lumi", "Lumi")["participant"]["id"]
     eff = store.effective_permissions(app)

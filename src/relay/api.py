@@ -224,7 +224,7 @@ class Nickname(BaseModel):
 class DirectMessage(BaseModel):
     recipient_id: str
     body: str = Field(min_length=1)
-    delivery: str = "normal"
+    delivery: str | None = None  # ignored: every DM wakes (older clients still send it)
     reply_to: int | None = None
 
 
@@ -476,7 +476,7 @@ def create_app(
 
     @app.post("/v1/dms")
     def send_dm(body: DirectMessage, me: Me) -> dict[str, Any]:
-        return store.send_dm(me, body.recipient_id, body.body, body.delivery, body.reply_to)
+        return store.send_dm(me, body.recipient_id, body.body, body.reply_to)
 
     @app.post("/v1/channels/{channel}/messages")
     def post_to_channel(channel: str, body: ChannelPost, me: Me) -> dict[str, Any]:
@@ -580,7 +580,7 @@ def create_app(
 
     @app.post("/ui/dms")
     def ui_dm(body: DirectMessage) -> dict[str, Any]:
-        return store.send_dm(OPERATOR, body.recipient_id, body.body, body.delivery)
+        return store.send_dm(OPERATOR, body.recipient_id, body.body)
 
     @app.patch("/ui/participants/{participant_id}")
     def ui_rename(participant_id: str, body: Nickname) -> dict[str, Any]:

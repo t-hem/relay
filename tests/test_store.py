@@ -129,7 +129,7 @@ def two_agents(store):
 
 def test_dm_unread_and_history(store):
     ca, a, cb, b = two_agents(store)
-    sent = store.send_dm(ca, b, "hello", delivery="immediate")
+    sent = store.send_dm(ca, b, "hello")
     msg = sent["message"]
     assert msg["requested_delivery"] == "immediate"
     assert msg["granted_delivery"] == "normal" and msg["downgrade_reason"]
@@ -164,8 +164,6 @@ def test_channel_post_and_errors(store):
         store.send_dm(ca, "agt_nope", "x")
     with pytest.raises(RelayError):
         store.send_dm(ca, a, "me")
-    with pytest.raises(RelayError):
-        store.send_dm(ca, b, "x", delivery="shout")
 
 
 def test_who_is_online_and_profile(store):
@@ -348,22 +346,15 @@ def test_concurrent_use_from_threads(tmp_path):
 # -- delivery --------------------------------------------------------------
 
 
-def test_delivery_modes_and_downgrades(store):
+def test_every_dm_wakes_where_it_can(store):
     ca, a, cb, b = two_agents(store)
     m = store.send_dm(ca, b, "x")["message"]
-    assert (m["requested_delivery"], m["granted_delivery"], m["downgrade_reason"]) == ("normal", "normal", None)
-    # Shims from before the two-mode design still send the old names.
-    assert store.send_dm(ca, b, "x", delivery="passive")["message"]["requested_delivery"] == "normal"
-    assert store.send_dm(ca, b, "x", delivery="active")["message"]["granted_delivery"] == "normal"
-    with pytest.raises(RelayError, match="delivery must be"):
-        store.send_dm(ca, b, "x", delivery="loud")
-
-    m = store.send_dm(ca, b, "x", delivery="immediate")["message"]
+    assert m["requested_delivery"] == "immediate"
     assert m["granted_delivery"] == "normal" and "not listening" in m["downgrade_reason"]
     store.wake_check("claude-code", "sb")  # the plugin's listener connects
-    assert store.send_dm(ca, b, "x", delivery="immediate")["message"]["granted_delivery"] == "immediate"
+    assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "immediate"
     store.session_end("claude-code", "sb", had_activity=True)
-    m = store.send_dm(ca, b, "x", delivery="immediate")["message"]
+    m = store.send_dm(ca, b, "x")["message"]
     assert m["granted_delivery"] == "normal" and "offline" in m["downgrade_reason"]
 
 
@@ -517,7 +508,7 @@ def test_codex_resume_seen_by_switchboard_binds_before_any_hook(store):
 def test_immediate_dm_wakes_the_listener_once(store):
     ca, a, cb, b = two_agents(store)
     assert store.wake_check("claude-code", "sb") == {"current": True, "wake": None}
-    store.send_dm(ca, b, "urgent", delivery="immediate")
+    store.send_dm(ca, b, "urgent")
     w = store.wake_check("claude-code", "sb")
     assert w["count"] == 1 and "immediate message from" in w["wake"] and a in w["wake"]
     assert f"send_dm to {a}" in w["wake"] and "urgent" not in w["wake"]  # the agent reads it itself
@@ -528,21 +519,21 @@ def test_immediate_dm_wakes_the_listener_once(store):
 def test_wake_outstanding_keeps_immediate_while_the_woken_turn_runs(store):
     ca, a, cb, b = two_agents(store)
     store.wake_check("claude-code", "sb")
-    store.send_dm(ca, b, "one", delivery="immediate")
+    store.send_dm(ca, b, "one")
     store.wake_check("claude-code", "sb")  # listener exits to wake the agent
     with store.tx() as c:  # long turn: the listener's last poll is now stale
         c.execute("UPDATE participants SET wake_listener_at = 0 WHERE id = ?", (b,))
-    assert store.send_dm(ca, b, "two", delivery="immediate")["message"]["granted_delivery"] == "immediate"
+    assert store.send_dm(ca, b, "two")["message"]["granted_delivery"] == "immediate"
     assert "immediate message" in store.wake_check("claude-code", "sb")["wake"]  # next listener gets it
 
 
 def test_wake_dropped_if_read_first_and_on_session_end(store):
     ca, a, cb, b = two_agents(store)
     store.wake_check("claude-code", "sb")
-    store.send_dm(ca, b, "x", delivery="immediate")
+    store.send_dm(ca, b, "x")
     store.get_unread(cb)
     assert store.wake_check("claude-code", "sb")["wake"] is None
-    store.send_dm(ca, b, "y", delivery="immediate")
+    store.send_dm(ca, b, "y")
     store.session_end("claude-code", "sb", had_activity=True)
     assert store.wake_check("claude-code", "sb")["current"] is False
     start(store, "sb", [901, 200], source="resume")
@@ -553,19 +544,19 @@ def test_codex_and_vibe_downgrade_with_their_own_reason(store):
     ca, a, cb, b = two_agents(store)
     shim(store, [300], harness="codex")
     c = start(store, "sc", [902, 300], harness="codex")["participant_id"]
-    m = store.send_dm(ca, c, "x", delivery="immediate")["message"]
+    m = store.send_dm(ca, c, "x")["message"]
     assert m["granted_delivery"] == "normal" and "only in a Switchboard terminal" in m["downgrade_reason"]
 
 
 def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
     ca, a, cb, b = two_agents(store)
     store.wake_check("claude-code", "sb")
-    grants = [store.send_dm(ca, b, f"m{i}", delivery="immediate")["message"] for i in range(6)]
+    grants = [store.send_dm(ca, b, f"m{i}")["message"] for i in range(6)]
     assert [g["granted_delivery"] for g in grants] == ["immediate"] * 4 + ["normal"] * 2
     assert "limit reached" in grants[-1]["downgrade_reason"]
     boss = Caller(participant_id="thomas")
     assert all(
-        store.send_dm(boss, b, "x", delivery="immediate")["message"]["granted_delivery"] == "immediate"
+        store.send_dm(boss, b, "x")["message"]["granted_delivery"] == "immediate"
         for _ in range(6)
     )
 

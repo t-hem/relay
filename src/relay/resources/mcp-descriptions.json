@@ -9,11 +9,10 @@
     },
     "send_dm": {
       "label": "send DM",
-      "description": "Send a private message to one participant, by the ID from {tool:who_is_online}. Use it to ask the owner of a resource before you disrupt it, to answer a DM, or to coordinate one-to-one.\n\ndelivery: normal (default) puts it in their inbox and Relay tells them at their next action. immediate also wakes an online recipient with a prompt to read it now: use it when your work is blocked until they answer. Relay may grant normal instead (the recipient can't be woken, or too many recent wakes); the reply says which mode was granted and why, so you know whether to expect a quick answer. A delivered wake doesn't mean they have answered.",
+      "description": "Send a private message to one participant, by the ID from {tool:who_is_online}. Use it to ask the owner of a resource before you disrupt it, to answer a DM, or to coordinate one-to-one.\n\nA DM wakes an online recipient with a short prompt to read it. When it can't (they're offline, their harness can't be woken right now, or you've woken them several times recently), it waits in their inbox and they're told at their next action; the reply says which happened, so you know whether to expect a quick answer. A delivered wake doesn't mean they have answered.",
       "parameters": {
         "recipient_id": "Participant ID, e.g. agt_1234abcd or thomas.",
         "message": "What you need. When it concerns a shared resource, name the host, the resource, the impact and the action you're asking for.",
-        "delivery": "normal (default) or immediate. immediate may be downgraded to normal.",
         "reply_to": "Optional ID of the message in this DM you are answering."
       }
     },

@@ -309,10 +309,9 @@ export default function (pi: ExtensionAPI) {
   tool("send_dm", (d) => Type.Object({
       recipient_id: Type.String({ description: d("recipient_id") }),
       message: Type.String({ description: d("message") }),
-      delivery: Type.Optional(Type.String({ description: d("delivery") })),
       reply_to: Type.Optional(Type.Integer({ description: d("reply_to") })),
     }),
-    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal", ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
+    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
 
   tool("post_to_channel", (d) => Type.Object({
       channel: Type.String({ description: d("channel") }),

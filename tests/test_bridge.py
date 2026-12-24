@@ -102,7 +102,7 @@ async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path,
         await until(lambda: store._one("SELECT turn_busy_at FROM participants WHERE id = ?", (pid,))["turn_busy_at"])
         sender = store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")["participant_id"]
         store.register_shim("claude-code", "testhost", [9])
-        store.send_dm(Caller(sender), pid, "can you look at the parser?", delivery="immediate")
+        store.send_dm(Caller(sender), pid, "can you look at the parser?")
         await asyncio.sleep(0.3)
         assert binding.delivered == []
         binding.event("turn.completed")
@@ -178,7 +178,7 @@ def test_a_listener_wake_counts_as_delivered(store):
     for n in (1, 2):
         store.register_shim("claude-code", "h", [n])
     store.wake_check("claude-code", "sb")
-    store.send_dm(Caller(a), b, "now", delivery="immediate")
+    store.send_dm(Caller(a), b, "now")
     assert store.wake_check("claude-code", "sb")["wake"]
     w = store._one("SELECT * FROM wakes WHERE participant_id = ?", (b,))
     assert (w["transport"], w["transport_state"]) == ("listener", "delivered")

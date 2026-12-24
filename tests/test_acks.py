@@ -20,7 +20,7 @@ def agent(store, n):
 
 def test_ack_shows_on_the_message_reads_it_and_wakes_nobody(store):
     a, b = agent(store, 1), agent(store, 2)
-    msg = store.send_dm(Caller(a), b, "deployed the fix", delivery="immediate")["message"]
+    msg = store.send_dm(Caller(a), b, "deployed the fix")["message"]
     store.ack_message(Caller(b), msg["id"], "thanks, verified")
     assert store.get_unread(Caller(b)) == []
     assert store.wake_check("claude-code", "s2")["wake"] is None  # its pending wake was dropped

@@ -192,10 +192,9 @@ def build_server(client: RelayClient) -> MCPServer:
     async def send_dm(
         recipient_id: Annotated[str, arg("send_dm", "recipient_id")],
         message: Annotated[str, arg("send_dm", "message")],
-        delivery: Annotated[str, arg("send_dm", "delivery")] = "normal",
         reply_to: Annotated[int | None, arg("send_dm", "reply_to")] = None,
     ) -> str:
-        body: dict[str, Any] = {"recipient_id": recipient_id, "body": message, "delivery": delivery}
+        body: dict[str, Any] = {"recipient_id": recipient_id, "body": message}
         if reply_to:
             body["reply_to"] = reply_to
         return as_text(await client.call("POST", "/v1/dms", json=body))
