@@ -193,7 +193,6 @@ class SessionEnd(BaseModel):
 class SwitchboardSessions(BaseModel):
     host: str
     sessions: list[dict[str, Any]]
-    persistence: list[dict[str, Any]] | None = None  # the host Switchboard's own list, if it has one
 
 
 class RestoreResult(BaseModel):
@@ -287,8 +286,7 @@ def create_app(
                 while True:
                     sessions = await sb.sessions()
                     if sessions is not None:
-                        result = await asyncio.to_thread(store.switchboard_inventory, host, switchboard.slim(sessions),
-                                                         await sb.persistence())
+                        result = await asyncio.to_thread(store.switchboard_inventory, host, switchboard.slim(sessions))
                         for req in result["restores"]:
                             outcome = await sb.restore(req)
                             await asyncio.to_thread(
@@ -420,9 +418,7 @@ def create_app(
     @app.post("/v1/switchboard/sessions")
     def switchboard_sessions(body: SwitchboardSessions) -> dict[str, Any]:
         """Another machine's Switchboard sessions, pushed by its relay-switchboard-sync."""
-        return store.switchboard_inventory(body.host, switchboard.slim(body.sessions),
-                                           [switchboard.slim_entry(e) for e in body.persistence]
-                                           if body.persistence is not None else None)
+        return store.switchboard_inventory(body.host, switchboard.slim(body.sessions))
 
     @app.post("/v1/switchboard/launches/{launch_id}")
     def switchboard_launch_result(launch_id: str, body: LaunchOutcome) -> dict[str, Any]:

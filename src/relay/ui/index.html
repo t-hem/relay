@@ -676,7 +676,7 @@ function renderKeep(p) {
   $("keepState").hidden = !k;
   if (k) {
     $("keepState").className = "keepstate " + keepClass(k.state);
-    $("keepState").textContent = k.label + (k.detail ? ` (${k.detail})` : "") + (k.kept_by === "Switchboard" ? " · kept by Switchboard" : "");
+    $("keepState").textContent = k.label + (k.detail ? ` (${k.detail})` : "");
     $("keepState").title = $("keepState").textContent;
   }
   $("retry").hidden = !(k && (k.state === "needs_attention" || k.state === "retrying"));
@@ -1154,9 +1154,8 @@ function renderSettings() {
   const kept = state.participants.filter((p) => p.keep_active).sort(byName).map((p) => p.id);
   renderList("set-keep", kept, agents, (p) => {
     const k = p.keep_active || {};
-    // Once a host's Switchboard keeps its agents, it does the retrying.
-    const retry = k.state === "needs_attention" && k.kept_by !== "Switchboard" ? '<button type="button" data-retry>Retry</button>' : "";
-    return `<span class="state ${keepClass(k.state)}" title="${esc(k.detail || "")}">${esc(k.label || "")}${k.detail ? " · " + esc(k.detail) : ""}${k.kept_by === "Switchboard" ? " · kept by Switchboard" : ""}</span>${retry}<button type="button" data-remove>Remove</button>`;
+    const retry = k.state === "needs_attention" ? '<button type="button" data-retry>Retry</button>' : "";
+    return `<span class="state ${keepClass(k.state)}" title="${esc(k.detail || "")}">${esc(k.label || "")}${k.detail ? " · " + esc(k.detail) : ""}</span>${retry}<button type="button" data-remove>Remove</button>`;
   });
 }
 

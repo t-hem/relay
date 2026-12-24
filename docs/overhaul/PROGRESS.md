@@ -35,7 +35,7 @@ Status: `todo`, `doing`, `done`.
 | 5 | Activity board (tasks) with revisions and resource overlap | done (deployed 2026-12-23) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
-| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | tom-ai-machine handed over 2026-12-23; the other two hosts follow when their Switchboard enables it; then remove Relay's restore loop |
+| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | done the simple way: Tom ticks sessions in each host's Switchboard, then `scripts/handover_keep_active.py <host> --apply` turns Relay's restores off there; tom-ai-machine done; remove the restore loop at the end |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
 | 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
 
@@ -43,6 +43,14 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 8 simplified at Tom's request: no handover machinery in Relay. Removed
+  persistence.py (automatic handover, mirroring, PUT/DELETE from the sync loop). Instead, Tom ticks
+  the sessions to keep in each host's Switchboard, and the one-off `scripts/handover_keep_active.py
+  <host> --apply` turns Relay's Keep active off for that host (Relay's DB only; dry run without
+  --apply). Run for tom-ai-machine before the code came out (8 agents; Switchboard still keeps all
+  8), so Relay's loop never restores there alongside Switchboard's. The unused columns
+  switchboard_hosts.persistence and keep_active.sb_pending stay in the live DB, harmless. The
+  relay-bridge guard against Switchboard task sessions stays.
 - 2026-12-23 ~19:56: tom-ai-machine handed over live (Switchboard S6 deployed while Relay
   restarted). Switchboard's list was empty, so Relay PUT its 8 enabled entries; all 8 now mirror
   as running, nothing pending, no conversation open twice (no duplicate restores). The disabled

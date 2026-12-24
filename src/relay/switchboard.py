@@ -88,11 +88,6 @@ def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def slim_entry(e: dict[str, Any]) -> dict[str, Any]:
-    """Only what Store.reconcile_persistence reads from a persistence entry."""
-    return {k: e.get(k) for k in ("conversationId", "harness", "agent", "cwd", "label", "state", "detail", "sessionId")}
-
-
 class SwitchboardClient:
     def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None):
         self.http = httpx.AsyncClient(base_url=url, timeout=5, transport=transport)
@@ -158,37 +153,6 @@ class SwitchboardClient:
             error = r.text
         return {"ok": False, "error": f"Switchboard refused the launch: {error}"[:500]}
 
-    async def persistence(self) -> list[dict[str, Any]] | None:
-        """The daemon's own persistence list, or None if it has none (an older Switchboard) or
-        can't be read right now. None never hands a host over or back."""
-        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        try:
-            r = await self.http.get("/bridge/persistence", headers=headers)
-            if not r.is_success:
-                return None
-            data = r.json()
-        except (httpx.HTTPError, ValueError):
-            return None
-        data = data if isinstance(data, list) else data.get("entries") if isinstance(data, dict) else None
-        return [slim_entry(e) for e in data if isinstance(e, dict)] if isinstance(data, list) else None
-
-    async def persist(self, entry: dict[str, Any]) -> bool:
-        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        body = {k: entry[k] for k in ("harness", "agent", "cwd", "label") if entry.get(k) is not None}
-        try:
-            r = await self.http.put(f"/bridge/persistence/{entry['conversationId']}", json=body, headers=headers)
-            return r.is_success
-        except httpx.HTTPError:
-            return False
-
-    async def unpersist(self, conversation_id: str) -> bool:
-        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        try:
-            r = await self.http.delete(f"/bridge/persistence/{conversation_id}", headers=headers)
-            return r.is_success or r.status_code == 404
-        except httpx.HTTPError:
-            return False
-
     async def stop(self, session_id: str) -> bool:
         """Close one terminal (a teammate's). Its conversation stays resumable."""
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
@@ -214,12 +178,7 @@ async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> No
     for req in result.get("stops", []):
         log.info("stopping teammate %s for Relay", req["member_id"])
         await sb.stop(req["session_id"])
-    for entry in result.get("persist_put", []):  # retried next round until the list shows it
-        if not await sb.persist(entry):
-            log.warning("Switchboard didn't take Keep active for %s", entry["participant_id"])
-    for entry in result.get("persist_delete", []):
-        if not await sb.unpersist(entry["conversationId"]):
-            log.warning("Switchboard didn't drop Keep active for %s", entry["participant_id"])
+
 
 
 async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
@@ -239,8 +198,7 @@ async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
             sessions = await sb.sessions()
             if sessions is not None:
                 try:
-                    r = await relay.post("/v1/switchboard/sessions", json={
-                        "host": host, "sessions": slim(sessions), "persistence": await sb.persistence()})
+                    r = await relay.post("/v1/switchboard/sessions", json={"host": host, "sessions": slim(sessions)})
                     r.raise_for_status()
                     warned = False
                     for req in r.json().get("restores", []):

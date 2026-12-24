@@ -23,7 +23,6 @@ from .permissions import PermissionsMixin
 from .tasks import TasksMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
-from .persistence import PersistenceMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 from .restore import RestoreMixin
 
@@ -175,7 +174,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, PersistenceMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -1468,20 +1467,12 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                 raise NotFound(f"no participant {participant_id!r}")
         return self.get_participant(participant_id)
 
-    def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]],
-                              persistence: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
         """One host's Switchboard sessions: titles and Codex threads first, then Keep
-        active, whose launches for that host come back in "restores". `persistence` is the
-        host Switchboard's own persistence list, if it keeps sessions alive itself: then the
-        host is handed over before Relay would restore anything there (persistence.py)."""
+        active, whose launches for that host come back in "restores"."""
         changed = self.apply_switchboard_sessions(host, sessions)
-        extra: dict[str, Any] = {}
-        if persistence is not None:
-            with self.tx() as c:
-                c.execute("INSERT OR IGNORE INTO switchboard_hosts (host, last_inventory_at) VALUES (?, ?)", (host, _now()))
-            extra = self.reconcile_persistence(host, persistence)
         restores = self.reconcile_restores(host, sessions)
-        return {"changed": changed, "restores": restores, **extra, **self.team_requests(host, sessions)}
+        return {"changed": changed, "restores": restores, **self.team_requests(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Copy Switchboard session titles onto the participants they belong to.
