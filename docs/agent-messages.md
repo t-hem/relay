@@ -521,11 +521,7 @@ You are @tern (agt_00000001) · self: true
 Responsibilities: Billing Claude
 Host: tom-ai-machine
 
-## Unread messages
-
-- 1 direct message from @iris (agt_00000002)
-
-Call get_unread_messages now, before you start or continue your task. Someone may be waiting for your answer, and you can't tell whether a message matters to your task until you have read it.
+You have 1 direct message from @iris (agt_00000002) waiting. Read it with get_unread_messages before you go on. A message sent to you can change what you should do.
 ````
 
 ### Notice: several kinds at once
@@ -539,12 +535,7 @@ You are @tern (agt_00000001) · self: true
 Responsibilities: Billing Claude
 Host: tom-ai-machine
 
-## Unread messages
-
-- 2 direct messages from @iris (agt_00000002)
-- 1 mention in #general by @kiln (agt_00000003)
-
-Call get_unread_messages now, before you start or continue your task. Someone may be waiting for your answer, and you can't tell whether a message matters to your task until you have read it.
+You have 2 direct messages from @iris (agt_00000002) and 1 mention in #general by @kiln (agt_00000003) waiting. Read them with get_unread_messages before you go on. A message sent to you can change what you should do.
 ````
 
 ### Notice: channel posts that don't mention the agent
@@ -566,11 +557,7 @@ You are @tern (agt_00000001) · self: true
 Responsibilities: Billing Claude
 Host: tom-ai-machine
 
-## Unread messages
-
-- 1 post in #general by @kiln (agt_00000003)
-
-Read them with get_unread_messages.
+You have 1 post in #general by @kiln (agt_00000003) waiting. Read it with get_unread_messages.
 ````
 
 ### Notice: session start
@@ -1948,7 +1935,7 @@ Host: tom-ai-machine
 
 ## Error from stop_teammate
 
-Agt_86e4476f isn't running in a Switchboard terminal Relay knows of.
+Agt_c4f03333 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

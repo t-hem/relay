@@ -1198,19 +1198,22 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             return {"context": None, "new": 0, "unread": len(rows)}
         said = [self.context_packet(me, identity_only=not start)]
         if fresh:
-            lines = []
+            what = []
             for (pid, channel, mentioned), n in counts.items():
                 s = "s" if n != 1 else ""
-                what = f"direct message{s} from" if channel is None else f"mention{s} in #{channel} by" if mentioned \
+                kind = f"direct message{s} from" if channel is None else f"mention{s} in #{channel} by" if mentioned \
                     else f"post{s} in #{channel} by"
-                lines.append(f"- {n} {what} {self._who(senders.get(pid))}")
-            # Agents read "unrelated to my task" into a neutral notice and leave DMs unread; say
-            # plainly that what was sent to them comes first. Plain channel activity stays neutral.
+                what.append(f"{n} {kind} {self._who(senders.get(pid))}")
             addressed = any(channel is None or mentioned for (_, channel, mentioned) in counts)
-            said += ["## Unread messages", "\n".join(lines), agentview.tools(
-                "Call {tool:get_unread_messages} now, before you start or continue your task. Someone may be waiting for your"
-                " answer, and you can't tell whether a message matters to your task until you have read it."
-                if addressed else "Read them with {tool:get_unread_messages}.", harness)]
+            listed = " and ".join(filter(None, [", ".join(what[:-1]), what[-1]]))
+            it = "it" if len(rows) == 1 else "them"
+            said += [agentview.tools(f"You have {listed} waiting. " + (
+                f"Read {it} with {{tool:get_unread_messages}} before you go on. A message sent to you can change what"
+                " you should do." if addressed else f"Read {it} with {{tool:get_unread_messages}}."), harness)]
+        if start and fresh:
+            # The notice goes before the context here, as a plain sentence. Under a heading, as a list
+            # after the context, Haiku read the message in 13 of 24 runs; like this, in 54 of 56.
+            said = said[1:] + said[:1]
         return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows)}
 
     def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:

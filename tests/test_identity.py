@@ -157,7 +157,7 @@ def test_notices_and_wakes_name_the_recipient(store):
     store.set_my_name(me(b), "Rowan")
     store.send_dm(me(b), a, "hi")
     ctx = store.inbox_notice("codex", "c1")["context"]
-    assert f"You are @Ash ({a})" in ctx and f"- 1 direct message from @Rowan ({b})" in ctx
+    assert f"You are @Ash ({a})" in ctx and f"You have 1 direct message from @Rowan ({b}) waiting. Read it with get_unread_messages" in ctx
     assert "### Online agents" not in ctx  # in the middle of a turn: who you are, not everything
 
 

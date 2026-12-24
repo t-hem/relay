@@ -365,17 +365,17 @@ def test_inbox_notice_mentions_each_message_once_and_never_marks_read(store):
     store.send_dm(ca, b, "secret plan one")
     store.send_dm(ca, b, "secret plan two")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["new"] == 2 and "- 2 direct messages from" in n["context"] and a in n["context"]
+    assert n["new"] == 2 and "You have 2 direct messages from" in n["context"] and a in n["context"]
     assert "secret" not in n["context"] and "get_unread_messages" in n["context"]
     assert store.inbox_notice("claude-code", "sb")["context"] is None  # mentioned once
 
     store.send_dm(Caller(participant_id="thomas"), b, "from the boss")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["new"] == 1 and n["unread"] == 3 and "- 1 direct message from Thomas, your operator" in n["context"]
+    assert n["new"] == 1 and n["unread"] == 3 and "1 direct message from Thomas, your operator" in n["context"]
 
     assert [m["body"] for m in store.get_unread(cb)] == ["secret plan one", "secret plan two", "from the boss"]
     store.send_dm(ca, b, "later")
-    assert "- 1 direct message from" in store.inbox_notice("claude-code", "sb")["context"]
+    assert "You have 1 direct message from" in store.inbox_notice("claude-code", "sb")["context"]
 
 
 def test_inbox_notice_for_unknown_or_archived_session(store):

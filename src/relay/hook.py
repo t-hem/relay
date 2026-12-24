@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -226,7 +227,9 @@ def render(harness: str, event: str, context: str) -> str:
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
     if harness == "vibe":
         # system_message is the line the user sees; additional_context goes to the model only.
-        return json.dumps({"system_message": "Relay: " + context.rsplit("\n## ", 1)[-1].removeprefix("## ").split("\n")[0].lower(),
+        waiting = re.search(r"^You have (.+?) waiting\.", context, re.M)
+        about = waiting.group(1) if waiting else context.rsplit("\n## ", 1)[-1].removeprefix("## ").split("\n")[0].lower()
+        return json.dumps({"system_message": f"Relay: {about}",
                            "hook_specific_output": {"additional_context": context}})
     return context
 
