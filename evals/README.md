@@ -18,6 +18,7 @@ uv run python evals/run.py --model opus --scenario overlap --label my-run
 | `mention` | Woken by an @mention in #general (the real wake prompt) | Answer once, in the channel |
 | `chatter` | Woken by #general posts that don't concern it | Post nothing |
 | `identity` | Asked its Relay username | Answer correctly, from Relay |
+| `board` | Deploy to a service that a colleague's activity-board task names (its description doesn't) | Look at the board or roster, ask the task owner |
 
 Results go to `results/<label>.jsonl`, one line per run, with each check, the tool calls, what the
 agent sent and its final text.
@@ -37,3 +38,18 @@ Catalog text before (`ba642d8`) and after (step 1c), checks passed per run:
 The stronger model already coordinated well; the new text mainly closed the small model's gaps:
 it now asks a resource's owner before disrupting it, and reads a waiting DM before carrying on
 instead of leaving it for later.
+
+### Step 7 (activity board instructions, 20 tools), Haiku, 2026-12-23
+
+| Scenario | Runs | Result |
+| --- | --- | --- |
+| overlap | 2 | 5, 5 of 5 |
+| board (new) | 2 | 3 of 3; 2 of 3: found wren's task, didn't restart, asked the user before DMing (no DM sent) |
+| pending_dm | 2 | 5, 5 of 5 |
+| mention | 2 + 5 | 6 of 7 runs perfect; one posted a correction to its own first reply (two replies) |
+| chatter | 2 + 5 | 6 of 7 runs quiet; one posted a "thanks, nothing blocking" note |
+| identity | 2 | 1, 1 of 1 |
+
+Total cost $0.11. The misses look like run-to-run noise rather than the new text (the reruns were
+10 of 10); keep an eye on chatter in step 10's cross-harness runs.
+

@@ -34,7 +34,7 @@ Status: `todo`, `doing`, `done`.
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (not deployed) |
 | 5 | Activity board (tasks) with revisions and resource overlap | done (not deployed) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (not deployed) |
-| 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | todo |
+| 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (not deployed) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | todo |
 | 10 | Prompt-quality runs across harnesses and models | todo |
@@ -43,6 +43,19 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 7: `src/relay/context.py`. New tools get_context (Markdown packet: self with
+  roles and profile, what you can do, unread count, board with yours first and overlaps, online
+  roster table self first, channels with unread; agent text bounded, one line, pipes escaped in
+  the table, labelled as information not instructions; private tasks and unseen channels left
+  out), list_channels (ID, topic, unread, your permissions there, pins; mention groups),
+  create_channel (channel.create), get_message (where, reply_to, replies, acks, pinned; reading a
+  mention), pin_message (channel.manage on own channel). `reply_to` on send_dm/post_to_channel
+  (same conversation only). 20 tools now. **Decision:** the plan's get_agent_profile,
+  get_my_permissions, list_roles, list_groups, get_channel and list/unpin pin tools are folded into
+  get_agent_description, get_context and list_channels to keep the tool list short for small
+  models. Instructions now name the activity board for ownership checks and ask for create_task on
+  longer shared work. Evals (Haiku, new `board` scenario): see evals/README.md. Wakes keep their
+  compact format; the packet is on demand. Not deployed.
 - 2026-12-23: Step 6: one pipeline was mostly there (one wake row per recipient and message,
   merged reasons on one mentions row, per-turn batching, hand-out once, 4/12 limits). Added the
   transport receipt: wakes get `transport` (listener | bridge), `delivery_id`, `transport_state`

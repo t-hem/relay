@@ -121,8 +121,9 @@ def arg(tool: str, param: str) -> Any:
 
 
 def as_text(data: Any) -> str:
-    """A list result as one JSON text block (the SDK would split a list into one block per item)."""
-    return json.dumps(data, indent=2)
+    """A list result as one JSON text block (the SDK would split a list into one block per item).
+    Text (get_context's Markdown) stays as it is."""
+    return data if isinstance(data, str) else json.dumps(data, indent=2)
 
 
 class IdentityServer(MCPServer):
@@ -168,17 +169,23 @@ def build_server(client: RelayClient) -> MCPServer:
         recipient_id: Annotated[str, arg("send_dm", "recipient_id")],
         message: Annotated[str, arg("send_dm", "message")],
         delivery: Annotated[str, arg("send_dm", "delivery")] = "normal",
+        reply_to: Annotated[int | None, arg("send_dm", "reply_to")] = None,
     ) -> str:
-        return as_text(await client.call(
-            "POST", "/v1/dms", json={"recipient_id": recipient_id, "body": message, "delivery": delivery}
-        ))
+        body: dict[str, Any] = {"recipient_id": recipient_id, "body": message, "delivery": delivery}
+        if reply_to:
+            body["reply_to"] = reply_to
+        return as_text(await client.call("POST", "/v1/dms", json=body))
 
     @described("post_to_channel")
     async def post_to_channel(
         channel: Annotated[str, arg("post_to_channel", "channel")],
         message: Annotated[str, arg("post_to_channel", "message")],
+        reply_to: Annotated[int | None, arg("post_to_channel", "reply_to")] = None,
     ) -> str:
-        return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json={"body": message}))
+        body: dict[str, Any] = {"body": message}
+        if reply_to:
+            body["reply_to"] = reply_to
+        return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json=body))
 
     @described("get_unread_messages")
     async def get_unread_messages() -> str:
@@ -276,6 +283,32 @@ def build_server(client: RelayClient) -> MCPServer:
         note: Annotated[str, arg("finish_task", "note")] = "",
     ) -> str:
         return as_text(await client.call("POST", f"/v1/tasks/{task_id}/finish", json={"outcome": outcome, "note": note}))
+
+    @described("get_context")
+    async def get_context() -> str:
+        return as_text(await client.call("GET", "/v1/me/context"))
+
+    @described("list_channels")
+    async def list_channels() -> str:
+        return as_text(await client.call("GET", "/v1/channels"))
+
+    @described("create_channel")
+    async def create_channel(
+        name: Annotated[str, arg("create_channel", "name")],
+        topic: Annotated[str, arg("create_channel", "topic")] = "",
+    ) -> str:
+        return as_text(await client.call("POST", "/v1/channels", json={"name": name, "topic": topic}))
+
+    @described("get_message")
+    async def get_message(message_id: Annotated[int, arg("get_message", "message_id")]) -> str:
+        return as_text(await client.call("GET", f"/v1/messages/{message_id}"))
+
+    @described("pin_message")
+    async def pin_message(
+        message_id: Annotated[int, arg("pin_message", "message_id")],
+        pinned: Annotated[bool, arg("pin_message", "pinned")] = True,
+    ) -> str:
+        return as_text(await client.call("PUT", f"/v1/messages/{message_id}/pin", json={"pinned": pinned}))
 
     @described("get_my_identity")
     async def get_my_identity() -> str:

@@ -250,6 +250,13 @@ CREATE TABLE IF NOT EXISTS task_collaborators (
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     PRIMARY KEY (task_id, participant_id)
 );
+-- Pinned channel messages (context.py).
+CREATE TABLE IF NOT EXISTS pins (
+    conversation_id  INTEGER NOT NULL REFERENCES conversations(id),
+    message_id       INTEGER NOT NULL PRIMARY KEY REFERENCES messages(id),
+    pinned_by        TEXT,
+    at               REAL NOT NULL
+);
 -- Sensitive changes and refused broad wakes.
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -283,6 +290,9 @@ class Database:
     # Columns added after the first release, by table. New columns go here, not only in
     # SCHEMA, so existing databases pick them up.
     ADDED_COLUMNS = {
+        "messages": {
+            "reply_to": "INTEGER",  # the message this one answers, in the same conversation
+        },
         "wakes": {
             # How a handed-out wake travelled (step 6): the listener hook, or a Harness Bridge
             # delivery with its ID and receipt state (queued, delivered, failed, uncertain).

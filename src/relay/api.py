@@ -196,10 +196,16 @@ class DirectMessage(BaseModel):
     recipient_id: str
     body: str = Field(min_length=1)
     delivery: str = "normal"
+    reply_to: int | None = None
 
 
 class ChannelPost(BaseModel):
     body: str = Field(min_length=1)
+    reply_to: int | None = None
+
+
+class PinBody(BaseModel):
+    pinned: bool = True
 
 
 OPERATOR = Caller(participant_id=HUMAN_ID)
@@ -432,11 +438,11 @@ def create_app(
 
     @app.post("/v1/dms")
     def send_dm(body: DirectMessage, me: Me) -> dict[str, Any]:
-        return store.send_dm(me, body.recipient_id, body.body, body.delivery)
+        return store.send_dm(me, body.recipient_id, body.body, body.delivery, body.reply_to)
 
     @app.post("/v1/channels/{channel}/messages")
     def post_to_channel(channel: str, body: ChannelPost, me: Me) -> dict[str, Any]:
-        return store.post_to_channel(me, channel, body.body)
+        return store.post_to_channel(me, channel, body.body, body.reply_to)
 
     @app.get("/v1/me/unread")
     def unread(me: Me) -> list[dict[str, Any]]:
@@ -445,6 +451,26 @@ def create_app(
     @app.post("/v1/messages/{message_id}/ack")
     def ack_message(message_id: int, body: AckBody, me: Me) -> dict[str, Any]:
         return store.ack_message(me, message_id, body.note)
+
+    @app.get("/v1/me/context")
+    def my_context(me: Me) -> str:
+        return store.context_packet(store._require_bound(me))
+
+    @app.get("/v1/channels")
+    def my_channels(me: Me) -> dict[str, Any]:
+        return store.channels_for(store._require_bound(me))
+
+    @app.post("/v1/channels")
+    def agent_create_channel(body: ChannelCreate, me: Me) -> dict[str, Any]:
+        return store.create_channel(body.name, body.topic, created_by=store._require_bound(me))
+
+    @app.get("/v1/messages/{message_id}")
+    def get_message(message_id: int, me: Me) -> dict[str, Any]:
+        return store.get_message(store._require_bound(me), message_id)
+
+    @app.put("/v1/messages/{message_id}/pin")
+    def pin_message(message_id: int, body: PinBody, me: Me) -> dict[str, Any]:
+        return store.pin_message(store._require_bound(me), message_id, body.pinned)
 
     @app.get("/v1/tasks")
     def list_tasks(me: Me, mine: bool = False, application: str | None = None, state: str | None = None,

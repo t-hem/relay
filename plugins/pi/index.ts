@@ -275,7 +275,7 @@ export default function (pi: ExtensionAPI) {
 
   // -- tools (the same as Relay's MCP tools, prefixed for Pi) -------------------
 
-  const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }], details: {} });
+  const json = (data: unknown) => ({ content: [{ type: "text" as const, text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }], details: {} });
   // Text comes from Relay's catalog (src/relay/resources/mcp-descriptions.json), shared with the MCP server.
   const prose = (name: string) => {
     const t = catalog.tools[name];
@@ -310,14 +310,16 @@ export default function (pi: ExtensionAPI) {
       recipient_id: Type.String({ description: d("recipient_id") }),
       message: Type.String({ description: d("message") }),
       delivery: Type.Optional(Type.String({ description: d("delivery") })),
+      reply_to: Type.Optional(Type.Integer({ description: d("reply_to") })),
     }),
-    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal" }));
+    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, delivery: p.delivery ?? "normal", ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
 
   tool("post_to_channel", (d) => Type.Object({
       channel: Type.String({ description: d("channel") }),
       message: Type.String({ description: d("message") }),
+      reply_to: Type.Optional(Type.Integer({ description: d("reply_to") })),
     }),
-    (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message }));
+    (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
 
   tool("get_unread_messages", () => Type.Object({}), () => call("GET", "/v1/me/unread"));
 
@@ -377,6 +379,19 @@ export default function (pi: ExtensionAPI) {
       task_id: Type.String({ description: d("task_id") }), outcome: optStr(d("outcome")), note: optStr(d("note")),
     }),
     (p) => call("POST", `/v1/tasks/${encodeURIComponent(p.task_id)}/finish`, { outcome: p.outcome ?? "done", note: p.note ?? "" }));
+
+  tool("get_context", () => Type.Object({}), () => call("GET", "/v1/me/context"));
+
+  tool("list_channels", () => Type.Object({}), () => call("GET", "/v1/channels"));
+
+  tool("create_channel", (d) => Type.Object({ name: Type.String({ description: d("name") }), topic: optStr(d("topic")) }),
+    (p) => call("POST", "/v1/channels", { name: p.name, topic: p.topic ?? "" }));
+
+  tool("get_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }) }),
+    (p) => call("GET", `/v1/messages/${p.message_id}`));
+
+  tool("pin_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }), pinned: optBool(d("pinned")) }),
+    (p) => call("PUT", `/v1/messages/${p.message_id}/pin`, { pinned: p.pinned ?? true }));
 
   tool("get_my_identity", () => Type.Object({}), () => call("GET", "/v1/me/identity"));
 }

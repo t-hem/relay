@@ -21,6 +21,7 @@ from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
 from .tasks import TasksMixin
+from .context import ContextMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 from .restore import RestoreMixin
 
@@ -172,7 +173,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin):
+class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -698,6 +699,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             "requested_delivery": row["requested_delivery"],
             "granted_delivery": row["granted_delivery"],
             "downgrade_reason": row["downgrade_reason"],
+            "reply_to": row["reply_to"],
             "created_at": row["created_at"],
         }
 
@@ -759,7 +761,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         )
 
     def _insert_message(
-        self, c: Any, cid: int, sender: str, body: str, requested: str, recipient: str | None = None
+        self, c: Any, cid: int, sender: str, body: str, requested: str, recipient: str | None = None,
+        reply_to: int | None = None,
     ) -> dict[str, Any]:
         requested = LEGACY_DELIVERY.get(requested, requested)
         if requested not in DELIVERY_MODES:
@@ -775,8 +778,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         granted, reason = self._grant(c, recipient, requested, sender, dm=True)
         cur = c.execute(
             "INSERT INTO messages (conversation_id, sender_id, body, requested_delivery, granted_delivery,"
-            " downgrade_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (cid, sender, body, requested, granted, reason, _now()),
+            " downgrade_reason, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (cid, sender, body, requested, granted, reason, self._check_reply_to(c, sender, cid, reply_to), _now()),
         )
         row = c.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()
         # The sender has obviously read their own message.
@@ -791,7 +794,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         msg["mentions"] = []
         return msg
 
-    def send_dm(self, caller: Caller, recipient_id: str, body: str, delivery: str = "normal") -> dict[str, Any]:
+    def send_dm(self, caller: Caller, recipient_id: str, body: str, delivery: str = "normal",
+                reply_to: int | None = None) -> dict[str, Any]:
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
@@ -801,23 +805,23 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         with self.tx() as c:
             self._require(c, sender, "dm.send", what="sending a direct message")
             cid = self._dm(c, sender, recipient_id, create=True)
-            msg = self._insert_message(c, cid, sender, body, delivery, recipient=recipient_id)
+            msg = self._insert_message(c, cid, sender, body, delivery, recipient=recipient_id, reply_to=reply_to)
         self._emit("message", msg)
         return {"message": msg, "recipient_id": recipient_id}
 
-    def post_to_channel(self, caller: Caller, channel: str, body: str) -> dict[str, Any]:
+    def post_to_channel(self, caller: Caller, channel: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
         try:
-            return self._post(sender, channel, body)
+            return self._post(sender, channel, body, reply_to)
         except Forbidden as e:
             if getattr(e, "audit", None):
                 with self.tx() as c:
                     self._audit(c, sender, "mention.refused", e.audit)
             raise
 
-    def _post(self, sender: str, channel: str, body: str) -> dict[str, Any]:
+    def _post(self, sender: str, channel: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
         with self.tx() as c:
             row = self._channel_row(c, channel)
             if row["archived_at"] is not None:
@@ -826,7 +830,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             self._require(c, sender, "channel.view", cid, what=f"#{row['name']}")
             self._require(c, sender, "channel.post", cid, what=f"posting in #{row['name']}")
             targets = self._channel_targets(c, cid, body, sender, row["name"])
-            msg = self._insert_message(c, cid, sender, body, "normal")
+            msg = self._insert_message(c, cid, sender, body, "normal", reply_to=reply_to)
             for pid, why in targets.items():
                 granted, reason = self._grant(c, pid, "immediate", sender, configured=why in CONFIGURED_REASONS)
                 c.execute(
