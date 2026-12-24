@@ -93,7 +93,9 @@ class ContextMixin:
                 if pins[r["id"]]:
                     lines += ["", f"#### #{r['name']}"]
                     for p in reversed(pins[r["id"]]):
-                        lines += [message([str(p["id"]), view.name(p["sender_id"])], _line(p["body"], PIN_TEXT))]
+                        lines += ["", message([str(p["id"]), view.name(p["sender_id"])], _line(p["body"], PIN_TEXT))]
+                        if len(one_line(p["body"])) > PIN_TEXT:
+                            lines += ["", fill(f"Message {p['id']} is cut short here. Read all of it with {{tool:get_message}}.")]
 
         # Tasks: yours first, then other open ones (overlaps flagged).
         tasks = self.list_tasks(viewer, limit=200)
@@ -132,15 +134,18 @@ class ContextMixin:
 
     def roster(self, people: list[dict[str, Any]], viewer: str | None, limit: int | None = ROSTER_MAX) -> str:
         """Participants as a table, the viewer first."""
+        from .agentview import wake_available
+
         people = sorted(people, key=lambda p: (p["id"] != viewer, (p["username"] or p["display_name"]).lower()))
-        lines = ["| Agent | Application | Responsibilities | Model | Harness | Host | Says it is doing |", "|---|---|---|---|---|---|---|"]
+        lines = ["| Agent | Application | Responsibilities | Model | Harness | Host | Wake available | Current activity |",
+                 "|---|---|---|---|---|---|---|---|"]
         for p in people[:limit]:
             name = f"@{p['username']}" if p["username"] else p["display_name"]
             name += ("" if p["id"] in name else f" ({p['id']})") + (" (you)" if p["id"] == viewer else "")
             lines.append("| " + " | ".join(_cell(x, w) for x, w in (
                 (name, 70), (p["application"], 30), (p["responsibilities"] or p["assignment_label"], 60),
                 (p["model"] or "unknown", 30), (p["harness_profile"] or p["harness"], 24), (p["host"], 30),
-                (p["description"], 80))) + " |")
+                (wake_available(p), 40), (p["description"], 80))) + " |")
         return "\n".join(lines)
 
     # -- channels for agents --------------------------------------------------------------------
@@ -202,10 +207,14 @@ class ContextMixin:
                 msg["dm_with"] = [r["participant_id"] for r in c.execute(
                     "SELECT participant_id FROM conversation_members WHERE conversation_id = ? AND participant_id != ?",
                     (m["conversation_id"], viewer))]
+            reports = msg["sender_id"] == viewer
             msg["replies"] = [r["id"] for r in c.execute(
                 "SELECT id FROM messages WHERE reply_to = ? AND conversation_id = ? ORDER BY id", (message_id, m["conversation_id"]))]
             self._mark_mentions_read(c, viewer, [message_id])
-            return msg
+        if reports:  # its sender also sees how the wakes went
+            msg["wakes"] = self.wake_reports(message_id)
+            self.wake_sender_told(message_id)
+        return msg
 
     def pin_message(self, actor: str, message_id: int, pinned: bool = True) -> dict[str, Any]:
         """Pin (or unpin) a channel message: reference material anyone in the channel can find with

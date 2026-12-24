@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from relay import catalog, shim
+from relay import api, catalog, shim
 from relay.api import create_app
 from relay.db import Database
 from relay.store import HUMAN_ID, Caller, Store
@@ -122,6 +122,16 @@ def pushed() -> list[tuple[str, str, str]]:
     add("Notice: session start", "Start, resume, clear or compaction, with nothing unread.", w, w.notice(start=True))
     w = World(); new = w.agent(None, "Search Claude", 900); w.ids["new"] = new
     add("Notice: choose a username", "The first prompts of an agent without one.", w, w.notice("session-900", turn=True))
+    w = World(); w.dm("tern", "The migration is done; staging is yours.", to="iris")
+    out_ = w.store.wake_check("claude-code", "session-200", transport="bridge")
+    w.store.record_delivery("claude-code", "session-200", out_["wake_ids"], "d1", "failed", "the session ended")
+    add("Notice: a wake you caused failed after the send had answered", "Told once, at the sender's next action.", w, w.notice())
+    w = World()
+    with w.store.tx() as c:
+        c.execute("UPDATE participants SET wake_problem = 'adapter unverified' WHERE id = ?", (w.ids["kiln"],))
+        c.execute("UPDATE participants SET wake_listener_at = NULL WHERE id = ?", (w.ids["marlo"],))
+    add("Notice: session start, with agents that can't be woken", "One harness version is unverified; one session has no listener.",
+        w, w.notice(start=True))
     w = World(); w.store.create_task(w.ids["tern"], "Migrate the billing tables", resources=["db:billing"])
     with w.store.tx() as c:
         c.execute("UPDATE tasks SET updated_at = updated_at - 7200")
@@ -147,15 +157,45 @@ async def returned() -> list[tuple[str, str, str]]:
     me = client(100)
     server = shim.build_server(me)
 
-    async def show(title: str, tool: str, on: Any = None, **args: Any) -> str:
+    async def harness(states: list[str], detail: str, started: bool, who: str = "session-200") -> None:
+        """Play the recipient's harness: take the wake, then report these receipts."""
+        async with asyncio.timeout(5):
+            while not (out := s.wake_check("claude-code", who, transport="bridge"))["wake"]:
+                await asyncio.sleep(0.02)
+        for state in states:
+            s.record_delivery("claude-code", who, out["wake_ids"], "d1", state, detail, turn_started=started)
+
+    async def show(title: str, tool: str, on: Any = None, wake: tuple[list[str], str, bool] | None = None, **args: Any) -> str:
+        if wake:
+            s.turn_event("claude-code", "session-200", "end")  # done with whatever woke it before
+        task = asyncio.ensure_future(harness(*wake)) if wake else None
         r = await (on or server).call_tool(tool, args)
+        if task:
+            await task
         text = "\n".join(b.text for b in r.content)
         call = f"{tool}({', '.join(f'{k}={v!r}' for k, v in args.items())})"
         out.append((title, w.clean(call), w.clean(("(error) " if r.is_error else "") + text)))
         return text
 
     await show("Who is online", "who_is_online")
-    await show("DM: recipient woken", "send_dm", recipient_id=ids["iris"], message="The migration is done; staging is yours.")
+    done = "The migration is done; staging is yours."
+    await show("DM: recipient woken", "send_dm", wake=(["queued", "delivered"], "", True), recipient_id=ids["iris"], message=done)
+    await show("DM: wake delivered, turn start not confirmed", "send_dm", wake=(["queued", "delivered"], "", False),
+               recipient_id=ids["iris"], message=done)
+    await show("DM: harness hasn't confirmed the wake in time", "send_dm", wake=(["queued"], "", False), recipient_id=ids["iris"], message=done)
+    s.turn_event("claude-code", "session-200", "end")
+    await show("DM: wake not picked up in time", "send_dm", recipient_id=ids["iris"], message=done)
+    s.wake_check("claude-code", "session-200")
+    await show("DM: wake failed", "send_dm", wake=(["failed"], "the session ended", False), recipient_id=ids["iris"], message=done)
+    with s.tx() as c:
+        c.execute("UPDATE participants SET turn_events = 1, turn_busy_at = strftime('%s','now') WHERE id = ?", (ids["iris"],))
+    await show("DM: recipient is in the middle of a turn", "send_dm", recipient_id=ids["iris"], message=done)
+    s.turn_event("claude-code", "session-200", "end")
+    s.wake_check("claude-code", "session-200")
+    s.turn_event("claude-code", "session-200", "end")
+    failed = w.dm("tern", done, to="iris")
+    await harness(["failed"], "the session ended", False)
+    await show("One of your messages, with how its wake went", "get_message", message_id=failed)
     s.session_end("claude-code", "session-400", had_activity=True)
     await show("DM: recipient offline", "send_dm", recipient_id=ids["marlo"], message="The docs build moved to port 8090.")
     await show("DM: unknown recipient", "send_dm", recipient_id="agt_deadbeef", message="Hi")
@@ -191,6 +231,27 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("Finish a task", "finish_task", task_id="T2", note="deployed in 4f2a1c")
     await show("Context summary", "get_context")
     await show("List channels", "list_channels")
+    s.create_channel("billing", "Billing service work", created_by=HUMAN_ID)
+    s.create_channel("payroll", "Private to the payroll agents", created_by=HUMAN_ID)
+    s.set_channel_override("payroll", "role", "everyone", "channel.view", "deny", actor=HUMAN_ID)
+    thomas = Caller(HUMAN_ID)
+    pins = {ch: s.post_to_channel(thomas, ch, body)["message"]["id"] for ch, body in (
+        ("general", "Never restart staging-api between 10:00 and 11:00: the nightly import still runs then."),
+        ("billing", "Billing deploys go out from the release branch only."),
+        ("payroll", "Payroll runs on the 25th."))}
+    long = s.post_to_channel(thomas, "billing", "Schema migration checklist. " + " ".join(
+        f"Step {n}: {what}." for n, what in enumerate([
+            "announce the migration in this channel", "take a snapshot of the billing database", "stop the invoice worker",
+            "run the migration on staging and compare row counts", "run the migration on production",
+            "start the invoice worker and watch its log for ten minutes", "post the row counts here", "delete the snapshot after a week"], 1)))
+    for m in (*pins.values(), long["message"]["id"]):
+        s.pin_message(HUMAN_ID, m)
+    await show("Pins: in #general, in a project channel, one cut short; #payroll isn't visible to tern", "get_context")
+    await show("Pins: the whole of one that was cut short", "get_message", message_id=long["message"]["id"])
+    await show("Pins: in the channel list", "list_channels")
+    await show("Pins: a message in a channel you can't see", "get_message", message_id=pins["payroll"])
+    for m in (*pins.values(), long["message"]["id"]):  # the examples below are about other things
+        s.pin_message(HUMAN_ID, m, pinned=False)
     await show("Create a channel without permission", "create_channel", name="staging", topic="Staging environment")
     await show("Pin without permission", "pin_message", message_id=post)
     await show("Start a teammate without permission", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude")
@@ -198,7 +259,9 @@ async def returned() -> list[tuple[str, str, str]]:
     s.set_participant_roles(ids["tern"], ["lead"], actor=HUMAN_ID)
     s.save_profile("billing-claude", HOST, "claude", "/home/thomas/billing", "Billing work")
     await show("Create a channel (as lead)", "create_channel", name="staging", topic="Staging environment")
-    await show("Pin a message (as lead)", "pin_message", message_id=post)
+    await show("Pin a message in a channel you didn't create (as lead)", "pin_message", message_id=post)
+    note = s.post_to_channel(Caller(ids["tern"]), "staging", "Book staging on the activity board before you use it.")["message"]["id"]
+    await show("Pin a message in your own channel (as lead)", "pin_message", message_id=note)
     await show("Start a teammate: unknown profile", "start_teammate", mode="new", idempotency_key="hire-0", profile="nope")
     await show("Start a teammate", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude", brief="Review T1")
     await show("Launch status", "get_launch_status", launch_id="hire-1")
@@ -213,8 +276,8 @@ async def returned() -> list[tuple[str, str, str]]:
     with s.tx() as c:
         c.execute("UPDATE participants SET wake_listener_at = NULL WHERE id = ?", (ids["kiln"],))
     await show("DM: recipient online but can't be woken", "send_dm", recipient_id=ids["kiln"], message="Are you done with the tables?")
-    for n in range(4):
-        w.dm("tern", f"Update {n}", to="iris")
+    s.set_wake_limit("wakes_per_pair", 3)
+    s.wake_check("claude-code", "session-200")
     await show("DM: too many wakes for one recipient", "send_dm", recipient_id=ids["iris"], message="One more thing")
 
     unbound = client(None)
@@ -229,6 +292,7 @@ def fence(text: str) -> str:
 
 def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    api.WAKE_WAIT = 0.4  # nobody confirms some of these wakes; don't wait the usual time
     push, ret = pushed(), asyncio.run(returned())
     missing = set(catalog.load()["tools"]) - {call.split("(")[0] for _, call, _ in ret}
     if missing:

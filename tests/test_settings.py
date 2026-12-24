@@ -3,7 +3,8 @@ from fastapi.testclient import TestClient
 
 from relay.api import create_app
 from relay.db import Database
-from relay.store import IMMEDIATE_PER_SENDER, Caller, NotFound, RelayError, Store
+from relay.store import Caller, NotFound, RelayError, Store
+from relay.wakes import WAKE_LIMITS
 
 
 @pytest.fixture
@@ -83,12 +84,13 @@ def test_always_send_reaches_every_online_agent(store):
 
 def test_configured_delivery_skips_only_the_senders_overall_limit(store):
     sender = agent(store, "c0")
-    others = [agent(store, f"c{i}") for i in range(1, IMMEDIATE_PER_SENDER + 3)]
+    others = [agent(store, f"c{i}") for i in range(1, WAKE_LIMITS["wakes_per_sender"][0] + 3)]
     store.set_channel_setting("general", "send_immediate", [sender])
     msg = store.post_to_channel(me(sender), "#general", "all hands")["message"]
     assert all(g == ("always_send", "immediate") for g in reached(store, msg["id"]).values())
-    for _ in range(5):  # the per-recipient limit still applies
-        msg = store.post_to_channel(me(sender), "#general", "again")["message"]
+    store.set_wake_limit("wakes_per_pair", 1)  # the per-recipient limit still applies
+    store.wake_check("claude-code", "c1")
+    msg = store.post_to_channel(me(sender), "#general", "again")["message"]
     assert reached(store, msg["id"])[others[0]][1] == "normal"
 
 

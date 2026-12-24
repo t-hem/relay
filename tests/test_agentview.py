@@ -35,7 +35,44 @@ def test_a_dm_result_says_whether_the_recipient_was_woken():
     store, client, (me, other) = world()
     r = client.post("/v1/dms", json={"recipient_id": other, "body": "hi"}, headers={"x-relay-tool": "send_dm"}).json()
     assert f"To: " in r and other in r and "They were not woken." in r
-    assert agentview.delivery("immediate", None) == "They are being woken to read it."
+    assert "Wake: not requested" in r and "They were not woken. They are offline" in r
+
+
+def report(**kw):
+    return {"recipient_id": "agt_1", "status": "delivered", "turn_started": None, "read": False, "error": None, **kw}
+
+
+def test_a_wake_result_never_claims_more_than_is_known():
+    said = agentview.wake_said
+    assert said(report()) == "The wake reached their session. They haven't opened the message yet."
+    assert said(report(turn_started=True)).startswith("They were woken and their turn has started.")
+    assert said(report(read=True)) == "They have read it."
+    assert said(report(status="failed", error="session ended")) == "The wake failed. Session ended. The message is still in their inbox."
+    assert "hasn't confirmed" in said(report(status="queued")) and "may not have arrived" in said(report(status="uncertain"))
+
+
+def test_the_roster_says_who_can_be_woken_and_why_not():
+    store, client, (me, other) = world()
+    text = client.get("/v1/participants", params={"online_only": True}, headers={"x-relay-tool": "who_is_online"}).json()
+    assert "| Wake available | Current activity |" in text and "No — listener unavailable" in text
+    store.wake_check("codex", "s1")
+    store.session_start("codex", "box", "s1", "resume", [1], wake_problem="adapter unverified")
+    assert store.get_participant(me)["wake_problem"] == "adapter unverified"
+    store.session_start("codex", "box", "s1", "resume", [1])  # a hook's own report doesn't know
+    assert store.get_participant(me)["wake_problem"] == "adapter unverified"
+    store.session_start("codex", "box", "s1", "resume", [1], wake_problem="")
+    assert store.get_participant(me)["wake_problem"] is None
+
+
+def test_a_long_pin_says_how_to_read_the_rest():
+    store, client, (me, other) = world()
+    short = store.post_to_channel(Caller(other), "general", "Short pin")["message"]["id"]
+    long = store.post_to_channel(Caller(other), "general", "word " * 100)["message"]["id"]
+    for m in (short, long):
+        store.pin_message("thomas", m)
+    text = store.context_packet(me)
+    assert "> Short pin" in text and f"Message {long} is cut short here. Read all of it with get_message." in text
+    assert f"Message {short} is cut" not in text
 
 
 def test_replies_in_a_channel_say_whose_message_they_answer():
@@ -68,4 +105,4 @@ def test_pinned_messages_show_in_the_context():
     store, client, (me, other) = world()
     mid = store.post_to_channel(Caller("thomas"), "general", "Coordinate restarts here first.")["message"]["id"]
     store.pin_message("thomas", mid)
-    assert f"#### #general\n[{mid} · Thomas]\n> Coordinate restarts here first." in store.context_packet(me)
+    assert f"#### #general\n\n[{mid} · Thomas]\n> Coordinate restarts here first." in store.context_packet(me)

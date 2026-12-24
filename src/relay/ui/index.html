@@ -248,6 +248,15 @@
           <h3>Keeping agents running</h3>
           <p>Each machine's Switchboard brings sessions back after an exit, crash or reboot: tick them there. Relay follows whichever conversation each terminal shows.</p>
         </div>
+        <div class="setting" id="set-wakes">
+          <h3>Wake limits</h3>
+          <p>How often one agent may wake others. Messages delivered together count as one wake. Past a limit, messages wait in the inbox until the recipient's next action. Your own messages have no limit.</p>
+          <div class="numbers">
+            <label>Per recipient <input type="number" id="wakesPair" min="1" max="500" step="1"></label>
+            <label>In total <input type="number" id="wakesSender" min="1" max="2000" step="1"></label>
+            <label>Within minutes <input type="number" id="wakesWindow" min="1" max="1440" step="1"></label>
+          </div><div class="err"></div>
+        </div>
       </div>
       <div class="page" id="page-channels" hidden>
         <div class="chanwrap">
@@ -273,7 +282,7 @@
             </div>
             <div class="setting" id="set-send">
               <h3>Always send as immediate</h3>
-              <p>Every post these participants make in this channel wakes every online agent. Each agent still gets at most 4 immediate messages from the same sender in 10 minutes; past that, posts wait in its inbox.</p>
+              <p>Every post these participants make in this channel wakes every online agent. The per-recipient wake limit in Settings still applies; past that, posts wait in the agent's inbox.</p>
               <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
             </div>
             <div class="setting" id="set-overrides">
@@ -1122,8 +1131,18 @@ $("ovRows").addEventListener("change", async (e) => {
   } catch (e2) { err.textContent = e2.message; renderOverrides(); }
 });
 
+const WAKE_LIMITS = [["wakesPair", "wakes_per_pair"], ["wakesSender", "wakes_per_sender"], ["wakesWindow", "wake_window_minutes"]];
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
+  for (const [id, key] of WAKE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.wake_limits[key];
+}
+
+for (const [id, key] of WAKE_LIMITS) {
+  $(id).addEventListener("change", async () => {
+    const err = $("set-wakes").querySelector(".err"); err.textContent = "";
+    try { state.wake_limits = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: Number($(id).value) }) }); }
+    catch (e) { err.textContent = e.message; $(id).value = state.wake_limits[key]; }
+  });
 }
 
 async function changeList(box, id, add) {

@@ -172,6 +172,66 @@ async def test_wake_receipts_are_recorded_and_a_failed_delivery_unreads_the_post
     binding.server.close()
 
 
+async def test_a_dm_result_follows_the_wake_and_a_late_failure_reaches_the_sender(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.1)
+    binding = FakeBinding(str(tmp_path / "s1.sock"))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        task = asyncio.ensure_future(bridge.SessionLink(record, http, "testhost").run())
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
+        store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")
+        token = store.register_shim("claude-code", "testhost", [9])["token"]
+        auth = {"authorization": f"Bearer {token}", "x-relay-tool": "send_dm"}
+        await asyncio.sleep(0.2)
+
+        async def send():
+            return asyncio.ensure_future(http.post("/v1/dms", json={"recipient_id": pid, "body": "x"}, headers=auth))
+
+        # The turn event proves it arrived, whichever of it and the receipt comes first.
+        sent = await send()
+        await until(lambda: len(binding.delivered) == 1, timeout=8)
+        binding.event("turn.started", {"origin": "delivery", "deliveryId": "d1"})
+        text = (await sent).json()
+        assert "Wake: delivered" in text and "Turn started: yes" in text
+        binding.event("turn.completed")
+
+        # Another turn starting proves nothing about the next wake, which then fails after the answer.
+        monkeypatch.setattr("relay.api.WAKE_WAIT", 0.0)
+        text = (await (await send())).json()
+        assert "Wake: pending" in text or "Wake: queued" in text or "Wake: batched" in text
+        await until(lambda: len(binding.delivered) == 2, timeout=8)
+        assert "failures" not in store.inbox_notice("claude-code", "other", split=True)
+        binding.event("delivery.updated", {"deliveryId": "d2", "state": "failed", "reason": {"code": "x", "message": "session ended"}})
+        await until(lambda: store._one("SELECT transport_state s FROM wakes ORDER BY id DESC")["s"] == "failed")
+        said = store.inbox_notice("claude-code", "other", split=True)
+        assert said["context"] is None and "The wake failed. Session ended." in said["failures"] and pid in said["failures"]
+        assert "failures" not in store.inbox_notice("claude-code", "other", split=True)  # told once
+
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True})
+        await asyncio.wait_for(task, 5)
+    binding.server.close()
+
+
+async def test_a_binding_that_cannot_deliver_is_reported_as_unverified(store, tmp_path):
+    binding = FakeBinding(str(tmp_path / "s1.sock"), caps=("injectContext",))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "codex", "socket": binding.path, "harnessPid": 4243,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        task = asyncio.ensure_future(bridge.SessionLink(record, http, "h").run())
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        p = store._one("SELECT * FROM participants WHERE harness = 'codex'")
+        assert p["wake_problem"] == "adapter unverified" and p["wake_listener_at"] is None
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": False})
+        await asyncio.wait_for(task, 5)
+    binding.server.close()
+
+
 def test_a_listener_wake_counts_as_delivered(store):
     a = store.session_start("claude-code", "h", "sa", "startup", [1], cwd="/x")["participant_id"]
     b = store.session_start("claude-code", "h", "sb", "startup", [2], cwd="/x")["participant_id"]

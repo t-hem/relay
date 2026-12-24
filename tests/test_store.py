@@ -11,8 +11,8 @@ def store():
     return Store(Database(":memory:"))
 
 
-def start(store, session_id, ancestors, source="startup", harness="claude-code"):
-    return store.session_start(harness, HOST, session_id, source, ancestors, cwd="/home/t/proj")
+def start(store, session_id, ancestors, source="startup", harness="claude-code", **kw):
+    return store.session_start(harness, HOST, session_id, source, ancestors, cwd="/home/t/proj", **kw)
 
 
 def shim(store, ancestors, harness="claude-code"):
@@ -350,7 +350,7 @@ def test_every_dm_wakes_where_it_can(store):
     ca, a, cb, b = two_agents(store)
     m = store.send_dm(ca, b, "x")["message"]
     assert m["requested_delivery"] == "immediate"
-    assert m["granted_delivery"] == "normal" and "can't be woken right now" in m["downgrade_reason"]
+    assert m["granted_delivery"] == "normal" and "nothing is listening for wakes" in m["downgrade_reason"]
     store.wake_check("claude-code", "sb")  # the plugin's listener connects
     assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "immediate"
     store.session_end("claude-code", "sb", had_activity=True)
@@ -545,20 +545,34 @@ def test_codex_and_vibe_downgrade_with_their_own_reason(store):
     shim(store, [300], harness="codex")
     c = start(store, "sc", [902, 300], harness="codex")["participant_id"]
     m = store.send_dm(ca, c, "x")["message"]
-    assert m["granted_delivery"] == "normal" and "only in a Switchboard terminal" in m["downgrade_reason"]
+    assert m["granted_delivery"] == "normal" and "nothing is listening for wakes" in m["downgrade_reason"]
+    start(store, "sc", [902, 300], harness="codex", wake_problem="adapter unverified")
+    m = store.send_dm(ca, c, "x")["message"]
+    assert "adapter hasn't been verified" in m["downgrade_reason"]
 
 
 def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
     ca, a, cb, b = two_agents(store)
     store.wake_check("claude-code", "sb")
-    grants = [store.send_dm(ca, b, f"m{i}")["message"] for i in range(6)]
-    assert [g["granted_delivery"] for g in grants] == ["immediate"] * 4 + ["normal"] * 2
+    store.messages_per_minute = 1000
+    # Messages that go out together are one wake.
+    assert {store.send_dm(ca, b, f"m{i}")["message"]["granted_delivery"] for i in range(20)} == {"immediate"}
+    store.wake_check("claude-code", "sb")
+    grants = []
+    for i in range(16):
+        grants.append(store.send_dm(ca, b, f"m{i}")["message"])
+        store.wake_check("claude-code", "sb")
+    assert [g["granted_delivery"] for g in grants] == ["immediate"] * 14 + ["normal"] * 2
     assert "which is the limit" in grants[-1]["downgrade_reason"]
     boss = Caller(participant_id="thomas")
     assert all(
         store.send_dm(boss, b, "x")["message"]["granted_delivery"] == "immediate"
         for _ in range(6)
     )
+    store.set_wake_limit("wakes_per_pair", 100)
+    assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "immediate"
+    with pytest.raises(RelayError):
+        store.set_wake_limit("wakes_per_pair", 0)
 
 
 def test_mentions_resolve_ids_nicknames_and_longest_titles(store):

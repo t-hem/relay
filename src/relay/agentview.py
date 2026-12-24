@@ -54,11 +54,49 @@ def fields(*pairs: tuple[str, Any]) -> str:
     return "\n".join(f"{k}: {v}" for k, v in pairs if v not in (None, "", [], ()))
 
 
-def delivery(granted: str, reason: str | None) -> str:
-    """Whether the recipient is being woken, in plain words."""
-    if granted == "immediate":
-        return "They are being woken to read it."
-    return f"They were not woken. {sentence(reason)}" if reason else "It is in their inbox."
+def wake_said(r: dict[str, Any]) -> str:
+    """What became of one wake (wakes.py), in plain words."""
+    why = f" {sentence(r['error'])}" if r["error"] else ""
+    if r["status"] == "not_requested":
+        return f"They were not woken.{why}" if why else "It is in their inbox."
+    if r["read"]:
+        return "They have read it."
+    if r["status"] == "delivered":
+        return ("They were woken and their turn has started." if r["turn_started"]
+                else "The wake reached their session.") + " They haven't opened the message yet."
+    return {
+        "pending": "The wake hasn't been picked up yet." + why,
+        "batched": "They are in the middle of a turn, so the wake goes out when it ends.",
+        "queued": "Their harness has the wake but hasn't confirmed it yet.",
+        "failed": f"The wake failed.{why} The message is still in their inbox.",
+        "uncertain": f"The wake may not have arrived.{why} It isn't sent again, but the message is in their inbox.",
+        "not_needed": "They no longer needed waking for it.",
+    }[r["status"]]
+
+
+def wake_available(p: dict[str, Any]) -> str:
+    return f"No — {p['wake_problem']}" if p["wake_problem"] else "Yes"
+
+
+def wake_status(r: dict[str, Any]) -> str:
+    return r["status"].replace("_", " ")
+
+
+def wake_open(r: dict[str, Any]) -> bool:
+    """Whether more may still be learned about it."""
+    return not r["read"] and r["status"] in ("pending", "batched", "queued", "uncertain")
+
+
+def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
+    """For the sender: wakes that went wrong after the send had answered."""
+    view = View(store, viewer)
+    out = ["## Wake not delivered"]
+    out += [f"Your message {r['message_id']} to {view.full(r['recipient_id'])}: {wake_status(r)}\n\n{wake_said(r)}" for r in reports[:5]]
+    if len(reports) > 5:
+        out.append(f"{len(reports) - 5} more of your messages have the same problem.")
+    out.append("They see it when they next check Relay. Sending it again won't wake them any sooner, so continue work"
+               " that doesn't depend on it.")
+    return "\n\n".join(out)
 
 
 def message(head: list[str], body: str) -> str:
@@ -117,8 +155,13 @@ class View:
 
     def _send_dm(self, out: dict[str, Any]) -> str:
         m, to = out["message"], out["recipient_id"]
-        how = "Thomas sees it in Relay's web page." if to == "thomas" else delivery(m["granted_delivery"], m["downgrade_reason"])
-        return (f"## Direct message sent\n\n{fields(('To', self.full(to)), ('Message ID', m['id']))}\n\n{how}"
+        wake = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != "thomas" else None
+        how = wake_said(wake) if wake else "Thomas sees it in Relay's web page."
+        if wake and wake_open(wake):
+            how += self.t(f" You are told if it fails, and {{tool:get_message}} with message ID {m['id']} shows how it went.")
+        started = {True: "yes", None: "not confirmed"}[wake["turn_started"]] if wake and wake["status"] in ("delivered", "queued", "uncertain") else ""
+        head = fields(("To", self.full(to)), ("Message ID", m["id"]), ("Wake", wake_status(wake) if wake else ""), ("Turn started", started))
+        return (f"## Direct message sent\n\n{head}\n\n{how}"
                 " Sending it doesn't mean they have replied or agreed. Relay tells you when they answer, so"
                 " continue any work that doesn't depend on it.")
 
@@ -127,7 +170,7 @@ class View:
         said = f"## Posted in #{out['channel']}\n\nMessage ID: {m['id']}"
         if m["mentions"]:
             said += "\n\n### Notified\n\n" + "\n".join(
-                f"- {self.full(x['participant_id'])} · {delivery(x['granted_delivery'], x['downgrade_reason'])}" for x in m["mentions"])
+                f"- {self.full(r['recipient_id'])} · {wake_status(r)} · {wake_said(r)}" for r in out["wakes"])
         return said + "\n\nRelay tells you if someone replies to it. Continue your current work."
 
     def _msg(self, m: dict[str, Any]) -> str:
@@ -164,10 +207,13 @@ class View:
                 + "\n\n" + self.t(f"For older messages, call {{tool:get_conversation_history}} with before set to {msgs[0]['id']}."))
 
     def _get_message(self, m: dict[str, Any]) -> str:
+        reports = [r for r in m.get("wakes") or [] if r["recipient_id"] != "thomas"]
         where = f"#{m['channel']}" if m.get("channel") else "a direct message with " + ", ".join(self.full(p) for p in m.get("dm_with", []))
         return (f"## Message {m['id']}\n\n"
                 + fields(("In", where), ("Pinned", "yes" if m.get("pinned") else ""), ("Replies", ", ".join(map(str, m.get("replies") or []))))
-                + "\n\n" + self._msg(m))
+                + "\n\n" + self._msg(m)
+                + "".join(["\n\n### Wakes\n\n" + "\n".join(
+                    f"- {self.full(r['recipient_id'])} · {wake_status(r)} · {wake_said(r)}" for r in reports)] if reports else []))
 
     def _ack_message(self, out: dict[str, Any]) -> str:
         return (f"## Message {out['acknowledged']} acknowledged\n\n" + (f"Note: {out['note']}\n\n" if out["note"] else "")
@@ -184,8 +230,9 @@ class View:
     def _person(self, p: dict[str, Any]) -> str:
         return fields(("ID", p["id"]), ("Username", f"@{p['username']}" if p["username"] else ""), ("Label", p["assignment_label"]),
                       ("Application", p["application"]), ("Responsibilities", p["responsibilities"]),
-                      ("Says it is doing", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
-                      ("Host", p["host"]), ("Status", p["status"]))
+                      ("Current activity", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
+                      ("Host", p["host"]), ("Status", p["status"]),
+                      ("Wake available", wake_available(p)))
 
     def _get_agent_description(self, p: dict[str, Any]) -> str:
         return f"## Agent {self.name(p['id'])}\n\n{self._person(p)}"
@@ -253,6 +300,8 @@ class View:
                 ("Topic", ch["topic"]), ("Unread", ch["unread"] or ""), ("You can", can), ("Archived", "yes" if ch["archived"] else ""))
             for p in ch["pins"]:
                 text += f"\n\n[{p['message_id']} · pinned]\n{quote(p['preview'])}"
+                if p["preview"].endswith("…"):
+                    text += self.t(f"\n\nMessage {p['message_id']} is cut short here. Read all of it with {{tool:get_message}}.")
             out.append(text)
         if data["groups"]:
             out.append("## Mention groups\n\n" + "\n".join(

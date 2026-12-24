@@ -16,6 +16,11 @@ from .db import Database
 from .identity import IdentityError
 from .reqlog import LoggingTransport, LogMiddleware, RequestLog
 from .store import HUMAN_ID, Caller, RelayError, Store, Unauthorized
+from .wakes import SETTLED
+
+# How long a send waits to learn whether the wake arrived. Bridge deliveries are confirmed in about
+# 2 seconds, 4 at most so far; clients give up on a call after 10.
+WAKE_WAIT = 6.0
 
 
 class ShimRegistration(BaseModel):
@@ -39,6 +44,7 @@ class SessionStart(BaseModel):
     profile: str = ""
     delivery_modes: list[str] = []
     tools_revision: int = 0  # 0: a hook from before agent identities
+    wake_problem: str | None = None  # relay-bridge: why this harness can't take wakes, "" if it can
 
 
 class SessionRef(BaseModel):
@@ -49,6 +55,7 @@ class SessionRef(BaseModel):
 class InboxRequest(SessionRef):
     turn: bool = False   # a prompt was submitted: a real turn
     start: bool = False  # session start, resume, clear or compaction
+    split: bool = False  # failed wakes apart from the rest
 
 
 class ChannelCreate(BaseModel):
@@ -181,6 +188,7 @@ class DeliveryReport(BaseModel):
     delivery_id: str | None = None
     state: str
     detail: str = ""
+    turn_started: bool = False  # the harness said this delivery started a turn
 
 
 class SessionEnd(BaseModel):
@@ -390,7 +398,7 @@ def create_app(
 
     @app.post("/v1/sessions/inbox")
     def session_inbox(body: InboxRequest) -> dict[str, Any]:
-        return store.inbox_notice(body.harness, body.session_id, turn=body.turn, start=body.start)
+        return store.inbox_notice(body.harness, body.session_id, turn=body.turn, start=body.start, split=body.split)
 
     @app.post("/v1/sessions/turn")
     def session_turn(body: TurnEvent) -> dict[str, Any]:
@@ -398,7 +406,8 @@ def create_app(
 
     @app.post("/v1/sessions/delivery")
     def session_delivery(body: DeliveryReport) -> dict[str, Any]:
-        return store.record_delivery(body.harness, body.session_id, body.wake_ids, body.delivery_id, body.state, body.detail)
+        return store.record_delivery(body.harness, body.session_id, body.wake_ids, body.delivery_id, body.state, body.detail,
+                                     body.turn_started)
 
     @app.post("/v1/sessions/wait")
     async def session_wait(body: SessionWait) -> dict[str, Any]:
@@ -475,13 +484,30 @@ def create_app(
     def participant(participant_id: str) -> dict[str, Any]:
         return store.get_participant(participant_id)
 
+    async def with_wakes(sent: dict[str, Any], tool: str | None) -> dict[str, Any]:
+        """Add how the message's wakes went. For a caller that shows the result to a model, wait a
+        moment for the harness to confirm; a wake that has to wait for a turn to end is not waited for."""
+        mid = sent["message"]["id"]
+        deadline = asyncio.get_running_loop().time() + (WAKE_WAIT if tool else 0)
+        while True:
+            reports = await asyncio.to_thread(store.wake_reports, mid)
+            open_ = [r for r in reports if r["status"] not in (*SETTLED, "batched") and not r["read"] and not r["error"]]
+            if not open_ or asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(0.2)
+        if tool:
+            await asyncio.to_thread(store.wake_sender_told, mid)
+        return {**sent, "wakes": reports}
+
+    ToolName = Annotated[str | None, Header(alias="x-relay-tool")]
+
     @app.post("/v1/dms")
-    def send_dm(body: DirectMessage, me: Me) -> dict[str, Any]:
-        return store.send_dm(me, body.recipient_id, body.body, body.reply_to)
+    async def send_dm(body: DirectMessage, me: Me, tool: ToolName = None) -> dict[str, Any]:
+        return await with_wakes(await asyncio.to_thread(store.send_dm, me, body.recipient_id, body.body, body.reply_to), tool)
 
     @app.post("/v1/channels/{channel}/messages")
-    def post_to_channel(channel: str, body: ChannelPost, me: Me) -> dict[str, Any]:
-        return store.post_to_channel(me, channel, body.body, body.reply_to)
+    async def post_to_channel(channel: str, body: ChannelPost, me: Me, tool: ToolName = None) -> dict[str, Any]:
+        return await with_wakes(await asyncio.to_thread(store.post_to_channel, me, channel, body.body, body.reply_to), tool)
 
     @app.get("/v1/me/unread")
     def unread(me: Me) -> list[dict[str, Any]]:
@@ -569,7 +595,12 @@ def create_app(
             "me": HUMAN_ID,
             "participants": store.list_participants(),
             "conversations": store.list_conversations(),
+            "wake_limits": store.wake_limits(),
         }
+
+    @app.put("/ui/settings/{key}")
+    def ui_set_setting(key: str, body: SettingValue) -> dict[str, int]:
+        return store.set_wake_limit(key, body.value)
 
     @app.get("/ui/conversations/{conversation_id}/messages")
     def ui_messages(conversation_id: int, limit: int = 200) -> list[dict[str, Any]]:

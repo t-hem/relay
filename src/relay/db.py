@@ -342,6 +342,8 @@ class Database:
             "transport_state": "TEXT",
             "transport_detail": "TEXT",
             "transport_at": "REAL",  # when transport_state was last reported
+            "turn_started_at": "REAL",  # the harness said this delivery started a turn
+            "sender_told": "INTEGER NOT NULL DEFAULT 0",  # its failure has been shown to the sender
         },
         "conversations": {
             "topic": "TEXT NOT NULL DEFAULT ''",   # channels only
@@ -375,6 +377,8 @@ class Database:
             "hook_ancestors": "TEXT",
             # When the plugin's immediate-delivery listener last asked for wakes.
             "wake_listener_at": "REAL",
+            # Why its harness can't take wakes although it is linked (relay-bridge), or empty.
+            "wake_problem": "TEXT NOT NULL DEFAULT ''",
             # Set when a wake is handed out, cleared when the listener asks again: the
             # agent is taking the woken turn, and later wakes queue until it is done.
             "wake_outstanding": "INTEGER NOT NULL DEFAULT 0",

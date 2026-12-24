@@ -46,8 +46,11 @@ class SessionLink:
         self.binding: BindingClient | None = None
         self.scope: str | None = None  # how the unread notice is injected, if at all
         self._unshown: tuple[str, str] | None = None  # (conversation, notice) not yet in its context
+        self._failures: list[tuple[str, str]] = []  # (conversation, failed-wake notice), likewise
+        self._failure_n = 0
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
+        self._started: set[str] = set()  # deliveries a turn started from before `deliver` had answered
 
     # -- Relay's server -------------------------------------------------------------------------
 
@@ -68,9 +71,10 @@ class SessionLink:
             "cwd": snap.get("cwd") or "", "model": snap.get("model") or "", "profile": snap.get("profile") or "",
             "parent_session_id": parent, "tools_revision": config.TOOLS_REVISION,
             "delivery_modes": ["immediate"] if "deliver" in caps else [],
+            "wake_problem": "" if "deliver" in caps else "adapter unverified",
         })
         await self._notice(start=True)
-        if self._wake_task is None or self._wake_task.done():
+        if "deliver" in caps and (self._wake_task is None or self._wake_task.done()):
             self._wake_task = asyncio.ensure_future(self._wakes())
 
     async def _end(self, reason: str, had_activity: bool | None) -> None:
@@ -89,11 +93,19 @@ class SessionLink:
         if self.conversation is None or self.scope is None or self.binding is None:
             return
         said = await self._post("/v1/sessions/inbox", {"harness": self.harness, "session_id": self.conversation,
-                                                       "turn": turn, "start": start})
+                                                       "turn": turn, "start": start, "split": True})
         # Relay gives each notice once, so keep it until the binding has taken it. A newer one
         # counts every unread message, so it replaces the one kept.
         if said.get("context"):
             self._unshown = (self.conversation, said["context"])
+        if said.get("failures"):
+            self._failures.append((self.conversation, said["failures"]))
+        while self._failures:
+            conv, text = self._failures[0]
+            if conv == self.conversation:  # each in its own slot: they add up, unlike unread notices
+                await self.binding.inject_context(f"relay.wakes.{self._failure_n}", text, self.scope)
+                self._failure_n = (self._failure_n + 1) % 20
+            self._failures.pop(0)
         if self._unshown is None:
             return
         conv, text = self._unshown
@@ -158,6 +170,8 @@ class SessionLink:
                               parent=data.get("previousConversationId") if data.get("reason") == "fork" else None)
         elif kind == "turn.started":
             await self._turn("start")
+            if data.get("origin") == "delivery" and data.get("deliveryId"):
+                await self._turn_from(str(data["deliveryId"]))
             await self._notice(turn=True)
         elif kind in ("turn.completed", "turn.failed"):
             await self._turn("end")
@@ -165,7 +179,7 @@ class SessionLink:
             conv = self._deliveries[data["deliveryId"]]
             reason = data.get("reason") or {}
             await self._report(conv, [], data["deliveryId"], str(data.get("state")), str(reason.get("message", "")))
-            if data.get("state") in ("delivered", "failed"):
+            if data.get("state") == "failed":
                 self._deliveries.pop(data["deliveryId"], None)
         elif kind == "model.changed" and self.conversation:
             pass  # recorded at the next session start; Relay shows the model from start reports
@@ -173,6 +187,14 @@ class SessionLink:
             await self._end(str(data.get("reason", "")), data.get("hadActivity"))
             return True
         return False
+
+    async def _turn_from(self, did: str) -> None:
+        """The harness says a delivery started this turn, so it certainly arrived."""
+        conv = self._deliveries.pop(did, None)
+        if conv is None:
+            self._started = {*list(self._started)[-20:], did}  # its receipt is still on the way
+        else:
+            await self._report(conv, [], did, "delivered", "", turn_started=True)
 
     async def _notices(self) -> None:
         """While the binding lives, the session is alive: keep it online in Relay, and keep its
@@ -215,17 +237,25 @@ class SessionLink:
                 # Anything else was refused: failed, and Relay puts the posts back to unread.
                 state = "uncertain" if e.code in UNCERTAIN_CODES else "failed"
                 did, detail = None, f"{e.code}: {e.message}"
-            if did and state in ("queued", "uncertain"):
+            started = str(did) in self._started
+            if started:
+                self._started.discard(str(did))
+                state = "delivered"
+            elif did and state != "failed":
                 self._deliveries[str(did)] = conv
+                for old in list(self._deliveries)[:-50]:  # delivered, but never tied to a turn
+                    del self._deliveries[old]
             log.info("wake for %s: %s %s", conv, state, detail)
-            await self._report(conv, wake_ids, did, state, detail)
+            await self._report(conv, wake_ids, did, state, detail, turn_started=started)
 
-    async def _report(self, conv: str, wake_ids: list[int], delivery_id: Any, state: str, detail: str) -> None:
+    async def _report(self, conv: str, wake_ids: list[int], delivery_id: Any, state: str, detail: str,
+                      turn_started: bool = False) -> None:
         if state not in ("queued", "delivered", "failed", "uncertain"):
             return
         try:
             await self._post("/v1/sessions/delivery", {"harness": self.harness, "session_id": conv, "wake_ids": wake_ids,
-                                                       "delivery_id": delivery_id, "state": state, "detail": detail})
+                                                       "delivery_id": delivery_id, "state": state, "detail": detail,
+                                                       "turn_started": turn_started})
         except httpx.HTTPError as e:
             log.warning("delivery report for %s failed: %r", conv, e)
 

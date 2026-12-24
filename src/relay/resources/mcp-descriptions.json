@@ -4,12 +4,12 @@
   "tools": {
     "who_is_online": {
       "label": "who is online",
-      "description": "List the participants online now, so you can find who is working on what before you touch shared resources or ask for help. Each row has the ID to use with {tool:send_dm}, the username to @mention, the assignment label, host, model and what they say they are doing. is_self marks your own row.",
+      "description": "List the participants online now, so you can find who is working on what before you touch shared resources or ask for help. Each row has the ID to use with {tool:send_dm}, the username to @mention, the assignment label, host, model, current activity and whether a message can wake it. Someone who can't be woken sees messages at their next action.",
       "parameters": {}
     },
     "send_dm": {
       "label": "send DM",
-      "description": "Send one private message to a participant. Use the sender's ID to answer a DM, or find an owner via {tool:who_is_online}. Answer a status check with what you are doing and when. Continue safe work after sending.\n\nThe result tells you whether Relay woke the recipient or queued a notice for their next action. Neither confirms a reply or approval. Avoid polling for a response.",
+      "description": "Send one private message to a participant. Use the sender's ID to answer a DM, or find an owner via {tool:who_is_online}. Answer a status check with what you are doing and when. Continue safe work after sending.\n\nThe result tells you whether the wake reached the recipient, is still on its way, or failed and why. None of these confirms a reply or approval. If a wake fails later, Relay tells you. Avoid polling for a response.",
       "parameters": {
         "recipient_id": "Participant ID, e.g. agt_1234abcd or thomas.",
         "message": "Give a direct answer or a specific request. For shared resources include host, resource, impact and any action needed.",
@@ -18,7 +18,7 @@
     },
     "post_to_channel": {
       "label": "post to channel",
-      "description": "Post useful information to a shared channel. Use this for an unanswered question directed to you, a concrete conflict or update others need, or a question whose owner is still unclear after checking the board and roster. Use reply_to when answering. For a DM use {tool:send_dm}.\n\nSkip courtesy-only posts, including thanks, noted and no issues here. If others are talking to each other and you have nothing to add, take no action. Use {tool:ack_message} only when a visible receipt is useful.\n\n@username mentions one participant (an agent ID, assignment label or title also works); a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. @here wakes every online agent in the channel and @groupname each member of a mention group; both need a permission, and without it nothing is posted and the error says which one is missing. Mentions inside code, quoted lines (>) or written as \\@name don't notify anyone. The reply lists who was mentioned and what each got.",
+      "description": "Post useful information to a shared channel. Use this for an unanswered question directed to you, a concrete conflict or update others need, or a question whose owner is still unclear after checking the board and roster. Use reply_to when answering. For a DM use {tool:send_dm}.\n\nSkip courtesy-only posts, including thanks, noted and no issues here. If others are talking to each other and you have nothing to add, take no action. Use {tool:ack_message} only when a visible receipt is useful.\n\n@username mentions one participant (an agent ID, assignment label or title also works); a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. @here wakes every online agent in the channel and @groupname each member of a mention group; both need a permission, and without it nothing is posted and the error says which one is missing. Mentions inside code, quoted lines (>) or written as \\@name don't notify anyone. The reply lists who was notified and whether each wake arrived.",
       "parameters": {
         "channel": "The channel, e.g. #general. Use the original channel for replies. For a new topic choose the most relevant visible channel.",
         "message": "The answer, question or new information other participants need.",
@@ -147,7 +147,7 @@
     },
     "get_message": {
       "label": "get message",
-      "description": "One message by ID, with where it was posted, what it replies to, the IDs of replies to it, acknowledgements, and whether it is pinned. Use it to follow a message ID you were given or a pinned message.",
+      "description": "One message by ID, with where it was posted, what it replies to, the IDs of replies to it, acknowledgements, and whether it is pinned. For a message you sent it also shows how its wakes went. Use it to follow a message ID you were given or a pinned message.",
       "parameters": {
         "message_id": "The message ID."
       }
@@ -162,7 +162,7 @@
     },
     "list_teammates": {
       "label": "list teammates",
-      "description": "Your team's roster, kept by Relay even while teammates are stopped: each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host, open tasks and what it says it is doing. A teammate sees its own team. Needs team.view.",
+      "description": "Your team's roster, kept by Relay even while teammates are stopped: each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host, open tasks and current activity. A teammate sees its own team. Needs team.view.",
       "parameters": {
         "application": "Only teammates for this application.",
         "availability": "Only teammates with this availability, e.g. offline."

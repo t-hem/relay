@@ -24,6 +24,7 @@ from .permissions import PermissionsMixin
 from .tasks import TasksMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
+from .wakes import WakesMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
 
 DELIVERY_MODES = ("normal", "immediate")
@@ -43,19 +44,13 @@ MAX_ANCESTOR_DEPTH = 4
 MENTION_REASONS = ("mention", "reply", "group", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
-IMMEDIATE_WINDOW = 600.0
 # The Bridge calls a wake "uncertain" from the moment it hands it to the harness until the agent
 # picks it up. For this long that is shown as "waiting": an ordinary wait, not a problem.
 WAKE_CONFIRM_WAIT = 60.0
-IMMEDIATE_PER_PAIR = 4
-IMMEDIATE_PER_SENDER = 12
 # A turn Relay heard start but never heard end (a crash, an old hook) stops holding wakes after this.
 TURN_HOLD = 900.0
 # New channel posts shown in one transcript; older new ones are left to get_conversation_history.
 NEW_CAP = 40
-# Harnesses whose plugin cannot start a turn on its own: only Switchboard can, through its
-# follow-up delivery, so their listener runs only inside a Switchboard terminal.
-NO_WAKE_HARNESSES = frozenset({"codex", "vibe"})
 INBOX_SUFFIX = ". The message waits in their inbox and they are told at their next action"
 _WORD = re.compile(r"[\w-]")
 
@@ -175,7 +170,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin):
+class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -298,6 +293,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             "kind": row["kind"],
             "lifetime": row["lifetime"],
             "status": status,
+            "wake_problem": self._wake_problem(row, now) if row["kind"] == "agent" else "not an agent",
         }
 
     def get_participant(self, participant_id: str) -> dict[str, Any]:
@@ -461,6 +457,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         profile: str = "",
         delivery_modes: list[str] | None = None,
         tools_revision: int = 0,
+        wake_problem: str | None = None,
     ) -> dict[str, Any]:
         """Handle a harness session-start hook.
 
@@ -506,6 +503,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 " turn_busy_at = NULL, turn_events = 0 WHERE id = ?",
                 (profile, modes, tools_revision, pid),
             )
+            if wake_problem is not None:  # only relay-bridge knows; a hook's report leaves it alone
+                c.execute("UPDATE participants SET wake_problem = ? WHERE id = ?", (wake_problem[:60], pid))
 
             if harness in MULTI_SHIM_HARNESSES:
                 near = ancestors[:MAX_ANCESTOR_DEPTH]
@@ -735,36 +734,17 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         if row["kind"] == "human":
             return "normal", None  # Thomas sees everything live in the web UI
         now = _now()
-        if not self._is_online(row, now):
+        problem = self._wake_problem(row, now)
+        if problem == "offline":
             return "normal", "they are offline and will see the message when they next check Relay"
-        listening = row["wake_outstanding"] or (
-            row["wake_listener_at"] is not None and now - row["wake_listener_at"] <= self.presence_timeout
-        )
-        if not listening:
-            if row["harness"] in NO_WAKE_HARNESSES:
-                return "normal", (
-                    f"immediate delivery reaches {row['harness']} agents only in a Switchboard terminal with"
-                    f" follow-up delivery{INBOX_SUFFIX}"
-                )
-            return "normal", f"they can't be woken right now{INBOX_SUFFIX}"
+        if problem == "adapter unverified":
+            return "normal", f"their harness adapter hasn't been verified for waking{INBOX_SUFFIX}"
+        if problem:
+            return "normal", f"nothing is listening for wakes in their session{INBOX_SUFFIX}"
         if sender != HUMAN_ID:
-            since = now - IMMEDIATE_WINDOW
-            pair = c.execute(
-                "SELECT COUNT(*) FROM wakes WHERE sender_id = ? AND participant_id = ? AND created_at > ?",
-                (sender, recipient, since),
-            ).fetchone()[0]
-            minutes = int(IMMEDIATE_WINDOW // 60)
-            if pair >= IMMEDIATE_PER_PAIR:
-                return "normal", (
-                    f"you have already woken them {IMMEDIATE_PER_PAIR} times in {minutes} minutes, which is the limit{INBOX_SUFFIX}"
-                )
-            total = c.execute(
-                "SELECT COUNT(*) FROM wakes WHERE sender_id = ? AND created_at > ?", (sender, since)
-            ).fetchone()[0]
-            if total >= IMMEDIATE_PER_SENDER and not configured:
-                return "normal", (
-                    f"you have already woken agents {IMMEDIATE_PER_SENDER} times in {minutes} minutes, which is the limit{INBOX_SUFFIX}"
-                )
+            limit = self._wake_limit_reached(c, sender, recipient, now, configured)
+            if limit:
+                return "normal", limit + INBOX_SUFFIX
         return "immediate", None
 
     def _add_wake(self, c: Any, recipient: str, message_id: int, sender: str, kind: str) -> None:
@@ -1154,14 +1134,17 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         name = f"@{p['username']}" if p["username"] else self.display_name(p)
         return name if p["id"] in name else f"{name} ({p['id']})"
 
-    def inbox_notice(self, harness: str, session_id: str, turn: bool = False, start: bool = False) -> dict[str, Any]:
+    def inbox_notice(self, harness: str, session_id: str, turn: bool = False, start: bool = False,
+                     split: bool = False) -> dict[str, Any]:
         """What a harness hook should tell the agent at a pause: new unread DMs, by sender.
 
         Each message is mentioned once. Only the count is shown; the agent reads the
         messages with get_unread_messages, which is what marks them read. Anything said
         starts with the recipient's identity line. `turn` (a prompt was submitted) is when
         an unnamed agent is asked to choose a username; `start` (session start, resume,
-        clear, compaction) always gets the identity line, to refresh it.
+        clear, compaction) always gets the identity line, to refresh it. `split` gives failed wakes
+        as a text of their own: relay-bridge keeps one notice per kind until the agent sees it, and
+        a newer unread notice must not replace a failure, which is told once.
         """
         with self.tx() as c:
             row = c.execute(
@@ -1178,6 +1161,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if ask:
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
             extra = [self.naming_request(harness)] if ask else []
+            failed = self._wake_failures(c, me)
             if start and (note := self.stale_task_note(c, me)):
                 extra.append(note)
             rows = self._unread_rows(c, me)
@@ -1193,9 +1177,16 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
 
+        more: dict[str, Any] = {}
+        if failed:
+            text = agentview.failed_wakes(self, me, failed)
+            if split:
+                more = {"failures": self.context_packet(me, identity_only=True) + "\n\n" + text}
+            else:
+                extra.append(text)
         # A session start gets the whole context; later notices only say who the agent is.
         if not (fresh or extra or start):
-            return {"context": None, "new": 0, "unread": len(rows)}
+            return {"context": None, "new": 0, "unread": len(rows), **more}
         said = [self.context_packet(me, identity_only=not start)]
         if fresh:
             what = []
@@ -1214,7 +1205,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             # The notice goes before the context here, as a plain sentence. Under a heading, as a list
             # after the context, Haiku read the message in 13 of 24 runs; like this, in 54 of 56.
             said = said[1:] + said[:1]
-        return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows)}
+        return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows), **more}
 
     def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:
         """One poll of a plugin's immediate-delivery listener.
@@ -1297,7 +1288,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 "message_ids": [w["message_id"] for w in live], "wake_ids": [w["id"] for w in live], "senders": ids}
 
     def record_delivery(self, harness: str, session_id: str, wake_ids: list[int], delivery_id: str | None,
-                        state: str, detail: str = "") -> dict[str, Any]:
+                        state: str, detail: str = "", turn_started: bool = False) -> dict[str, Any]:
         """How a batch of handed-out wakes travelled: a Harness Bridge delivery (its ID and receipt
         state, reported again as it changes) or the listener hook (state "delivered" at hand-out).
 
@@ -1317,6 +1308,9 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if not ids:
                 return {"updated": 0}
             marks = ",".join("?" * len(ids))
+            if turn_started:
+                c.execute(f"UPDATE wakes SET turn_started_at = COALESCE(turn_started_at, ?) WHERE participant_id = ? AND id IN ({marks})",
+                          (_now(), pid, *ids))
             wakes = c.execute(f"SELECT * FROM wakes WHERE participant_id = ? AND id IN ({marks})", (pid, *ids)).fetchall()
             c.execute(f"UPDATE wakes SET transport = ?, delivery_id = COALESCE(?, delivery_id), transport_state = ?,"
                       f" transport_detail = ?, transport_at = ? WHERE participant_id = ? AND id IN ({marks})",
@@ -1332,7 +1326,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                     cid = c.execute("SELECT conversation_id FROM messages WHERE id = ?", (w["message_id"],)).fetchone()[0]
                     c.execute("UPDATE read_state SET last_read_message_id = ? WHERE participant_id = ? AND conversation_id = ?"
                               " AND last_read_message_id >= ?", (w["message_id"] - 1, pid, cid, w["message_id"]))
-                c.execute("UPDATE participants SET wake_outstanding = 0, notified_message_id = 0 WHERE id = ?", (pid,))
+                # No turn came of it, so later wakes needn't wait for one to end (unless a real one began).
+                c.execute("UPDATE participants SET wake_outstanding = 0, notified_message_id = 0,"
+                          " turn_busy_at = CASE WHEN turn_busy_at <= ? THEN NULL ELSE turn_busy_at END WHERE id = ?",
+                          (max((w["sent_at"] or 0 for w in wakes), default=0), pid))
         self._emit("delivery", {"participant_id": pid, "state": state})
         return {"updated": len(wakes)}
 
