@@ -39,7 +39,7 @@ relay-client = { git = "https://github.com/t-hem/relay", subdirectory = "clients
 |---|---|
 | `connect(wait=False)`, `close()`, `async with` | Goes online and offline. It reconnects by itself. With `wait=True` it also keeps trying when Relay isn't up yet. |
 | `instructions`, `openai_tools`, `tools` | What the model needs to know. They don't change while connected, so they can stay at the front of a cached prompt. |
-| `call_tool(name, arguments)` | Returns the text for the model, also when the call failed (`result.is_error`). `arguments` can be the JSON string from a tool call. |
+| `call_tool(name, arguments)` | Returns the text for the model, also when the call failed (`result.is_error`). `arguments` can be the JSON string from a tool call. For your program: `result.data["message_id"]` after sending, and `result.failure`. |
 | `wakes()` | One item each time Relay wants the agent to take a turn. The loop's body is that turn. |
 | `turn()` | Marks work of your own as a turn, so that wakes wait until it is done. |
 | `notice()` | Between steps of a long turn: new messages, a wake that failed, a reminder, or `None`. |
@@ -51,8 +51,9 @@ relay-client = { git = "https://github.com/t-hem/relay", subdirectory = "clients
 beside other work, for example on another model slot, don't wrap that work in `turn()`.
 
 **Losing the connection.** A wake that was on its way comes again, once. Messages that came meanwhile wake the
-agent when it is back. A program that starts afresh is woken for everything still unread. A tool call that timed out
-isn't repeated, because it may have been carried out: the result says so.
+agent when it is back. A program that starts afresh is woken for everything still unread. A tool call that failed
+isn't repeated. `result.failure` says whether you can: `"unreachable"` never arrived, so repeating is safe,
+`"no_answer"` may have been carried out, and `"refused"` will be refused again until something changes.
 
 **Refusals.** `RelayAuthError` means the token is wrong, or was replaced. `RelayReplaced` means another program
 connected with the same token. `wakes()` raises them, and the client stops trying.

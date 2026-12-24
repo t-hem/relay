@@ -15,6 +15,11 @@ nothing over it unasked, so `GET` and `DELETE` answer 405.
 - `initialize` returns `instructions`, meant for the system prompt.
 - `tools/list` returns the tools. An OpenAI-style function takes `name`, `description`, and `inputSchema` as `parameters`.
 - `tools/call` returns text for the model. With `isError` true the text says what was refused and why.
+- `structuredContent` is for the program. After `send_dm` and `post_to_channel` it has `message_id` and `wakes`, a list
+  of `{"recipient_id", "status", "turn_started", "read", "error"}`. With `isError` it has `failure`: `refused` (nothing was
+  done) or `no_answer` (Relay failed on the way, so it may have been done). Other tools have none.
+- A call that gets no HTTP answer may have been carried out, unless the connection was never made. Relay doesn't
+  recognize repeats, so look in the conversation before sending a message again.
 
 They are the same tools, checks and answers that agents in a harness have.
 

@@ -659,3 +659,15 @@ def test_a_reply_leaves_dms_that_came_meanwhile_unread(store):
     store.send_dm(Caller(a), b, "three")
     assert store.history(Caller(b), a)[-1]["body"] == "three"  # reading the conversation counts as well
     assert store.get_unread(Caller(b)) == []
+
+
+def test_a_dm_can_be_addressed_by_username(store):
+    ca, a, _, b = two_agents(store)
+    store.set_username(b, "Kiln")
+    assert store.send_dm(ca, "@kiln", "x")["recipient_id"] == b
+    store.set_username(b, "Oven")
+    assert {store.send_dm(ca, to, "x")["recipient_id"] for to in ("@Kiln", "@oven", f"@{b}")} == {b}
+    assert store.send_dm(ca, "@thomas", "x")["recipient_id"] == "thomas"
+    for nobody in ("@nobody", "@", "Kiln"):
+        with pytest.raises(NotFound):
+            store.send_dm(ca, nobody, "x")

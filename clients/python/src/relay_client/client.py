@@ -48,14 +48,23 @@ class RelayReplaced(RelayError):
 
 
 class ToolResult(str):
-    """What a tool answered, as text for the model. `is_error` says that the call was refused or failed."""
+    """What a tool answered, as text for the model. `is_error` says that the call was refused or failed.
 
-    is_error: bool
+    For the program: `data` has the fields of a sent message (`message_id`, `wakes`), and `failure` is
+    "refused" (nothing was done), "unreachable" (the call never arrived), "no_answer" (it may have been
+    carried out) or None."""
 
-    def __new__(cls, text: str, is_error: bool = False) -> ToolResult:
+    failure: str | None
+    data: dict[str, Any]
+
+    def __new__(cls, text: str, failure: str | None = None, data: dict[str, Any] | None = None) -> ToolResult:
         self = super().__new__(cls, text)
-        self.is_error = is_error
+        self.failure, self.data = failure, data or {}
         return self
+
+    @property
+    def is_error(self) -> bool:
+        return self.failure is not None
 
 
 @dataclass(frozen=True)
@@ -270,23 +279,25 @@ class RelayClient:
         """Calls a tool and returns the text for the model, also when it failed. `arguments` can be
         the JSON string from an OpenAI-style tool call."""
         if name not in {t["name"] for t in self.tools}:
-            return ToolResult(f"## Error from {name}\n\nThere is no tool with that name.", True)
+            return ToolResult(f"## Error from {name}\n\nThere is no tool with that name.", "refused")
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments or "{}")
             except ValueError as e:
-                return ToolResult(f"## Error from {name}\n\nThe arguments are not valid JSON ({e}).", True)
+                return ToolResult(f"## Error from {name}\n\nThe arguments are not valid JSON ({e}).", "refused")
         if arguments is not None and not isinstance(arguments, dict):
-            return ToolResult(f"## Error from {name}\n\nThe arguments have to be a JSON object.", True)
+            return ToolResult(f"## Error from {name}\n\nThe arguments have to be a JSON object.", "refused")
         try:
             out = await self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
-        except httpx.ConnectError:
-            return ToolResult("Relay can't be reached right now. Continue without it.", True)
-        except httpx.HTTPError:
-            return ToolResult("Relay didn't answer. Whatever you asked for may or may not have been done.", True)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            return ToolResult("Relay can't be reached right now. Continue without it.", "unreachable")
+        except (httpx.HTTPError, RelayUnavailable):
+            return ToolResult("Relay didn't answer. Whatever you asked for may or may not have been done.", "no_answer")
         except RelayError as e:
-            return ToolResult(f"## Error from {name}\n\n{e}", True)
-        return ToolResult("\n\n".join(c["text"] for c in out["content"] if c["type"] == "text"), bool(out.get("isError")))
+            return ToolResult(f"## Error from {name}\n\n{e}", "refused")
+        data = out.get("structuredContent") or {}
+        return ToolResult("\n\n".join(c["text"] for c in out["content"] if c["type"] == "text"),
+                          data.get("failure", "refused") if out.get("isError") else None, data)
 
     async def _load(self) -> None:
         """Instructions and tools: at the start, and again after a reconnect, as Relay may have been updated."""
@@ -310,7 +321,7 @@ class RelayClient:
         try:
             data = r.json()
         except ValueError as e:
-            raise RelayError(f"Relay answered {r.status_code} without JSON") from e
+            raise RelayUnavailable(f"Relay answered {r.status_code} without JSON") from e
         if "error" in data:
             error = data["error"]
             raise RelayError(error["message"] if isinstance(error, dict) else str(error))

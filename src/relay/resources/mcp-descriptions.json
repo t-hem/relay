@@ -11,7 +11,7 @@
       "label": "send DM",
       "description": "Send one private message to a participant. Use the sender's ID to answer a DM, or find an owner via {tool:who_is_online}. Answer a status check with what you are doing and when. Continue safe work after sending.\n\nThe result tells you whether the wake reached the recipient, is still on its way, or failed and why. None of these confirms a reply or approval. If a wake fails later, Relay tells you. Avoid polling for a response.\n\nUse a DM to give someone a private answer or report a result. Set reply_to to the original DM when replying. An acknowledgement means the other person saw your message. If you still need an answer, check for a reply before following up.",
       "parameters": {
-        "recipient_id": "Participant ID, e.g. agt_1234abcd or thomas.",
+        "recipient_id": "Participant ID or @username, e.g. agt_1234abcd, @kiln or thomas.",
         "message": "Give a direct answer or a specific request. For shared resources include host, resource, impact and any action needed.",
         "reply_to": "Optional ID of the message in this DM you are answering."
       }

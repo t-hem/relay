@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 
+import httpx
 import pytest
 
 from relay.db import Database
@@ -50,6 +51,7 @@ def test_the_whole_loop(store):
                     late = [store.send_dm(Caller(a), pid, x)["message"]["id"] for x in ("four", "five")]
                     out = await relay.call_tool("send_dm", json.dumps({"recipient_id": a, "message": "Yes", "reply_to": first}))
                     assert not out.is_error and "sent" in out
+                    assert out.data["message_id"] == store.conversation_messages(a, pid)[-1]["id"] and out.data["wakes"][0]["recipient_id"] == a
                 else:
                     break
             assert seen == [[first], late]
@@ -58,7 +60,7 @@ def test_the_whole_loop(store):
             for name, args, words in (("ack_message", {}, "no tool"), ("send_dm", "{nope", "not valid JSON"), ("send_dm", "[]", "JSON object"),
                                       ("send_dm", {"recipient_id": "agt_00000000", "message": "x"}, "Error")):
                 out = await relay.call_tool(name, args)
-                assert out.is_error and words in out
+                assert out.is_error and out.failure == "refused" and words in out
         assert store.get_participant(pid)["status"] == "offline" or await until(lambda: store.get_participant(pid)["status"] == "offline")
 
     with serving(store) as url:
@@ -139,6 +141,29 @@ def test_refusals(store):
             await anext(two.wakes())
         await one.close()
         await two.close()
+
+    with serving(store) as url:
+        run(main(url))
+
+
+def test_a_failure_says_whether_the_call_may_have_been_carried_out(store, monkeypatch):
+    made = store.create_external("Tern")
+    a = agent(store, 1)
+    args = {"recipient_id": a, "message": "x"}
+
+    def broken(mid):
+        raise RuntimeError("after the message was stored")
+
+    async def main(url):
+        async with RelayClient(url, made["token"]) as relay:
+            monkeypatch.setattr(store, "wake_reports", broken)
+            assert (await relay.call_tool("send_dm", args)).failure == "no_answer"
+            assert len(store.history(Caller(a), made["participant"]["id"])) == 1
+            for error, kind in ((httpx.ConnectError, "unreachable"), (httpx.ConnectTimeout, "unreachable"), (httpx.ReadTimeout, "no_answer")):
+                async def fail(*_, error=error, **__):
+                    raise error("x")
+                monkeypatch.setattr(relay._http, "post", fail)
+                assert (await relay.call_tool("send_dm", args)).failure == kind
 
     with serving(store) as url:
         run(main(url))

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -35,6 +36,11 @@ PENDING = "Relay doesn't know which conversation this is yet."
 
 class RelayRefusal(ToolError):
     """Relay's answer to a call it refused, already written for the model."""
+
+
+# What the running tool call gives a program rather than a model. Only external agents get it (external_api.py).
+_for_program: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("relay_for_program", default=None)
+
 
 INSTRUCTIONS = catalog.instructions()
 
@@ -61,6 +67,8 @@ async def bridge_whoami() -> dict[str, Any]:
 
 
 class RelayClient:
+    structured = False  # whether tool results also carry fields for a program
+
     def __init__(self, harness: str, url: str, app_token: str | None):
         self.harness = harness
         self.http = httpx.AsyncClient(base_url=url, timeout=10)
@@ -108,12 +116,18 @@ class RelayClient:
                 raise ToolError("Relay can't be reached right now. Continue without it, and tell Thomas if you needed it.") from e
             try:
                 r = await self.http.request(method, path, headers={
-                    "Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {})}, **kw)
+                    "Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {}),
+                    **({"X-Relay-Structured": "1"} if self.structured else {})}, **kw)
             except httpx.HTTPError as e:
                 raise ToolError("Relay didn't answer. Whatever you asked for may or may not have been done.") from e
             if r.status_code == 401 and not self.app_token and attempt == 1:
                 self.token = None  # our registration was swept; register again
                 continue
+            if (fields := _for_program.get()) is not None:
+                if r.is_error:  # a 5xx may have come after the message was stored
+                    fields["failure"] = "no_answer" if r.status_code >= 500 else "refused"
+                elif said := r.headers.get("x-relay-result"):
+                    fields.update(json.loads(said))
             if r.is_error and r.headers.get("x-relay-rendered"):
                 raise RelayRefusal(r.json()["error"])
             if r.is_error:
@@ -169,17 +183,24 @@ class IdentityServer(MCPServer):
 
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        fields: dict[str, Any] | None = {} if self.client.structured else None
+        _for_program.set(fields)
         try:
-            return await super().call_tool(name, arguments, context)
+            out = await super().call_tool(name, arguments, context)
+            if fields and isinstance(out, CallToolResult):
+                out = out.model_copy(update={"structured_content": fields})
+            return out
         except ToolError as e:
             cause = e.__cause__ if isinstance(e.__cause__, ToolError) else None
             text = str(cause) if isinstance(cause, RelayRefusal) else f"## Error from {name}\n\n{cause or e}"
-            return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+            return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True,
+                                  structured_content={"failure": "refused", **fields} if fields is not None else None)
 
 
 def build_server(client: RelayClient) -> MCPServer:
     # Every tool returns plain JSON text with no structured copy: a harness that finds
     # structured content shows only that (Claude Code does), which would hide the identity block.
+    # External agents run their own loop, so they do get one, for the program (IdentityServer).
     mcp = IdentityServer(client, name="relay", instructions=INSTRUCTIONS)
 
     def described(name: str):

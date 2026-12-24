@@ -301,6 +301,15 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
             raise NotFound(f"no participant {participant_id!r}")
         return self._describe(row, _now())
 
+    def _named(self, at_name: str) -> str:
+        """The ID behind @username or @ID. A name someone used before still leads to them: nobody else can take it."""
+        name = at_name[1:].strip()
+        row = self._one("SELECT id FROM participants WHERE id = ? UNION ALL SELECT participant_id FROM handles"
+                        " WHERE handle_lower = ? AND kind = 'username'", (name.lower(), name.lower()))
+        if row is None:
+            raise NotFound(f"nobody is called {at_name!r}")
+        return row[0]
+
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = _now()
         rows = self._all("SELECT * FROM participants ORDER BY created_at")
@@ -769,6 +778,8 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
+        if recipient_id.startswith("@"):
+            recipient_id = self._named(recipient_id)
         if recipient_id == sender:
             raise RelayError("cannot DM yourself")
         self.get_participant(recipient_id)  # raises NotFound

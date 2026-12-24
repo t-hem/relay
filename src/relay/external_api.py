@@ -38,6 +38,8 @@ def bearer(headers: Any) -> str:
 class InProcess(shim.RelayClient):
     """Calls Relay's own routes without leaving the process, as whoever sent the MCP request."""
 
+    structured = True
+
     def __init__(self, app: Any):
         super().__init__(external.HARNESS, "http://relay", None)
         self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://relay")
