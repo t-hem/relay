@@ -1,4 +1,4 @@
-# Teams, channels, permissions and Harness Bridge: progress
+\1doing (Claude Code and Pi done; Codex/Vibe blocked, see log) |# Teams, channels, permissions and Harness Bridge: progress
 
 The plan is [PLAN.md](PLAN.md) (design handoff, 23 December 2026). Its Switchboard counterpart is
 worked on by switchboard-dev (Switchboard Claude) in the Switchboard repo; the shared Harness Bridge
@@ -37,12 +37,26 @@ Status: `todo`, `doing`, `done`.
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (not deployed) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (not deployed; not tried against a real Switchboard yet) |
-| 10 | Prompt-quality runs across harnesses and models | todo |
+| 10 | Prompt-quality runs across harnesses and models | doing (Claude Code and Pi done; Codex and Vibe blocked, see log) |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Step 10: evals run on Pi (`--harness pi`, DeepSeek v4.1 flash): all scenarios pass
+  twice, $0.03 (evals/README.md). Codex and Vibe are **not** in the runner yet, for two reasons
+  found in smoke tests against a throwaway Relay:
+  1. Both start the Relay MCP shim with a filtered environment, so `RELAY_URL` doesn't reach it
+     and the shim falls back to the live Relay (7788). Hooks do get it. The Vibe smoke test's shim
+     registered on the live server and was removed again; it never bound, and nothing was sent or
+     renamed. An eval must not run until the shim reliably reaches the eval server (e.g. the
+     plugin configs forwarding RELAY_URL, or an eval-only MCP override).
+  2. `codex exec` rejects every MCP tool call ("interactive approval is unavailable in exec
+     mode"). Getting past it needs a per-run approval override such as
+     `-c approval_policy="never"`, which is Tom's call.
+  Also seen: hooks inherit CLAUDE_PID from the Claude session that launches them, so a Vibe/Codex
+  hook started from inside Claude Code reports Claude's PID (harmless in the server's matching
+  today, but worth stripping in the runner).
 - 2026-12-23: Step 2c: relay-shim asks the Bridge first. With HARNESS_BRIDGE_SOCKET set (wrapper
   launches, e.g. through Switchboard; the self-hosted plugin can't export env), it calls whoami
   (2 s budget; any failure falls back silently) and registers with `bridge_conversation` and
