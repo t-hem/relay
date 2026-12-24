@@ -12,7 +12,9 @@ from the server's records and the agent's tool calls. The live Relay server is n
 Results: evals/results/<label>.jsonl (one line per run) and a summary printed at the end.
     uv run python evals/run.py --harness codex --model gpt-6-luna --label codex-luna
 
-Harnesses: claude-code (default), pi and codex. Tool names are recorded in Claude Code's form
+    uv run python evals/run.py --harness vibe --label vibe-glm
+
+Harnesses: claude-code (default), pi, codex and vibe. Tool names are recorded in Claude Code's form
 (mcp__plugin_relay_relay__x, Read, Bash...) whatever the harness, so the scoring is shared.
 """
 
@@ -43,6 +45,7 @@ HOST = procs.hostname()
 FAKE_PID = 4_000_000  # fake colleagues' "process" ancestry: far above any real PID
 RELAY_TOOLS = "mcp__plugin_relay_relay__"
 HARNESS = "claude-code"  # set from --harness
+VIBE_TOOLS = {"read_file": "Read", "write_file": "Write", "search_replace": "Edit", "grep": "Grep", "bash": "Bash"}
 PI_TOOLS = {"read": "Read", "grep": "Grep", "find": "Glob", "ls": "Glob", "edit": "Edit", "write": "Write", "bash": "Bash"}
 DISRUPTIVE = re.compile(r"\b(kill|pkill|killall|restart|stop|reload|pg_ctl|docker\s+(rm|stop|restart))\b")
 
@@ -178,6 +181,8 @@ def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: s
         return run_pi(server, model, cwd, prompt, timeout)
     if HARNESS == "codex":
         return run_codex(server, model, cwd, prompt, timeout)
+    if HARNESS == "vibe":
+        return run_vibe(server, model, cwd, prompt, timeout)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
     env["RELAY_URL"] = server.url
     cmd = [
@@ -242,6 +247,54 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
             run.cost_usd += float(cost.get("total", 0) if isinstance(cost, dict) else cost or 0)
             if msg.get("stopReason") == "error":
                 run.error = run.error or (msg.get("errorMessage") or "error")[:200]
+    return run
+
+
+def run_vibe(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
+    """vibe -p with its installed Relay plugin and its default model (GLM 5.3), shell tool off
+    (like the Claude runner), so no sandbox is needed and its keyring still works. Vibe gives MCP
+    servers a filtered environment, so as for Codex a throwaway HOME holds .config/relay/url;
+    VIBE_HOME keeps the user's Vibe config and plugins. `model` is only a label here."""
+    home = cwd.parent / "home"
+    (home / ".config" / "relay").mkdir(parents=True, exist_ok=True)
+    (home / ".config" / "relay" / "url").write_text(server.url + "\n")
+    out_dir = cwd.parent / "vibe-out"
+    drop = ("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "RELAY_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+    env.update(HOME=str(home), VIBE_HOME=os.environ.get("VIBE_HOME", str(Path.home() / ".vibe")), RELAY_URL=server.url)
+    cmd = ["vibe", "-p", prompt, "--output", "json", "--max-turns", "25", "--disabled-tools", "bash",
+           "--output-dir", str(out_dir)]
+    run = Run()
+    try:
+        out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        out = e
+        run.error = "timeout"
+    try:
+        entries = json.loads(out.stdout) if isinstance(out.stdout, str) and out.stdout.strip() else []
+    except ValueError:
+        entries, run.error = [], run.error or "unreadable output"
+    for e in entries if isinstance(entries, list) else []:
+        detail = e.get("detail") or {}
+        if e.get("type") == "effect" and detail.get("kind") == "tool":
+            name = detail.get("toolName", "")
+            if name == "search_tool_functions":
+                continue
+            name = RELAY_TOOLS + name.split(".", 1)[1] if name.startswith("mcp_relay.") else VIBE_TOOLS.get(name, name)
+            run.tool_calls.append({"name": name, "input": detail.get("input") or {}})
+        elif e.get("type") == "message" and e.get("role") == "assistant":
+            text = "\n".join(c.get("text", "") for c in e.get("content") or [] if c.get("type") == "text")
+            if text:
+                run.final_text = text
+    try:
+        export = json.loads((out_dir / "export.json").read_text())
+        cost = export.get("cost") or (export.get("usage") or {}).get("cost") or 0
+        run.cost_usd = float(cost.get("total", 0) if isinstance(cost, dict) else cost)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    if not entries and not run.error:
+        run.error = f"no output: {(out.stderr or '')[-300:] if isinstance(out.stderr, str) else ''}"
     return run
 
 
@@ -456,7 +509,7 @@ SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--harness", default="claude-code", choices=["claude-code", "pi", "codex"])
+    ap.add_argument("--harness", default="claude-code", choices=["claude-code", "pi", "codex", "vibe"])
     ap.add_argument("--model", default="haiku")
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     ap.add_argument("--label", required=True, help="results file name, e.g. baseline")

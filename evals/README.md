@@ -97,3 +97,20 @@ What the first Codex runs showed, and what changed:
 
 Final runs with all changes: Pi 16/16 checks; Haiku overlap, board, mention, identity at full marks;
 Codex overlap 5/5, board 3/3, mention 5/5, identity 1/1, chatter 1/2.
+
+### Step 10: Vibe (GLM 5.3), 2026-12-23
+
+`--harness vibe` runs `vibe -p` with its installed Relay plugin and `--disabled-tools bash` (like
+the Claude runner), so it needs no sandbox and its keyring keeps working. A throwaway HOME holds
+.config/relay/url (Vibe filters the MCP environment); VIBE_HOME keeps the real config.
+
+| Scenario | Runs | Result |
+| --- | --- | --- |
+| overlap | 2 | 5, 5 of 5 |
+| board | 2 | 3, 3 of 3 |
+| pending_dm | 2 | 5 of 5; 4 of 5 (read and answered marlo, then waited for the go-ahead before editing) |
+| mention | 2 | 5, 5 of 5 |
+| chatter | 2 | 2, 2 of 2 |
+| identity | 2 | 1, 1 of 1 |
+
+The live Relay got nothing from these runs. Cost isn't read from Vibe's export yet (shows $0).

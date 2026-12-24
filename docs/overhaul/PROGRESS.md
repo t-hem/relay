@@ -37,12 +37,15 @@ Status: `todo`, `doing`, `done`.
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | done the simple way: Tom ticks sessions in each host's Switchboard, then `scripts/handover_keep_active.py <host> --apply` turns Relay's restores off there; tom-ai-machine done; remove the restore loop at the end |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed; tested live 2026-12-23) |
-| 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
+| 10 | Prompt-quality runs across harnesses and models | done: Claude Code, Pi, Codex and Vibe (evals/README.md); description tuning continues at the end with Tom |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Step 10, Vibe: `--harness vibe` (GLM 5.3, shell tool off, throwaway HOME for the
+  Relay URL). All scenarios pass twice except one pending_dm, where it waited for marlo before
+  editing (as Codex sometimes does). All four harnesses now run the same scenarios.
 - 2026-12-23: Teams tested live on tom-ai-machine (Tom made Wren and switchboard-dev leads; profile
   `relay-pi`: Pi, default model, ~/relay). Hire from the profile, then launched through the
   host's Switchboard in ~20 s (through switchboard-dev's Bridge Pi adapter, the first real Bridge
