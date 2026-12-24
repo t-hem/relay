@@ -219,3 +219,13 @@ chatter, which needs nothing, in 4 of 8 runs with Markdown and 2 of 8 with JSON.
 
 To use such a server: `LLAMA_URL=http://host:port/v1 uv run python evals/matrix.py LABEL --setup muse --jobs 2`, with no
 more jobs than the server has slots.
+
+**The same model with a long context** (`long-markdown`, `long-json`, `short-markdown`, `short-json`, commit 3a0a4eb):
+10 scenarios, 4 runs each, with `--crowd 36 --prior 80000` (about 38 other agents, 10 tasks, 200 posts in #general and an
+earlier turn of about 70,000 tokens of log output). It passed 40 of 40 in both formats, with requests of up to 112,740
+tokens. The largest request in a run averaged 71,200 tokens with Markdown and 81,200 with JSON.
+
+Two scenarios are new, and also passed 8 of 8 without the extra context: `buried_fact` (a post about 120 back in
+#general corrects an older one) and `log_triage` (one service in a 700-line log keeps failing, others recover: tell
+its owner and nobody else). The failure in that log is repeated and clearly worded, so it says little about subtle
+problems. The earlier turn is one block of similar log lines, not a long piece of work with its own instructions.
