@@ -510,7 +510,7 @@ def test_immediate_dm_wakes_the_listener_once(store):
     assert store.wake_check("claude-code", "sb") == {"current": True, "wake": None}
     store.send_dm(ca, b, "urgent")
     w = store.wake_check("claude-code", "sb")
-    assert w["count"] == 1 and "immediate message from" in w["wake"] and a in w["wake"]
+    assert w["count"] == 1 and "new DM from" in w["wake"] and a in w["wake"]
     assert f"send_dm to {a}" in w["wake"] and "urgent" not in w["wake"]  # the agent reads it itself
     assert store.wake_check("claude-code", "sb")["wake"] is None  # handed out once
     assert [m["body"] for m in store.get_unread(cb)] == ["urgent"]
@@ -524,7 +524,7 @@ def test_wake_outstanding_keeps_immediate_while_the_woken_turn_runs(store):
     with store.tx() as c:  # long turn: the listener's last poll is now stale
         c.execute("UPDATE participants SET wake_listener_at = 0 WHERE id = ?", (b,))
     assert store.send_dm(ca, b, "two")["message"]["granted_delivery"] == "immediate"
-    assert "immediate message" in store.wake_check("claude-code", "sb")["wake"]  # next listener gets it
+    assert "new DM from" in store.wake_check("claude-code", "sb")["wake"]  # next listener gets it
 
 
 def test_wake_dropped_if_read_first_and_on_session_end(store):

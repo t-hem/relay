@@ -65,7 +65,7 @@ def is_polling(path: str, status: int | None, response: str | None) -> bool:
     except ValueError:
         return True
     if isinstance(data, dict):
-        if data.get("wake") or data.get("context") or data.get("restores") or data.get("changed"):
+        if data.get("wake") or data.get("context") or data.get("changed"):
             return False
     return True
 

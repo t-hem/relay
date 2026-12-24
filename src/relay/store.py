@@ -24,7 +24,6 @@ from .tasks import TasksMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
 from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
-from .restore import RestoreMixin
 
 DELIVERY_MODES = ("normal", "immediate")
 # Names from before the two-mode design; old shims still send "passive".
@@ -174,7 +173,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin):
+class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -268,7 +267,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             return row["description"] or row["id"]
         return f"{row['description'] or row['harness'] or 'agent'}{model} {row['id']}"
 
-    def _describe(self, row: Any, now: float, keep: Any = None, hosts: dict[str, float] | None = None) -> dict[str, Any]:
+    def _describe(self, row: Any, now: float) -> dict[str, Any]:
         name = self.display_name(row)
         label, label_source = assignment_label(row)
         inherited, inherited_source = inherited_label(row)
@@ -297,21 +296,18 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             "kind": row["kind"],
             "lifetime": row["lifetime"],
             "status": status,
-            "keep_active": self._describe_keep_active(keep, hosts or {}, now),
         }
 
     def get_participant(self, participant_id: str) -> dict[str, Any]:
         row = self._one("SELECT * FROM participants WHERE id = ?", (participant_id,))
         if row is None:
             raise NotFound(f"no participant {participant_id!r}")
-        keep = self._one("SELECT * FROM keep_active WHERE participant_id = ? AND enabled = 1", (participant_id,))
-        return self._describe(row, _now(), keep, self._host_seen())
+        return self._describe(row, _now())
 
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = _now()
         rows = self._all("SELECT * FROM participants ORDER BY created_at")
-        keep, hosts = self._keep_active_rows(), self._host_seen()
-        out = [self._describe(r, now, keep.get(r["id"]), hosts) for r in rows]
+        out = [self._describe(r, now) for r in rows]
         if online_only:
             out = [p for p in out if p["status"] == "online"]
         return out
@@ -890,7 +886,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
 
     def delete_participants(self, ids: list[str]) -> dict[str, int]:
         """Delete agents for good, with their DMs, the messages they sent and everything
-        that points at them. Refuses Thomas, apps, and agents that are kept active or
+        that points at them. Refuses Thomas, apps, and agents that are
         online. A handle an agent claimed stays reserved (owner cleared)."""
         ids = list(dict.fromkeys(ids))
         if not ids:
@@ -905,8 +901,6 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                     raise NotFound(f"no participant {pid!r}")
                 if row["kind"] != "agent":
                     raise RelayError(f"{pid} is not an agent; only agents can be deleted")
-                if c.execute("SELECT 1 FROM keep_active WHERE participant_id = ? AND enabled = 1", (pid,)).fetchone():
-                    raise RelayError(f"{pid} is kept active; turn that off first")
                 if row["archived_at"] is None and self._is_online(row, now):
                     raise RelayError(f"{pid} is online")
             convs = [r["id"] for r in c.execute(
@@ -1263,7 +1257,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                 if w["kind"] == "dm" and w["sender_id"] not in seen:
                     seen.add(w["sender_id"])
                     lines.append(
-                        f"Relay: immediate message from {self._who(senders.get(w['sender_id']))}. Read it with"
+                        f"Relay: new DM from {self._who(senders.get(w['sender_id']))}. Read it with"
                         f" Relay's get_unread_messages tool, then answer with send_dm to {w['sender_id']}."
                     )
             # Every channel with a live wake: the whole unread stretch, with earlier context.
@@ -1467,11 +1461,10 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         return self.get_participant(participant_id)
 
     def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
-        """One host's Switchboard sessions: titles and Codex threads first, then Keep
-        active, whose launches for that host come back in "restores"."""
+        """One host's Switchboard sessions: titles and Codex threads, then the teammate launches
+        and stops that host should carry out (keeping sessions alive is Switchboard's own job)."""
         changed = self.apply_switchboard_sessions(host, sessions)
-        restores = self.reconcile_restores(host, sessions)
-        return {"changed": changed, "restores": restores, **self.team_requests(host, sessions)}
+        return {"changed": changed, **self.team_requests(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Copy Switchboard session titles onto the participants they belong to.

@@ -119,16 +119,6 @@ def test_delete_participants_removes_everything_that_points_at_them(store):
     assert store.get_unread(me(keep)) == []
 
 
-def test_delete_refuses_kept_active_agents(store):
-    pid = agent(store, "c1")
-    store.session_end("claude-code", "c1", had_activity=True)
-    with store.tx() as c:
-        c.execute("UPDATE participants SET sb_agent = 'claude' WHERE id = ?", (pid,))
-    store.set_keep_active(pid, True)
-    with pytest.raises(RelayError, match="kept active"):
-        store.delete_participants([pid])
-
-
 def test_requests_and_wakes_are_logged_without_secrets():
     store = Store(Database(":memory:"))
     app = create_app(store, switchboard_url=None)
@@ -157,7 +147,7 @@ def test_requests_and_wakes_are_logged_without_secrets():
         dm = next(e for e in log if e["path"] == "/v1/dms")
         assert dm["caller"] == pid_a and dm["status"] == 200 and "wake up" in dm["request"]
         wake = next(e for e in log if e["direction"] == "wake")
-        assert wake["peer"] == pid_b and wake["caller"] == pid_a and "immediate message" in wake["response"]
+        assert wake["peer"] == pid_b and wake["caller"] == pid_a and "new DM from" in wake["response"]
         assert next(e for e in log if e["path"].startswith("/ui/channels/"))["caller"] == "thomas"
         assert all(not e["path"].startswith("/ui/log") for e in http.get("/ui/log").json()["entries"])
         newest = http.get("/ui/log").json()["newest"]

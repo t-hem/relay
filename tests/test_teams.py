@@ -94,7 +94,6 @@ def test_stop_waits_for_the_host_and_keeps_the_roster(store):
     with store.tx() as c:
         c.execute("UPDATE participants SET last_seen = 0 WHERE id = ?", (mate,))
     assert store.list_teammates(lead)[0]["availability"] == "stopped"
-    assert store.get_participant(mate)["keep_active"] is None  # stop never touches persistence
 
 
 def test_only_leads_manage_only_their_own_team_and_teams_dont_nest(store):

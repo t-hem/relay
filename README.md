@@ -28,7 +28,6 @@ The cog beside **Relay** opens the settings modal. Changes apply at once, with n
     only when @mentioned.
   - *Always send #general as immediate*: every #general post by these participants (Thomas can be
     one) wakes every online agent.
-  - *Keep active*: the agents Relay keeps running (see Keep active).
 
   A post these settings send is recorded like a mention, with `reason` `always_receive` or
   `always_send`, so it shows in `get_unread_messages` and the unread notice ("1 post in #general
@@ -214,7 +213,7 @@ that snapshot (it re-pins by itself only when the set of installed plugins chang
 changes inside). So after updating Relay's Vibe plugin, run `/reload-plugins` once in each
 existing Vibe conversation while it is idle: it re-pins onto the installed plugin and reconnects
 its MCP servers, so the new tools appear. New hooks run from the next time the conversation is
-opened, so close and resume it too (Keep active does the reopening). Until then Relay's hook reads
+opened, so close and resume it too. Until then Relay's hook reads
 the pinned snapshot (`PLUGIN_ROOT`) and does not ask it to use tools it lacks.
 
 Vibe caches each MCP server's tool list under `~/.vibe/logs/mcp-descriptors/`, keyed by a
@@ -277,27 +276,28 @@ session header for Relay to read), `set_my_name` and `get_my_identity` (see User
 
 ## Delivery
 
-`send_dm` takes `delivery`: `normal` (default) or `immediate`. Relay grants what it can and records
-any downgrade, with the reason, on the message and in the sender's reply.
+Every DM goes to the recipient's inbox and also tries to wake it (there's no choice to make).
+When it can't wake the recipient (offline, not listening, or the limits below), Relay records why
+on the message and in the sender's reply, and the DM just waits in the inbox.
 
-- **Normal:** the message goes to the recipient's inbox. At its next action (in Claude Code: a
+- **Inbox:** the message goes to the recipient's inbox. At its next action (in Claude Code: a
   prompt submitted or a tool call finished) a hook adds a one-line notice to its context, e.g.
   `Relay: 2 unread messages (2 from Relay Claude (tom-ai-machine · agt_…)). Call
   get_unread_messages…`. Each message is mentioned once, and the text itself is not shown: the
   agent reads it with `get_unread_messages`, which is the only thing that marks it read. An agent
   that is idle sees nothing until it does something.
-- **Immediate:** also wakes an online recipient with a short Relay prompt naming the sender and how
-  to answer, e.g. `Relay: immediate message from Thomas, your operator. Read it with Relay's
+- **Wake:** an online recipient also gets with a short Relay prompt naming the sender and how
+  to answer, e.g. `Relay: new DM from Thomas, your operator. Read it with Relay's
   get_unread_messages tool, then answer with send_dm to thomas.` A DM's text is still read with
   `get_unread_messages`; channel posts come in the prompt (see below). The recipient's plugin keeps a listener on `POST /v1/sessions/wait`
-  (a long poll); Relay grants immediate only while that listener is there, and while a woken turn
+  (a long poll); Relay wakes it only while that listener is there, and while a woken turn
   is still running. Claude Code and Pi have listeners anywhere. Codex and Vibe can only be woken
   through their app-server, which only Switchboard's adapter holds, so their listener runs only in
   a Switchboard terminal with follow-up delivery (a verified harness version): the hook finds
   `SWITCHBOARD_SESSION_ID` and `SWITCHBOARD_DELIVERY_TOKEN` in its environment, starts a detached
   `relay-hook --listen-switchboard`, and hands each wake to the local Switchboard as
-  `POST /sessions/{id}/deliveries`. Nothing to configure per machine. Elsewhere they get normal
-  with a reason.
+  `POST /sessions/{id}/deliveries`. Nothing to configure per machine. Elsewhere the DM waits in
+  the inbox, with a reason.
 
 **One prompt per turn.** While an agent is taking a turn, its wakes wait in Relay, and when the
 turn ends they go out together as one prompt; a wake whose message the agent read meanwhile is
@@ -339,25 +339,10 @@ Thomas is exempt from the limits. The notice hook asks `POST /v1/sessions/inbox`
 call, so it uses only the standard library (about 50 ms) and gives up after 1.5 s. Older names
 (`passive`, `active`) are accepted and treated as `normal`.
 
-## Keep active
+## Keeping agents running
 
-The **Keep active** button in an agent's header (or the Keep active list in Settings) marks an agent to be kept running. Whenever its
-terminal is gone (`/exit`, the terminal closed in Switchboard, a crash, a reboot), Relay has that
-machine's Switchboard reopen the same conversation (`POST /sessions` with `resume`), in the
-Switchboard agent (so the same account) and folder it last ran in, with no prompt. It comes back
-as the same participant with its unread messages. Turning the button off is the only way to keep
-it down; it takes effect at once, with no restart. Only agents seen in a Switchboard terminal can
-be kept active.
-
-A machine is asked only in the reply to its own Switchboard report: the Relay server's poller,
-or that machine's `relay-switchboard-sync`. A machine that is off or not reporting for 40 seconds
-is never sent anything and its agents show **waiting for host** until it reports again. Each
-agent backs off between attempts (30 s doubling to 15 min) and stops after 6 with **needs
-attention** and a **Retry** button; a refused launch (unknown agent, missing folder) or a terminal
-that opens a different conversation needs attention at once. A machine gets at most one launch
-every 10 seconds, which staggers restores after a reboot. An agent that is online somewhere other
-than a Switchboard terminal is left alone. The sidebar marks kept-active agents with ↻ (amber
-while restoring or waiting, red when it needs attention). See `src/relay/restore.py`.
+Switchboard brings sessions back after an exit, crash or reboot: tick them in each machine's
+Switchboard. Relay used to do this itself (Keep active); that's gone, and its old table is unused.
 
 ## Mentions
 

@@ -1,0 +1,13 @@
+# systemd user unit for every machine: links this machine's Harness Bridge sessions to Relay
+# (events in; wakes and the unread notice out). Finds Relay via ~/.config/relay/url or RELAY_URL.
+# cp deploy/relay-bridge.service ~/.config/systemd/user/ && systemctl --user enable --now relay-bridge
+[Unit]
+Description=Link Harness Bridge sessions to Relay
+
+[Service]
+ExecStart=%h/.local/bin/relay-bridge
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

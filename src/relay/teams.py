@@ -4,7 +4,7 @@ The roster lives here, apart from any session: a teammate stays on it while stop
 on another host. A running teammate is an ordinary interactive session started through the host's
 Switchboard (the execution connector): Relay queues the launch or stop, the host's sync loop
 carries it out with the local daemon's own token, and reports back. No model ever sees that
-token, and nothing here creates Switchboard tasks, changes persistence or Keep active, restarts a
+token, and nothing here creates Switchboard tasks, changes persistence (Switchboard's), restarts a
 teammate on its own, or starts one because a message arrived.
 
 Only profiles Thomas approved (host, Switchboard agent, folder) can start new teammates. A lead
@@ -21,12 +21,33 @@ from typing import Any
 from .identity import one_line
 
 MODES = ("existing", "random", "new")
+SB_HARNESS = {"claude-code": "claude", "codex": "codex", "vibe": "vibe", "pi": "pi"}  # Relay → Switchboard names
 LAUNCH_STALE = 300  # a launch with no session after this long is reported failed
 BRIEF_WAIT = 60     # a new teammate's brief waits this long for its wake listener, then goes to its inbox
 
 
 class TeamsMixin:
     """Mixed into Store."""
+
+    def _resume_target(self, c: Any, p: Any) -> dict[str, str]:
+        """How to bring an agent back: its latest conversation, in the Switchboard agent and
+        folder it last ran in. Only agents seen in a Switchboard terminal qualify."""
+        from .store import RelayError
+
+        if p is None or p["kind"] != "agent":
+            raise RelayError("only agents can be resumed")
+        harness = SB_HARNESS.get(p["harness"])
+        if harness is None:
+            raise RelayError(f"{p['harness'] or 'this harness'} agents cannot be resumed")
+        hs = c.execute("SELECT session_id, cwd FROM harness_sessions WHERE participant_id = ? ORDER BY created_at DESC LIMIT 1",
+                       (p["id"],)).fetchone()
+        if not p["sb_agent"] or hs is None or not p["host"]:
+            raise RelayError("only agents seen in a Switchboard terminal can be resumed")
+        # The terminal's launch folder first: the harness files the conversation under it.
+        cwd = p["sb_cwd"] or hs["cwd"]
+        if not cwd:
+            raise RelayError("the agent's folder is not known")
+        return {"host": p["host"], "agent": p["sb_agent"], "harness": harness, "conv": hs["session_id"], "cwd": cwd}
 
     # -- execution profiles (Thomas) ------------------------------------------------------------
 
@@ -72,7 +93,7 @@ class TeamsMixin:
         if m["state"] == "stopped":
             return "stopped"
         try:
-            self._restore_target(c, p)
+            self._resume_target(c, p)
             return "offline"
         except Exception:
             return "missing"
@@ -197,7 +218,7 @@ class TeamsMixin:
                     lid = self._new_launch(c, lead, key, mode, member["member_id"], None, "started", brief, now)
                     self._send_brief(c, lead, member["member_id"], brief)
                 else:
-                    target = self._restore_target(c, p)  # raises if it can't be resumed
+                    target = self._resume_target(c, p)  # raises if it can't be resumed
                     lid = self._new_launch(c, lead, key, mode, member["member_id"], None, "pending", brief, now,
                                            host=target["host"], agent=target["agent"], cwd=target["cwd"], conv=target["conv"])
                     c.execute("UPDATE team_members SET state = 'active' WHERE member_id = ?", (member["member_id"],))

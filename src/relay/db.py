@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS pending_bindings (
     created_at      REAL NOT NULL
 );
 
--- Keep active: the conversation to bring back when its terminal is gone (see restore.py).
+-- Keep active (retired: Switchboard keeps sessions running). Unused; kept so old databases open.
 CREATE TABLE IF NOT EXISTS keep_active (
     participant_id   TEXT PRIMARY KEY REFERENCES participants(id),
     enabled          INTEGER NOT NULL DEFAULT 1,

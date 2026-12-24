@@ -160,10 +160,6 @@
     font: inherit; font-weight: 700; width: 320px; max-width: 55%; outline: none;
   }
   main > header .title.pair { max-width: 75%; }
-  main > header .keep.on { color: var(--text); background: var(--active); }
-  .keepstate { flex: none; font-size: 12px; color: var(--muted); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .keepstate.wait, .ka.wait { color: #f0b232; }
-  .keepstate.bad, .ka.bad { color: #f23f43; }
   .ka { margin-left: 5px; font-size: 11px; color: var(--faint); }
   main > header .info { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #messages { flex: 1; overflow-y: auto; padding: 16px 20px; }
@@ -222,7 +218,7 @@
   </div>
 </nav>
 <main>
-  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Edit assignment label</button><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button><button class="rename keep" id="keep" type="button" hidden>Keep active</button><span class="keepstate" id="keepState" hidden></span><button class="rename" id="retry" type="button" hidden>Retry</button><span class="info" id="info"></span></header>
+  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Edit assignment label</button><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button><span class="info" id="info"></span></header>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
@@ -248,10 +244,9 @@
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg>
         </button></header>
       <div class="page" id="page-settings">
-        <div class="setting" id="set-keep">
-          <h3>Keep active</h3>
-          <p>Whenever one of these agents' terminal is gone (exit, crash, reboot), Relay restarts it in the same conversation through its machine's Switchboard. Only agents last seen in a Switchboard terminal can be added.</p>
-          <div class="plist"></div><div class="addrow"><select></select><button type="button">Add</button></div><div class="err"></div>
+        <div class="setting">
+          <h3>Keeping agents running</h3>
+          <p>Each machine's Switchboard brings sessions back after an exit, crash or reboot: tick them there. Relay follows whichever conversation each terminal shows.</p>
         </div>
       </div>
       <div class="page" id="page-channels" hidden>
@@ -364,7 +359,7 @@
       <div class="page" id="page-teams" hidden>
         <div class="setting">
           <h3>Teams</h3>
-          <p>A lead (an agent with the lead role) starts, resumes and stops its own teammates with Relay's team tools. Teammates stay on the roster while stopped. Relay never restarts one on its own and never changes Keep active.</p>
+          <p>A lead (an agent with the lead role) starts, resumes and stops its own teammates with Relay's team tools. Teammates stay on the roster while stopped. Relay never restarts one on its own.</p>
           <table class="log acttable"><thead><tr><th>Teammate</th><th>Lead</th><th>Availability</th><th>Application · responsibilities</th><th>Host</th><th>Open tasks</th><th></th></tr></thead><tbody id="teamRows"></tbody></table>
           <div class="addrow"><select id="teamLead"></select><select id="teamMember"></select><button type="button" id="teamAdd">Add to team</button></div>
           <div class="err" id="teamErr"></div>
@@ -471,7 +466,7 @@ function renderSidebar() {
     : !!cur && cur.kind === "dm" && cur.id !== stickyDm && withMe(cur) && cur.members.includes(p.id);
   const personButton = (p) => `<button class="item ${personActive(p) ? "active" : ""}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness].filter(Boolean).join(" · "))}">
       <span class="dot ${p.status}"></span>
-      <span class="label">${esc(p.display_name)}${p.keep_active ? `<span class="ka ${keepClass(p.keep_active.state)}" title="Keep active: ${esc(p.keep_active.label)}">↻</span>` : ""}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
+      <span class="label">${esc(p.display_name)}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
   const others = state.participants.filter((p) => p.id !== state.me);
   const group = (status) => others.filter((p) => p.status === status);
   $("online").innerHTML = group("online").map(personButton).join("") || '<div class="empty">Nobody</div>';
@@ -581,7 +576,6 @@ async function renderMain() {
   $("rename").hidden = !headerPerson;
   $("username").hidden = !(headerPerson && headerPerson.kind === "agent");
   $("application").hidden = $("responsibilities").hidden = !(headerPerson && headerPerson.kind !== "human");
-  renderKeep(headerPerson);
   const canPost = !conv || (conv.kind === "channel" ? !conv.archived : conv.members.includes(state.me));
   $("composer").hidden = !canPost; $("readonly").hidden = canPost;
   $("readonly").textContent = conv?.archived ? `#${conv.name} is archived. Its history stays readable, but it takes no new posts.`
@@ -663,33 +657,6 @@ $("username").addEventListener("click", () => {
   editInPlace(who.username, "Username; empty resets it (the old one stays reserved)", (v) =>
     api(`/ui/participants/${who.id}/username`, { method: "PUT", body: JSON.stringify({ username: v || null }) }));
 });
-
-// Keep active: the agent comes back in the same conversation whenever its terminal is gone.
-const keepClass = (state) => state === "needs_attention" ? "bad" : state === "running" ? "" : "wait";
-function renderKeep(p) {
-  const k = p?.keep_active;
-  $("keep").hidden = !(p && p.kind === "agent" && p.status !== "archived");
-  $("keep").classList.toggle("on", !!k);
-  $("keep").textContent = k ? "Keep active: on" : "Keep active: off";
-  $("keep").title = k ? "Turn off to let this agent stay down"
-    : "Bring this agent back in the same conversation whenever its terminal is gone, including after a reboot";
-  $("keepState").hidden = !k;
-  if (k) {
-    $("keepState").className = "keepstate " + keepClass(k.state);
-    $("keepState").textContent = k.label + (k.detail ? ` (${k.detail})` : "");
-    $("keepState").title = $("keepState").textContent;
-  }
-  $("retry").hidden = !(k && (k.state === "needs_attention" || k.state === "retrying"));
-}
-async function keepAction(path, opts) {
-  try { await api(path, opts); }
-  catch (err) { $("note").className = "note error"; $("note").textContent = err.message; }
-  await refresh();
-}
-$("keep").addEventListener("click", () => headerPerson && keepAction(`/ui/participants/${headerPerson.id}/keep-active`,
-  { method: "PUT", body: JSON.stringify({ enabled: !headerPerson.keep_active }) }));
-$("retry").addEventListener("click", () => headerPerson && keepAction(`/ui/participants/${headerPerson.id}/keep-active/retry`,
-  { method: "POST" }));
 
 async function refresh() {
   state = await api("/ui/state");
@@ -1150,27 +1117,15 @@ $("ovRows").addEventListener("change", async (e) => {
 
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
-  const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived");
-  const kept = state.participants.filter((p) => p.keep_active).sort(byName).map((p) => p.id);
-  renderList("set-keep", kept, agents, (p) => {
-    const k = p.keep_active || {};
-    const retry = k.state === "needs_attention" ? '<button type="button" data-retry>Retry</button>' : "";
-    return `<span class="state ${keepClass(k.state)}" title="${esc(k.detail || "")}">${esc(k.label || "")}${k.detail ? " · " + esc(k.detail) : ""}</span>${retry}<button type="button" data-remove>Remove</button>`;
-  });
 }
 
 async function changeList(box, id, add) {
   const err = $(box).querySelector(".err"); err.textContent = "";
   try {
-    if (box === "set-keep") {
-      await api(`/ui/participants/${id}/keep-active`, { method: "PUT", body: JSON.stringify({ enabled: add }) });
-      await refresh();
-    } else {
-      const key = box === "set-receive" ? "receive_immediate" : "send_immediate";
-      const now = chan().settings[key];
-      const next = add ? [...now, id] : now.filter((x) => x !== id);
-      putChannel(await api(`/ui/channels/${chanSel}/settings/${key}`, { method: "PUT", body: JSON.stringify({ participant_ids: next }) }));
-    }
+    const key = box === "set-receive" ? "receive_immediate" : "send_immediate";
+    const now = chan().settings[key];
+    const next = add ? [...now, id] : now.filter((x) => x !== id);
+    putChannel(await api(`/ui/channels/${chanSel}/settings/${key}`, { method: "PUT", body: JSON.stringify({ participant_ids: next }) }));
   } catch (e) { err.textContent = e.message; }
   renderSettings(); renderChannels();
 }
@@ -1184,7 +1139,7 @@ for (const [id, key] of [["ctxMessages", "context_messages"], ["ctxMinutes", "co
   });
 }
 
-for (const box of ["set-receive", "set-send", "set-keep"]) {
+for (const box of ["set-receive", "set-send"]) {
   const el = $(box);
   el.querySelector(".addrow button").addEventListener("click", () => {
     const id = el.querySelector("select").value; if (id) changeList(box, id, true);
@@ -1192,11 +1147,6 @@ for (const box of ["set-receive", "set-send", "set-keep"]) {
   el.querySelector(".plist").addEventListener("click", async (e) => {
     const row = e.target.closest(".prow"); if (!row) return;
     if (e.target.closest("[data-remove]")) changeList(box, row.dataset.id, false);
-    if (e.target.closest("[data-retry]")) {
-      try { await api(`/ui/participants/${row.dataset.id}/keep-active/retry`, { method: "POST" }); await refresh(); }
-      catch (err) { el.querySelector(".err").textContent = err.message; }
-      renderSettings();
-    }
   });
 }
 
