@@ -4,8 +4,7 @@ It forwards each tool call to the Relay service over HTTP, authenticated with a
 token tied to this harness process. The harness's session-start hook tells the
 service which conversation that is, so the model never handles an ID itself.
 
-Apps that are not harnesses (Lumi, a log monitor) can run it with RELAY_TOKEN set
-to their app token instead.
+Programs that are not harnesses connect directly instead (docs/external-agents.md), with the same tools.
 
     relay-shim --harness claude-code
 """

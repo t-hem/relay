@@ -55,7 +55,7 @@
   .prow .label .sub { display: block; font-size: 12px; color: var(--faint); }
   .prow .state { font-size: 12px; color: var(--muted); max-width: 45%; text-align: right; }
   .prow .state.wait { color: var(--warn); } .prow .state.bad { color: #f23f43; }
-  .prow button, .addrow button, .chanform button, #chanArchive {
+  #set-external button, .prow button, .addrow button, .chanform button, #chanArchive {
     border: 0; border-radius: 4px; padding: 4px 10px; background: var(--hover); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
   }
   .prow button:hover, .addrow button:hover, .chanform button:hover, #chanArchive:hover { color: var(--text); background: var(--active); }
@@ -98,6 +98,7 @@
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .numbers #zone { width: 240px; }
   .extrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+  #extNew { padding: 6px 0; margin-left: 0; }
   .extrow .when, .extrow .sure { font-size: 13px; color: var(--muted); }
   .numbers #extName, .numbers #extApp { width: 160px; }
   #extToken .numbers input { width: 100%; max-width: 460px; font-family: monospace; }
