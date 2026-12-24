@@ -310,3 +310,22 @@ def test_old_databases_get_the_table(tmp_path):
     c = sqlite3.connect(path); c.execute("DROP TABLE external_wakes"); c.close()
     db = Database(path)
     assert db.conn.execute("SELECT COUNT(*) FROM external_wakes").fetchone()[0] == 0
+
+
+def test_a_program_learns_who_sent_a_message_and_only_of_messages_it_may_see(store):
+    pid, a, b = store.create_external("Tern")["participant"]["id"], agent(store, 1), agent(store, 2)
+    store.set_username(a, "iris")
+    dm = store.send_dm(Caller(pid), a, "Disk is full")["message"]["id"]
+    reply = store.send_dm(Caller(a), pid, "Fixed", reply_to=dm)["message"]["id"]
+    post = store.post_to_channel(Caller(b), "general", "@Tern really?")["message"]["id"]
+    assert store.message_facts([post, reply]) == [
+        {"message_id": reply, "sender_id": a, "sender_username": "iris", "channel": None, "reply_to": dm},
+        {"message_id": post, "sender_id": b, "sender_username": None, "channel": "#general", "reply_to": None}]
+    token = store.new_external_token(pid)["token"]
+    other = store.send_dm(Caller(a), b, "private")["message"]["id"]
+    with serving(store) as url:
+        def get(mid):
+            return httpx.post(f"{url}/mcp", headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_message", "arguments": {"message_id": mid}}}).json()["result"]
+        assert get(reply)["structuredContent"]["sender_id"] == a
+        assert get(other)["isError"] and get(other)["structuredContent"] == {"failure": "refused"}

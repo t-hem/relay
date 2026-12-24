@@ -50,7 +50,8 @@ class RelayReplaced(RelayError):
 class ToolResult(str):
     """What a tool answered, as text for the model. `is_error` says that the call was refused or failed.
 
-    For the program: `data` has the fields of a sent message (`message_id`, `wakes`), and `failure` is
+    For the program: `data` has the fields of a sent message (`message_id`, `wakes`) or, after
+    get_message, the ones in `Wake.messages`, and `failure` is
     "refused" (nothing was done), "unreachable" (the call never arrived), "no_answer" (it may have been
     carried out) or None."""
 
@@ -69,11 +70,15 @@ class ToolResult(str):
 
 @dataclass(frozen=True)
 class Wake:
-    """Relay asking the agent to take a turn. `text` is the whole prompt: who the agent is, what is new and what to do."""
+    """Relay asking the agent to take a turn. `text` is the whole prompt: who the agent is, what is new and what to do.
+
+    `messages` is for the program: `message_id`, `sender_id`, `sender_username`, `channel` (None for a DM) and
+    `reply_to` of each message behind the wake, as Relay recorded them. Check senders here, not in `text`."""
 
     id: str
     text: str
     message_ids: list[int] = field(default_factory=list)
+    messages: list[dict[str, Any]] = field(default_factory=list)
 
 
 class RelayClient:
@@ -180,7 +185,7 @@ class RelayClient:
                         if not self._ready.done():
                             self._ready.set_result(None)
                     elif data["type"] == "wake":
-                        await self._arrived(Wake(data["id"], data["text"], data["message_ids"]))
+                        await self._arrived(Wake(data["id"], data["text"], data["message_ids"], data.get("messages") or []))
                     elif data["type"] == "error":
                         log.warning("Relay: %s", data["message"])
                         if data["code"] == "unsupported_contract":

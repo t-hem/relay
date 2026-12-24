@@ -121,9 +121,16 @@ class ExternalMixin:
             c.execute("UPDATE wakes SET state = 'pending', sent_at = NULL, transport = NULL, delivery_id = NULL, transport_state = NULL,"
                       " transport_detail = NULL, transport_at = NULL WHERE id = ?", (w["id"],))
 
-    @staticmethod
-    def _external_wake(row: Any) -> dict[str, Any]:
-        return {"id": row["id"], "text": row["text"], "message_ids": json.loads(row["message_ids"])}
+    def _external_wake(self, row: Any) -> dict[str, Any]:
+        ids = json.loads(row["message_ids"])
+        return {"id": row["id"], "text": row["text"], "message_ids": ids, "messages": self.message_facts(ids)}
+
+    def message_facts(self, message_ids: list[int]) -> list[dict[str, Any]]:
+        """Who sent each message and where, for a program to decide on. The caller has checked that it may be seen."""
+        return [{"message_id": r["id"], "sender_id": r["sender_id"], "sender_username": r["username"],
+                 "channel": None if r["kind"] == "dm" else f"#{r['name']}", "reply_to": r["reply_to"]} for r in self._all(
+            "SELECT m.id, m.sender_id, m.reply_to, p.username, conv.kind, conv.name FROM messages m JOIN participants p ON p.id = m.sender_id"
+            f" JOIN conversations conv ON conv.id = m.conversation_id WHERE m.id IN ({','.join('?' * len(message_ids))}) ORDER BY m.id", message_ids)]
 
     def external_poll(self, pid: str, busy: bool) -> dict[str, Any]:
         """Keeps it online and hands out the next wake. There is one at a time: until that is

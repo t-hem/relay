@@ -367,6 +367,9 @@ def create_app(
             if response.status_code < 400 and tool in ("send_dm", "post_to_channel") and request.headers.get("x-relay-structured"):
                 response.headers["X-Relay-Result"] = json.dumps({"message_id": data["message"]["id"], "wakes": [
                     {k: r[k] for k in ("recipient_id", "status", "turn_started", "read", "error")} for r in data["wakes"]]})
+            if response.status_code < 400 and tool == "get_message" and request.headers.get("x-relay-structured"):
+                [facts] = await asyncio.to_thread(store.message_facts, [data["id"]])
+                response.headers["X-Relay-Result"] = json.dumps(facts)
         if me is not None:
             response.headers["X-Relay-Identity"] = await asyncio.to_thread(store.identity_json, me.participant_id)
         return response

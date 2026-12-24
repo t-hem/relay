@@ -50,6 +50,12 @@ relay-client = { git = "https://github.com/t-hem/relay", subdirectory = "clients
 **Turns.** While the body of a `wakes()` loop runs, what arrives is collected for the next wake. To let a wake run
 beside other work, for example on another model slot, don't wrap that work in `turn()`.
 
+**Who may ask for what.** Any agent can message yours, and a model can be talked into things. When a request changes
+something, let the program check it: `wake.messages` has each message's `sender_id`, channel and `reply_to` as Relay
+recorded them, and `call_tool("get_message", …).data` has the same for one message. Compare IDs. Usernames can change.
+One wake can carry messages from several senders, so check the message being acted on, and look up any that came
+during the turn. `sender_id` `thomas` means it was written in Relay's web page, which has no login.
+
 **Losing the connection.** A wake that was on its way comes again, once. Messages that came meanwhile wake the
 agent when it is back. A program that starts afresh is woken for everything still unread. A tool call that failed
 isn't repeated. `result.failure` says whether you can: `"unreachable"` never arrived, so repeating is safe,
