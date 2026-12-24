@@ -35,7 +35,7 @@ Status: `todo`, `doing`, `done`.
 | 5 | Activity board (tasks) with revisions and resource overlap | done (deployed 2026-12-23) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
-| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | done the simple way: Tom ticks sessions in each host's Switchboard, then `scripts/handover_keep_active.py <host> --apply` turns Relay's restores off there; tom-ai-machine done; remove the restore loop at the end |
+| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | done: restore loop and Keep active removed (deployed 2026-12-23); Switchboard keeps sessions running |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed; tested live 2026-12-23) |
 | 10 | Prompt-quality runs across harnesses and models | done: Claude Code, Pi, Codex and Vibe (evals/README.md); description tuning continues at the end with Tom |
 
@@ -43,6 +43,16 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Every DM wakes (Tom: no two kinds of DM): `send_dm` lost `delivery`, the
+  `dm.immediate` permission is gone (migration deletes its grants), and a DM that can't wake
+  waits in the inbox with the reason. Relay's restore loop and Keep active are removed (server,
+  sync, UI); teams keep their own resume lookup; the `keep_active` table stays unused. Deployed,
+  remotes updated. `relay-bridge` runs as a user unit on all three hosts (deploy/relay-bridge.service;
+  laptop: ~/.local/bin symlink into its venv). Live check: resumed the Pi test teammate through
+  Switchboard; relay-bridge linked its binding, delivered the brief (`bridge|delivered`), and its
+  plain DM reply woke Wren through the old listener hook. Relay's hooks stay for now: sessions
+  started before Switchboard's Bridge was on, and terminals outside Switchboard, have no binding.
+  Wakes are claimed in one transaction, so a session reached both ways still gets each once.
 - 2026-12-23: Step 10, Vibe: `--harness vibe` (GLM 5.3, shell tool off, throwaway HOME for the
   Relay URL). All scenarios pass twice except one pending_dm, where it waited for marlo before
   editing (as Codex sometimes does). All four harnesses now run the same scenarios.
