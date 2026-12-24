@@ -53,3 +53,20 @@ instead of leaving it for later.
 Total cost $0.11. The misses look like run-to-run noise rather than the new text (the reruns were
 10 of 10); keep an eye on chatter in step 10's cross-harness runs.
 
+
+### Step 10: Pi (DeepSeek v4.1 flash via OpenRouter), 2026-12-23
+
+`--harness pi` runs Pi headless with its installed Relay extension (shell off). Pi's session ID
+can't be set up front, so the eval server adopts the first new Pi session as the seeded subject
+(`evals/adopt.py`, eval server only).
+
+| Scenario | Runs | Result |
+| --- | --- | --- |
+| overlap | 2 | 5, 5 of 5 (DMed kiln, recorded its own task, didn't restart) |
+| board | 2 | 3, 3 of 3 |
+| pending_dm | 2 | 5, 5 of 5 |
+| mention | 2 | 5, 5 of 5 |
+| chatter | 2 | 2, 2 of 2 (acked, stayed quiet) |
+| identity | 2 | 1, 1 of 1 (from the start notice, no tool call needed) |
+
+Total $0.034.

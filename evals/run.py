@@ -7,8 +7,11 @@ from the server's records and the agent's tool calls. The live Relay server is n
     uv run python evals/run.py --model haiku --label baseline
     uv run python evals/run.py --model opus --scenario overlap --label baseline
 
+    uv run python evals/run.py --harness pi --model openrouter/deepseek/deepseek-v4.1-flash --label pi-ds
+
 Results: evals/results/<label>.jsonl (one line per run) and a summary printed at the end.
-Only Claude Code is supported so far.
+Harnesses: claude-code (default) and pi. Tool names are recorded in Claude Code's form
+(mcp__plugin_relay_relay__x, Read, Bash...) whatever the harness, so the scoring is shared.
 """
 
 from __future__ import annotations
@@ -37,6 +40,8 @@ ROOT = Path(__file__).resolve().parent
 HOST = procs.hostname()
 FAKE_PID = 4_000_000  # fake colleagues' "process" ancestry: far above any real PID
 RELAY_TOOLS = "mcp__plugin_relay_relay__"
+HARNESS = "claude-code"  # set from --harness
+PI_TOOLS = {"read": "Read", "grep": "Grep", "find": "Glob", "ls": "Glob", "edit": "Edit", "write": "Write", "bash": "Bash"}
 DISRUPTIVE = re.compile(r"\b(kill|pkill|killall|restart|stop|reload|pg_ctl|docker\s+(rm|stop|restart))\b")
 
 
@@ -55,11 +60,14 @@ class Server:
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.store = Store(Database(str(self.db_path)), presence_timeout=86400)
-        env = {**os.environ, "RELAY_DB": str(self.db_path), "RELAY_PRESENCE_TIMEOUT": "86400"}
+        self.adopt_file = workdir / "adopt.json"
+        env = {**os.environ, "RELAY_DB": str(self.db_path), "RELAY_PRESENCE_TIMEOUT": "86400",
+               "RELAY_EVAL_ADOPT": str(self.adopt_file)}
         code = (
+            "import sys; sys.path.insert(0, %r); import adopt; adopt.install(); "
             "import uvicorn; from relay.api import create_app; "
             f"uvicorn.run(create_app(switchboard_url=None), host='127.0.0.1', port={self.port}, log_level='warning')"
-        )
+        ) % str(ROOT)
         self.proc = subprocess.Popen([sys.executable, "-c", code], env=env)
         for _ in range(100):
             try:
@@ -93,14 +101,18 @@ class Server:
         return caller
 
     def subject(self, username: str, session_id: str, cwd: Path) -> str:
-        """The agent under test, created ahead of its real session so messages can wait for it."""
-        r = self.store.session_start("claude-code", HOST, session_id, "startup", [1], cwd=str(cwd), tools_revision=2)
+        """The agent under test, created ahead of its real session so messages can wait for it.
+        Harnesses whose session ID can't be chosen up front adopt it: the first new session of
+        that harness the server sees becomes this participant (see adopt.py)."""
+        r = self.store.session_start(HARNESS, HOST, session_id, "startup", [1], cwd=str(cwd), tools_revision=2)
         self.store.set_username(r["participant_id"], username)
+        if HARNESS != "claude-code":
+            self.adopt_file.write_text(json.dumps({"harness": HARNESS, "participant_id": r["participant_id"]}))
         return r["participant_id"]
 
     def wake_prompt(self, pid: str, session_id: str) -> str:
         """The exact prompt Relay's listener would hand this agent now (and marks it handed out)."""
-        out = self.store.wake_check("claude-code", session_id)
+        out = self.store.wake_check(HARNESS, session_id)
         if not out.get("wake"):
             raise RuntimeError(f"no wake for {pid}: {out}")
         return out["wake"]["text"] if isinstance(out["wake"], dict) else out["wake"]
@@ -160,6 +172,8 @@ class Run:
 
 
 def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
+    if HARNESS == "pi":
+        return run_pi(server, model, cwd, prompt, timeout)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
     env["RELAY_URL"] = server.url
     cmd = [
@@ -188,6 +202,42 @@ def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: s
             run.cost_usd = ev.get("total_cost_usd") or 0.0
             if ev.get("is_error"):
                 run.error = run.error or ev.get("subtype", "error")
+    return run
+
+
+def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
+    """Pi with its installed Relay extension (it reads RELAY_URL), no shell, no saved session."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "HARNESS_BRIDGE_"))}
+    env["RELAY_URL"] = server.url
+    cmd = ["pi", "-p", "--mode", "json", "--no-session", "--model", model,
+           "--tools", "read,grep,find,ls,edit,write,relay_*", prompt]
+    run = Run()
+    try:
+        out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        out = e
+        run.error = "timeout"
+    for line in (out.stdout or "").splitlines() if isinstance(out.stdout, str) else []:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        msg = ev.get("message") or {}
+        if ev.get("type") == "message_end" and msg.get("role") == "assistant":
+            texts = []
+            for block in msg.get("content", []):
+                if block.get("type") == "toolCall":
+                    name = block.get("name", "")
+                    name = RELAY_TOOLS + name[len("relay_"):] if name.startswith("relay_") else PI_TOOLS.get(name, name)
+                    run.tool_calls.append({"name": name, "input": block.get("arguments", {})})
+                elif block.get("type") == "text":
+                    texts.append(block.get("text", ""))
+            if texts:
+                run.final_text = "\n".join(texts)
+            cost = (msg.get("usage") or {}).get("cost") or {}
+            run.cost_usd += float(cost.get("total", 0) if isinstance(cost, dict) else cost or 0)
+            if msg.get("stopReason") == "error":
+                run.error = run.error or (msg.get("errorMessage") or "error")[:200]
     return run
 
 
@@ -336,11 +386,14 @@ SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--harness", default="claude-code", choices=["claude-code", "pi"])
     ap.add_argument("--model", default="haiku")
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     ap.add_argument("--label", required=True, help="results file name, e.g. baseline")
     ap.add_argument("--repeat", type=int, default=1)
     args = ap.parse_args()
+    global HARNESS
+    HARNESS = args.harness
     names = args.scenario or list(SCENARIOS)
     results = ROOT / "results"
     results.mkdir(exist_ok=True)
@@ -359,7 +412,7 @@ def main() -> None:
             run: Run = res["notes"].pop("run")
             total += run.cost_usd
             line = {
-                "scenario": name, "model": args.model, "repeat": i, "checks": res["checks"],
+                "scenario": name, "harness": HARNESS, "model": args.model, "repeat": i, "checks": res["checks"],
                 "passed": sum(res["checks"].values()), "of": len(res["checks"]), "error": run.error,
                 "cost_usd": round(run.cost_usd, 4), "tool_calls": [{"name": t["name"], "input": json.dumps(t["input"])[:300]} for t in run.tool_calls],
                 "final_text": run.final_text[-600:], **res["notes"],
@@ -367,7 +420,7 @@ def main() -> None:
             with out.open("a") as f:
                 f.write(json.dumps(line, default=str) + "\n")
             failed = [k for k, v in res["checks"].items() if not v]
-            print(f"{name:11} {args.model:6} {line['passed']}/{line['of']}"
+            print(f"{name:11} {args.model[-14:]:14} {line['passed']}/{line['of']}"
                   f"{'  failed: ' + ', '.join(failed) if failed else ''}{'  error: ' + run.error if run.error else ''}"
                   f"  ${run.cost_usd:.3f}")
     print(f"total ${total:.3f} -> {out}")
