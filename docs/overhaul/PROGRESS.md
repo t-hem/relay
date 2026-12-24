@@ -43,10 +43,14 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: A wake handed to a session but not picked up yet shows as "wake sent, waiting for
+  confirmation" for its first minute, and only then as "wake unconfirmed" (`wakes.transport_at`,
+  `WAKE_CONFIRM_WAIT`). Vibe's wake checked live through the Bridge, so all four harnesses are;
+  the remote Claude sessions restarted, and no old listeners are left on any host.
 - 2026-12-23: Full evals rerun after the hook changes (evals/README.md): Haiku and Pi pass
   everything, Vibe missed board once, Codex repeats its known misses. relay-bridge no longer reuses
   connections as the server closes them, and keeps a notice until the binding takes it. Live:
-  wakes reach restarted Claude sessions and Codex through the Bridge only. Vibe's wake is untested.
+  wakes reach restarted Claude sessions and Codex through the Bridge only.
 - 2026-12-23: Vibe's Relay tools could stay unbound ("binding: pending"), found by Tom. Vibe starts
   its MCP server when first needed, but the pending binding was swept 45 s after the session
   started unless a shim was already live; it now lasts while the conversation is open. Also,

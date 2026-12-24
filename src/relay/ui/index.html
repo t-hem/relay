@@ -509,12 +509,18 @@ function acksHtml(m) {
   return `<div class="reached acked">✓ Seen by ${parts.join(" · ")}</div>`;
 }
 
+// A wake waiting to be picked up turns into "unconfirmed" after a minute (WAKE_CONFIRM_WAIT in
+// store.py) with no event to say so: look again then.
+let waitingTimer = null;
+const waiting = (text) => { waitingTimer ??= setTimeout(() => { waitingTimer = null; scheduleRefresh(); }, 61000); return text; };
+
 function reachedHtml(m) {
   const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
   if (!all.length) {  // a DM: how its wake went, if it had one
     const st = Object.values(m.wake_states || {})[0];
     return st === "failed" ? '<div class="reached"><span class="down">wake failed; the message waits in their inbox</span></div>'
-      : st === "uncertain" ? '<div class="reached"><span class="down">wake unconfirmed (not resent)</span></div>' : "";
+      : st === "waiting" ? waiting('<div class="reached">wake sent, waiting for confirmation</div>')
+      : st === "uncertain" ? '<div class="reached"><span class="down" title="The wake was handed over, but the agent has not confirmed it. It is not sent again; the message is in their inbox until they read it.">wake unconfirmed</span></div>' : "";
   }
   // Posts that settings sent to many agents: counts, not a name each.
   let agents = all.filter((x) => !x.reason || x.reason === "mention" || x.reason === "reply");
@@ -532,6 +538,7 @@ function reachedHtml(m) {
   const parts = agents.map((x) => x.granted_delivery === "immediate"
     ? (x.transport_state === "failed" ? `<span class="down" title="The wake couldn't be delivered; the post is back in their inbox">${esc(nameOf(x.participant_id))}: wake failed, in inbox</span>`
       : x.transport_state === "uncertain" ? `<span class="down" title="Delivery not confirmed; it is not resent">${esc(nameOf(x.participant_id))}: wake unconfirmed</span>`
+      : x.transport_state === "waiting" ? waiting(`${esc(nameOf(x.participant_id))}: wake sent, waiting for confirmation`)
       : x.transport_state === "queued" ? `${esc(nameOf(x.participant_id))}: wake queued`
       : `${esc(nameOf(x.participant_id))}: woken`)
     : `<span class="down" title="${esc(x.downgrade_reason || "")}">${esc(nameOf(x.participant_id))}: next action${x.downgrade_reason ? " (" + esc(x.downgrade_reason.split(";")[0]) + ")" : ""}</span>`);

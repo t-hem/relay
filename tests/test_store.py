@@ -631,3 +631,24 @@ def test_vibe_binding_is_swept_once_the_conversation_is_gone(store):
         c.execute("UPDATE participants SET last_seen = last_seen - 600 WHERE harness = 'vibe'")
     store.sweep()
     assert shim(store, [100, 50], harness="vibe")["participant_id"] is None
+
+
+def test_a_handed_over_wake_is_waiting_before_it_is_unconfirmed(store):
+    ca, a, cb, b = two_agents(store)
+    store.wake_check("claude-code", "sb", "bridge")
+    mid = store.send_dm(ca, b, "hi")["message"]["id"]
+    store.wake_check("claude-code", "sb", "bridge")
+    wid = store._one("SELECT id FROM wakes WHERE message_id = ?", (mid,))["id"]
+
+    def shown():
+        return next(m for m in store.history(ca, b) if m["id"] == mid)["wake_states"][b]
+
+    store.record_delivery("claude-code", "sb", [wid], "d1", "uncertain")
+    assert shown() == "waiting"
+    with store.tx() as c:
+        c.execute("UPDATE wakes SET transport_at = transport_at - 61")
+    assert shown() == "uncertain"
+    store.record_delivery("claude-code", "sb", [wid], "d1", "delivered")
+    assert shown() == "delivered"
+    store.record_delivery("claude-code", "sb", [wid], None, "uncertain", "timeout: no answer")
+    assert shown() == "uncertain"  # a reported problem shows at once

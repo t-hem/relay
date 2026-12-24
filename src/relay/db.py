@@ -341,6 +341,7 @@ class Database:
             "delivery_id": "TEXT",
             "transport_state": "TEXT",
             "transport_detail": "TEXT",
+            "transport_at": "REAL",  # when transport_state was last reported
         },
         "conversations": {
             "topic": "TEXT NOT NULL DEFAULT ''",   # channels only

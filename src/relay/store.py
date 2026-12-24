@@ -43,6 +43,9 @@ MENTION_REASONS = ("mention", "reply", "group", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
 IMMEDIATE_WINDOW = 600.0
+# The Bridge calls a wake "uncertain" from the moment it hands it to the harness until the agent
+# picks it up. For this long that is shown as "waiting": an ordinary wait, not a problem.
+WAKE_CONFIRM_WAIT = 60.0
 IMMEDIATE_PER_PAIR = 4
 IMMEDIATE_PER_SENDER = 12
 # A turn Relay heard start but never heard end (a crash, an old hook) stops holding wakes after this.
@@ -1001,8 +1004,11 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             r["id"]: self.display_name(r)
             for r in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(senders))})", list(senders))
         }
-        transport = {(r["message_id"], r["participant_id"]): r["transport_state"] for r in c.execute(
-            f"SELECT message_id, participant_id, transport_state FROM wakes WHERE message_id IN ({marks})"
+        recent = _now() - WAKE_CONFIRM_WAIT
+        transport = {(r["message_id"], r["participant_id"]): "waiting" if (
+            r["transport_state"] == "uncertain" and not r["transport_detail"] and (r["transport_at"] or 0) > recent
+        ) else r["transport_state"] for r in c.execute(
+            f"SELECT message_id, participant_id, transport_state, transport_detail, transport_at FROM wakes WHERE message_id IN ({marks})"
             f" AND transport_state IS NOT NULL ORDER BY id", ids)}
         for mid, mentions in by_msg.items():
             for x in mentions:
@@ -1304,8 +1310,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             marks = ",".join("?" * len(ids))
             wakes = c.execute(f"SELECT * FROM wakes WHERE participant_id = ? AND id IN ({marks})", (pid, *ids)).fetchall()
             c.execute(f"UPDATE wakes SET transport = ?, delivery_id = COALESCE(?, delivery_id), transport_state = ?,"
-                      f" transport_detail = ? WHERE participant_id = ? AND id IN ({marks})",
-                      ("bridge" if delivery_id else "listener", delivery_id, state, detail[:300], pid, *ids))
+                      f" transport_detail = ?, transport_at = ? WHERE participant_id = ? AND id IN ({marks})",
+                      ("bridge" if delivery_id else "listener", delivery_id, state, detail[:300], _now(), pid, *ids))
             if state == "failed":
                 for w in wakes:
                     if w["kind"] == "dm" or w["sent_at"] is None:
