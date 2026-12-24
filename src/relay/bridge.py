@@ -173,7 +173,7 @@ class SessionLink:
                     await self._post("/v1/sessions/heartbeat", {"harness": self.harness, "session_id": self.conversation})
                 await self._notice()
             except (httpx.HTTPError, BridgeError) as e:
-                log.warning("notice for %s failed: %s", self.conversation, e)
+                log.warning("notice for %s failed: %r", self.conversation, e)
             await asyncio.sleep(NOTICE_EVERY)
 
     async def _wakes(self) -> None:
@@ -184,7 +184,7 @@ class SessionLink:
                 out = await self._post("/v1/sessions/wait", {"harness": self.harness, "session_id": conv,
                                                              "timeout": WAIT_TIMEOUT, "transport": "bridge"})
             except httpx.HTTPError as e:
-                log.warning("wake poll for %s failed: %s", conv, e)
+                log.warning("wake poll for %s failed: %r", conv, e)
                 await asyncio.sleep(5)
                 continue
             if not out.get("current", True) and conv == self.conversation:
@@ -217,7 +217,7 @@ class SessionLink:
             await self._post("/v1/sessions/delivery", {"harness": self.harness, "session_id": conv, "wake_ids": wake_ids,
                                                        "delivery_id": delivery_id, "state": state, "detail": detail})
         except httpx.HTTPError as e:
-            log.warning("delivery report for %s failed: %s", conv, e)
+            log.warning("delivery report for %s failed: %r", conv, e)
 
 
 async def run(url: str, once: bool = False) -> None:
@@ -255,7 +255,7 @@ async def _guarded(link: SessionLink) -> None:
     try:
         await link.run()
     except Exception as e:  # one session's failure must not stop the others
-        log.warning("binding %s: %s", link.record.get("socket"), e)
+        log.warning("binding %s: %r", link.record.get("socket"), e)
 
 
 def main() -> None:
