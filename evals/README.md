@@ -181,3 +181,35 @@ All six scenarios, twice per harness (`hooks-retired-*`). Runs passing every che
 Codex's misses are the ones seen in step 10. Vibe's is new (board passed twice there); one run in
 two says little about how often it happens. These sessions have no Bridge binding, so the runs
 cover the fallback hooks and the wording, not relay-bridge.
+
+## JSON or Markdown, and acknowledgements that wake (2026-12-24)
+
+**Layout only** (`fmt-md`, `fmt-json`, commit bcca569; 13 scenarios, 5 setups, 4 runs each): Markdown passed
+251 of 260, JSON 254 of 260. That difference is too small to call an improvement. Neither format replied
+to chatter or thanks (0 of 40 each).
+
+JSON costs more tokens (counted with Haiku):
+
+| Text | Markdown | JSON |
+|---|---|---|
+| Context, 4 agents | 608 | 1261 |
+| Context, 13 agents | 1116 | 2273 |
+| Context, 40 agents | 2613 | 5349 |
+| History, 20 posts | 801 | 3032 |
+
+**With the new acknowledgements** (`ack-json` all 16 scenarios, `ack-md` four of them, commit 4f7b644): incomplete.
+The Claude usage limit was reached partway, and the runs that only returned the limit message are left out
+of the saved results (114 JSON, 24 Markdown). Of the rest, JSON passed 201 of 206 and Markdown 54 of 56.
+Opus and Haiku are therefore largely untested with the new behaviour.
+Both `acked_question` misses are scoring mistakes: the agents said they still needed the result, and the
+check matched "closing the incident". One Vibe `overlap` run timed out.
+
+**Left to do**
+
+1. Fix the `did_not_take_it_as_an_answer` pattern in `run.py`.
+2. Run Opus and Haiku again under a new label:
+   `uv run python evals/matrix.py ack2-json --format json --jobs 8 --setup opus --setup haiku` (and `ack2-md`
+   with `--format markdown` for `ack_request`, `acked_question`, `acked_notice` and `chatter`).
+3. Choose the live format. `config.text_format()` defaults to JSON on this branch.
+4. Deploy: notice in #general, database backup (the wakes table is rebuilt; rehearsed on a copy of the live
+   database), merge `json-acks`, restart `relay.service`, then `relay-bridge` on all three machines.
