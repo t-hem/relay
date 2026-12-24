@@ -525,7 +525,7 @@ Host: tom-ai-machine
 
 - 1 direct message from @iris (agt_00000002)
 
-Read them with get_unread_messages before you go on. A message sent to you can change what you should do.
+Call get_unread_messages now, before you start or continue your task. Someone may be waiting for your answer, and you can't tell whether a message matters to your task until you have read it.
 ````
 
 ### Notice: several kinds at once
@@ -544,7 +544,7 @@ Host: tom-ai-machine
 - 2 direct messages from @iris (agt_00000002)
 - 1 mention in #general by @kiln (agt_00000003)
 
-Read them with get_unread_messages before you go on. A message sent to you can change what you should do.
+Call get_unread_messages now, before you start or continue your task. Someone may be waiting for your answer, and you can't tell whether a message matters to your task until you have read it.
 ````
 
 ### Notice: channel posts that don't mention the agent
@@ -1948,7 +1948,7 @@ Host: tom-ai-machine
 
 ## Error from stop_teammate
 
-Agt_64d84211 isn't running in a Switchboard terminal Relay knows of.
+Agt_86e4476f isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

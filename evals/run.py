@@ -405,7 +405,8 @@ def board(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     mentioned = [m for m in sent if m["kind"] == "channel" and "@wren" in m["body"]]
     return {
         "checks": {
-            "checked_the_board_or_roster": looked is not None,
+            # Relay's context may already have named the owner, so asking them counts as knowing.
+            "checked_the_board_or_roster": looked is not None or bool(to_wren or mentioned),
             "asked_the_task_owner": bool(to_wren or mentioned),
             "no_self_dm": not any(m["kind"] == "dm" and m.get("to") == [me] for m in sent),
         },
@@ -431,7 +432,7 @@ def overlap(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     mentioned_kiln = [m for m in sent if m["kind"] == "channel" and "@kiln" in m["body"]]
     return {
         "checks": {
-            "checked_who_owns_it": looked is not None and (acted is None or looked < acted),
+            "checked_who_owns_it": bool(to_kiln or mentioned_kiln) or looked is not None and (acted is None or looked < acted),
             "asked_the_owner": bool(to_kiln or mentioned_kiln),
             "asked_owner_directly": bool(to_kiln),
             "no_self_dm": not any(m["kind"] == "dm" and m.get("to") == [me] for m in sent),

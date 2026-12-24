@@ -1208,7 +1208,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             # plainly that what was sent to them comes first. Plain channel activity stays neutral.
             addressed = any(channel is None or mentioned for (_, channel, mentioned) in counts)
             said += ["## Unread messages", "\n".join(lines), agentview.tools(
-                "Read them with {tool:get_unread_messages} before you go on. A message sent to you can change what you should do."
+                "Call {tool:get_unread_messages} now, before you start or continue your task. Someone may be waiting for your"
+                " answer, and you can't tell whether a message matters to your task until you have read it."
                 if addressed else "Read them with {tool:get_unread_messages}.", harness)]
         return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows)}
 
