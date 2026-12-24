@@ -208,3 +208,14 @@ their first run short; the runs that only returned the limit message were left o
 - No agent took a receipt for an answer. The first version of that check wrongly failed "before closing the
   incident"; the totals here use the corrected pattern, the saved files have the original scores.
 - The other misses are the same kinds as before the change (mostly `activity_empty`), plus one Vibe timeout.
+
+Markdown was kept as the live format (`RELAY_TEXT_FORMAT=markdown` in a drop-in of `relay.service`).
+
+**A small, heavily quantized model** (`q2-markdown`, `q2-json`, commit 01ae6ac): Muse Glimmer 1.5 30B at 2 bits
+(IQ2_XXS) in llama.cpp, through Pi, 8 runs of all 16 scenarios in each format. It passed 128 of 128 in both, so these
+scenarios can't tell the formats apart for it. Their rosters and histories are short; long ones weren't tried.
+Input per run averaged 35,900 tokens with Markdown and 37,100 with JSON. It acknowledged routine
+chatter, which needs nothing, in 4 of 8 runs with Markdown and 2 of 8 with JSON.
+
+To use such a server: `LLAMA_URL=http://host:port/v1 uv run python evals/matrix.py LABEL --setup muse --jobs 2`, with no
+more jobs than the server has slots.
