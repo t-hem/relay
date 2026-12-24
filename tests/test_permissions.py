@@ -31,7 +31,7 @@ def test_lead_bundle_and_ownership_for_channel_changes(store):
     lead, other = agent(store, 1), agent(store, 2)
     with pytest.raises(Forbidden) as err:
         store.create_channel("ops", created_by=other)
-    assert "channel.create" in str(err.value)
+    assert "creating a channel isn't allowed" in str(err.value)
     store.set_participant_roles(lead, ["lead"], actor=HUMAN_ID)
     ch = store.create_channel("ops", "deploys", created_by=lead)
     store.update_channel(ch["id"], topic="deploys and rollbacks", actor=lead)

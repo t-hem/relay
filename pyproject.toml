@@ -33,6 +33,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+markers = ["markdown: checks the Markdown agent text"]
 testpaths = ["tests"]
 
 # Until harness-bridge is on PyPI: the checkout next to this one (~/harness-bridge).

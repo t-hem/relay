@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from relay.api import create_app
@@ -59,6 +60,7 @@ def test_web_ui_routes():
         assert r.status_code == 200
 
 
+@pytest.mark.markdown
 def test_wait_long_polls_until_a_wake():
     import threading
     import time

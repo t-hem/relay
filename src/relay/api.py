@@ -359,7 +359,7 @@ def create_app(
             data = json.loads(b"".join([chunk async for chunk in response.body_iterator]) or b"null")
 
             def text() -> str:
-                view = agentview.View(store, me.participant_id if me is not None else None)
+                view = agentview.view(store, me.participant_id if me is not None else None)
                 if response.status_code < 400:
                     return view.result(tool, data)
                 return view.error(tool, error_text(data))

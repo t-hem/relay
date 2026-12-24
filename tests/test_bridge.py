@@ -168,13 +168,15 @@ async def test_wake_receipts_are_recorded_and_a_failed_delivery_unreads_the_post
                                            "reason": {"code": "wrong_conversation", "message": "switched"}})
         await until(lambda: store._one("SELECT transport_state FROM wakes WHERE participant_id = ?", (pid,))["transport_state"] == "failed")
         assert store._one("SELECT read_at FROM mentions WHERE participant_id = ?", (pid,))["read_at"] is None
-        assert "1 mention in #general" in store.inbox_notice("claude-code", "conv-1")["context"]
+        # (The link's own notice loop may already have announced it, so ask for the post itself.)
+        assert "is the parser fixed?" in store.get_unread(Caller(pid))[0]["transcript"]
 
         binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True})
         await asyncio.wait_for(task, 5)
     binding.server.close()
 
 
+@pytest.mark.markdown
 async def test_a_dm_result_follows_the_wake_and_a_late_failure_reaches_the_sender(store, tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.1)
     binding = FakeBinding(str(tmp_path / "s1.sock"))

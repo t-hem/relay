@@ -267,6 +267,10 @@ class TasksMixin:
             " ORDER BY id", (pid, *OPEN, time.time() - STALE_NOTICE_AFTER)).fetchall()
         if not rows:
             return None
+        if self.text_format == "json":
+            from . import agentjson
+
+            return agentjson.stale_tasks(self, pid, rows)
         items = "\n".join(f"- T{r['id']} · {r['action'][:60]} · {r['state']}" for r in rows[:5])
         more = f"\n- {len(rows) - 5} more" if len(rows) > 5 else ""
         harness = c.execute("SELECT harness FROM participants WHERE id = ?", (pid,)).fetchone()["harness"]

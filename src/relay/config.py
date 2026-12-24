@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 DEFAULT_URL = "http://127.0.0.1:7788"
@@ -46,6 +47,23 @@ def in_switchboard_task() -> bool:
 def db_path() -> Path:
     default = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "relay" / "relay.db"
     return Path(os.environ.get("RELAY_DB", default))
+
+
+def local_timezone() -> str:
+    """This machine's zone as an IANA name (RELAY_TIMEZONE overrides), until one is set in Relay's settings."""
+    name = os.environ.get("RELAY_TIMEZONE", "").strip()
+    if not name and "zoneinfo/" in (link := os.path.realpath("/etc/localtime")):
+        name = link.split("zoneinfo/", 1)[1]
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return "UTC"
+    return name
+
+
+def text_format() -> str:
+    """How data is laid out in what agents read: json, or markdown (the earlier format, kept to compare)."""
+    return "markdown" if os.environ.get("RELAY_TEXT_FORMAT", "").strip().lower() == "markdown" else "json"
 
 
 def bind_host() -> str:

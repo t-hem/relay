@@ -1,4 +1,4 @@
-"""What an agent sees when it calls a Relay tool.
+"""What an agent sees when it calls a Relay tool, in the Markdown format (agentjson.py is the JSON one).
 
 Clients that show results to a model (the MCP shim, the Pi extension) name the tool in an
 X-Relay-Tool header, and the server answers with the text for the model. Everything else keeps the
@@ -29,6 +29,15 @@ CHANNEL_GUIDE = (
 )
 # Context sections a result already shows in full.
 OWN_SECTION = {"who_is_online": {"agents"}, "list_tasks": {"tasks"}, "list_channels": {"channels", "pins"}}
+
+
+def view(store: Any, viewer: str | None) -> "View":
+    """The renderer for the format this server uses (config.text_format)."""
+    if store.text_format == "json":
+        from .agentjson import JsonView
+
+        return JsonView(store, viewer)
+    return View(store, viewer)
 
 
 def tools(text: str, harness: str | None) -> str:
@@ -167,14 +176,16 @@ class View:
     def _send_dm(self, out: dict[str, Any]) -> str:
         m, to = out["message"], out["recipient_id"]
         wake = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != "thomas" else None
-        how = wake_said(wake) if wake else "Thomas sees it in Relay's web page."
-        if wake and wake_open(wake):
-            how += self.t(f" You are told if it fails, and {{tool:get_message}} with message ID {m['id']} shows how it went.")
         started = {True: "yes", None: "not confirmed"}[wake["turn_started"]] if wake and wake["status"] in ("delivered", "queued", "uncertain") else ""
         head = fields(("To", self.full(to)), ("Message ID", m["id"]), ("Wake", wake_status(wake) if wake else ""), ("Turn started", started))
-        return (f"## Direct message sent\n\n{head}\n\n{how}"
-                " Sending it doesn't mean they have replied or agreed. Relay tells you when they answer, so"
-                " continue any work that doesn't depend on it.")
+        return f"## Direct message sent\n\n{head}\n\n{self._sent_how(m['id'], wake)}"
+
+    def _sent_how(self, message_id: int, wake: dict[str, Any] | None) -> str:
+        how = wake_said(wake) if wake else "Thomas sees it in Relay's web page."
+        if wake and wake_open(wake):
+            how += self.t(f" You are told if it fails, and {{tool:get_message}} with message ID {message_id} shows how it went.")
+        return how + (" Sending it doesn't mean they have replied or agreed. Relay tells you when they answer, so"
+                      " continue any work that doesn't depend on it.")
 
     def _post_to_channel(self, out: dict[str, Any]) -> str:
         m = out["message"]
@@ -202,7 +213,7 @@ class View:
             if "transcript" not in m:
                 dms.setdefault(m["sender_id"], []).append(m)
         for sender, msgs in dms.items():
-            out.append(f"### Direct message{'s' if len(msgs) > 1 else ''} from {self.full(sender)}\n\n" + "\n\n".join(map(self._msg, msgs)))
+            out.append(self._dm_section(sender, msgs))
         if dms:
             guides.append(self.t(DM_GUIDE % " or ".join(dms)))
         channels = [m for m in items if "transcript" in m]
@@ -210,6 +221,9 @@ class View:
         if channels:
             guides.append(self.t(CHANNEL_GUIDE % " or ".join(m["channel"] for m in channels)))
         return "\n\n".join([*out, "### What to do next", *guides])
+
+    def _dm_section(self, sender: str, msgs: list[dict[str, Any]]) -> str:
+        return f"### Direct message{'s' if len(msgs) > 1 else ''} from {self.full(sender)}\n\n" + "\n\n".join(map(self._msg, msgs))
 
     def _get_conversation_history(self, msgs: list[dict[str, Any]]) -> str:
         if not msgs:
@@ -273,9 +287,12 @@ class View:
         if t["overlaps"]:
             text += "\n\n### Overlapping tasks\n\n" + "\n".join(
                 f"- {o['task']} · {self.full(o['owner_id'])} · {o['resource']}" for o in t["overlaps"])
-            text += self.t("\n\nCheck whether the work really conflicts. If it does, ask the owner with {tool:send_dm} before"
-                           " you change that resource. An overlap alone doesn't block you.")
+            text += self._overlap_guide(t)
         return text
+
+    def _overlap_guide(self, t: dict[str, Any]) -> str:
+        return self.t("\n\nCheck whether the work really conflicts. If it does, ask the owner with {tool:send_dm} before"
+                      " you change that resource. An overlap alone doesn't block you.") if t["overlaps"] else ""
 
     def _get_task(self, t: dict[str, Any]) -> str:
         return f"## Task {t['ref']}\n\n{self._task(t)}"
@@ -338,9 +355,11 @@ class View:
                       ("Profile", r["profile"]), ("Host", r["host"]), ("Reason", r["detail"]))
 
     def _start_teammate(self, r: dict[str, Any]) -> str:
-        return (f"## Teammate requested\n\n{self._launch(r)}\n\n"
-                + self.t("It takes a little while to start. Check it with {tool:get_launch_status} when you need the outcome, and"
-                         " continue independent work until then."))
+        return f"## Teammate requested\n\n{self._launch(r)}\n\n{self._launch_guide()}"
+
+    def _launch_guide(self) -> str:
+        return self.t("It takes a little while to start. Check it with {tool:get_launch_status} when you need the outcome, and"
+                      " continue independent work until then.")
 
     def _get_launch_status(self, r: dict[str, Any]) -> str:
         note = "\n\nThe terminal is up. The brief may still be unread." if r["state"] == "started" else ""

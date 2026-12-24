@@ -45,7 +45,7 @@ def test_here_needs_permission_and_nothing_is_posted_without_it(store):
     a, b, c = agent(store, 1), agent(store, 2), agent(store, 3)
     with pytest.raises(Forbidden) as err:
         store.post_to_channel(Caller(a), "#general", "@here deploy in 5")
-    assert "mention.here" in str(err.value) and "Nothing was posted" in str(err.value)
+    assert "aren't allowed to use @here" in str(err.value) and "Nothing was posted" in str(err.value)
     assert store.history(Caller(b), "#general") == []
     assert store.audit_entries()[0]["action"] == "mention.refused"
     store.set_channel_override("general", "participant", a, "mention.here", "allow", actor=HUMAN_ID)

@@ -187,6 +187,7 @@ def post_at(store, sender, body, t, monkeypatch):
     return store.post_to_channel(me(sender), "#general", body)["message"]["id"]
 
 
+@pytest.mark.markdown
 def test_context_is_at_most_n_posts_from_m_minutes_before_the_first_new_one(store, monkeypatch):
     import time as _time
 
@@ -212,6 +213,7 @@ def test_context_is_at_most_n_posts_from_m_minutes_before_the_first_new_one(stor
     assert "Earlier messages" not in store.get_unread(me(rec))[0]["transcript"]
 
 
+@pytest.mark.markdown
 def test_wakes_wait_while_the_agent_takes_a_turn_and_go_out_together(store):
     sender, rec = agent(store, "c1"), agent(store, "c2")
     store.set_channel_setting("general", "receive_immediate", [rec])

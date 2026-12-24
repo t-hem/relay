@@ -19,6 +19,7 @@ def agent(store, n, name=None):
     return pid
 
 
+@pytest.mark.markdown
 def test_context_packet_shows_self_first_and_hides_what_the_viewer_cannot_see(store):
     a, b, c = agent(store, 1, "ash"), agent(store, 2, "birch"), agent(store, 3, "cedar")
     store.set_profile(a, application="Lumi", responsibilities="Routing | battles")

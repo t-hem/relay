@@ -129,6 +129,7 @@ def test_folder_names_are_cleared_once_and_real_ones_kept(tmp_path):
     assert doing(Store(Database(tmp_path / "r.db")), a) == "memory"
 
 
+@pytest.mark.markdown
 def test_acknowledgements_show_under_the_message_everywhere_agents_read_it():
     from relay import agentview
 

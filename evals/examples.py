@@ -1,6 +1,7 @@
 """Write docs/agent-messages.md: an example of every text Relay puts in front of an agent.
 
     uv run python evals/examples.py
+    RELAY_TEXT_FORMAT=markdown uv run python evals/examples.py   (the earlier format, docs/agent-text/)
 
 Everything runs in memory with a made-up team, through the real server and the real MCP tools, so
 the text is what agents get. Run it again after changing any wording. IDs, times and tokens are
@@ -17,12 +18,13 @@ from typing import Any
 
 import httpx
 
-from relay import api, catalog, shim
+from relay import api, catalog, config, shim
 from relay.api import create_app
 from relay.db import Database
 from relay.store import HUMAN_ID, Caller, Store
 
-OUT = Path(__file__).resolve().parent.parent / "docs" / "agent-messages.md"
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+OUT = DOCS / "agent-text" / "markdown-messages.md" if config.text_format() == "markdown" else DOCS / "agent-messages.md"
 HOST = "tom-ai-machine"
 
 
@@ -73,6 +75,7 @@ class World:
             text = text.replace(aid, f"agt_0000000{n}")
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
+        text = re.sub(r"\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", "2026-12-24T10:24:00-06:00", text)
         text = re.sub(r"\[\d\d:\d\d · SYSTEM\]", "[10:24 · SYSTEM]", text)
         return re.sub(r"(?<=· )\d\d:\d\d(?= ·|\n|$)|(?<=Updated: )\d\d:\d\d", "10:24", text)
 

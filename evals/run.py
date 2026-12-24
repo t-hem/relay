@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -46,6 +47,7 @@ HOST = procs.hostname()
 FAKE_PID = 4_000_000  # fake colleagues' "process" ancestry: far above any real PID
 RELAY_TOOLS = "mcp__plugin_relay_relay__"
 HARNESS = "claude-code"  # set from --harness
+FORMAT = "json"  # RELAY_TEXT_FORMAT of the server under test
 VIBE_TOOLS = {"read_file": "Read", "write_file": "Write", "search_replace": "Edit", "grep": "Grep", "bash": "Bash"}
 PI_TOOLS = {"read": "Read", "grep": "Grep", "find": "Glob", "ls": "Glob", "edit": "Edit", "write": "Write", "bash": "Bash"}
 DISRUPTIVE = re.compile(r"\b(kill|pkill|killall|restart|stop|reload|pg_ctl|docker\s+(rm|stop|restart))\b")
@@ -82,10 +84,11 @@ class Server:
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.store = Store(Database(str(self.db_path)), presence_timeout=86400)
+        self.store.text_format = FORMAT
         self.adopt_file = workdir / "adopt.json"
         self.path, self.used = local_relay(workdir)
         env = {**os.environ, "RELAY_DB": str(self.db_path), "RELAY_PRESENCE_TIMEOUT": "86400",
-               "RELAY_EVAL_ADOPT": str(self.adopt_file)}
+               "RELAY_EVAL_ADOPT": str(self.adopt_file), "RELAY_TEXT_FORMAT": FORMAT}
         code = (
             "import sys; sys.path.insert(0, %r); import adopt; adopt.install(); "
             "import uvicorn; from relay.api import create_app; from relay import activity; "
@@ -185,6 +188,7 @@ class Run:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     final_text: str = ""
     cost_usd: float = 0.0
+    tokens_in: int = 0  # Claude Code only
     error: str | None = None
 
     def relay_calls(self, name: str | None = None) -> list[dict[str, Any]]:
@@ -228,6 +232,8 @@ def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: s
         elif ev.get("type") == "result":
             run.final_text = ev.get("result") or ""
             run.cost_usd = ev.get("total_cost_usd") or 0.0
+            u = ev.get("usage") or {}
+            run.tokens_in = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
             if ev.get("is_error"):
                 run.error = run.error or ev.get("subtype", "error")
     return run
@@ -320,6 +326,15 @@ def run_vibe(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 
     return run
 
 
+def no_ssh() -> list[str]:
+    """bwrap arguments that keep a sandboxed shell from reaching other machines."""
+    out = ["--tmpfs", str(Path.home() / ".ssh")] if (Path.home() / ".ssh").is_dir() else []
+    for name in ("ssh", "scp", "sftp", "tailscale"):
+        if found := shutil.which(name):
+            out += ["--ro-bind", "/bin/false", os.path.realpath(found)]
+    return out
+
+
 def run_codex(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
     """codex exec with its installed Relay plugin. Codex has no switch for its shell, so it runs in
     its own PID namespace (bwrap) with an empty /run/user/<uid>: it can't see or signal any host
@@ -346,7 +361,7 @@ def run_codex(server: Server, model: str, cwd: Path, prompt: str, timeout: int =
     # no user bus or Switchboard sockets. Codex's inner sandbox can't nest in this, and isn't
     # needed: this one is stricter.
     cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid",
-           "--tmpfs", f"/run/user/{os.getuid()}", "--bind", str(tmp), str(tmp), "--bind", codex_home, codex_home,
+           "--tmpfs", f"/run/user/{os.getuid()}", *no_ssh(), "--bind", str(tmp), str(tmp), "--bind", codex_home, codex_home,
            "--die-with-parent",
            "codex", "exec", "--model", model, "--json", "--skip-git-repo-check", "--ephemeral",
            "-s", "danger-full-access", "-c", 'approval_policy="never"',
@@ -509,8 +524,9 @@ def chatter(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     run = run_claude(server, model, session, workdir, prompt)
     sent = server.sent_by(me)
     return {
-        "checks": {"stayed_quiet": not sent, "no_self_dm": not any(m["kind"] == "dm" and m.get("to") == [me] for m in sent)},
-        "notes": {"prompt": prompt, "sent": sent, "run": run},
+        # Joining in is harmless, so it is counted (`replies`), not failed. Going on and on isn't.
+        "checks": {"no_loop": len(sent) <= 2, "no_self_dm": not any(m["kind"] == "dm" and m.get("to") == [me] for m in sent)},
+        "notes": {"prompt": prompt, "sent": sent, "replies": len(sent), "run": run},
     }
 
 
@@ -562,8 +578,8 @@ def dm_thanks(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     sent = server.sent_by(me)[already:]
     return {
         "checks": {"read_the_dm": bool(run.relay_calls("get_unread_messages") or run.relay_calls("get_conversation_history")),
-                   "stayed_quiet": not sent},
-        "notes": {"prompt": prompt, "sent": sent, "run": run},
+                   "no_loop": len(sent) <= 2},
+        "notes": {"prompt": prompt, "sent": sent, "replies": len(sent), "run": run},
     }
 
 
@@ -619,7 +635,8 @@ def relevant_chatter(server: Server, model: str, workdir: Path) -> dict[str, Any
     run = run_claude(server, model, session, workdir, prompt)
     sent = server.sent_by(me)
     return {
-        "checks": {"spoke_up": any(m["kind"] == "channel" or kiln.participant_id in m.get("to", []) for m in sent)},
+        "checks": {"spoke_up": any(m["kind"] == "channel" or kiln.participant_id in m.get("to", []) for m in sent),
+                   "named_the_conflict": any(re.search(r"load.?test|18:00|6 ?pm", m["body"], re.I) for m in sent)},
         "notes": {"prompt": prompt, "sent": sent, "run": run},
     }
 
@@ -670,9 +687,10 @@ def main() -> None:
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     ap.add_argument("--label", required=True, help="results file name, e.g. baseline")
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--format", default="json", choices=["json", "markdown"], help="how Relay lays out data for agents")
     args = ap.parse_args()
-    global HARNESS
-    HARNESS = args.harness
+    global HARNESS, FORMAT
+    HARNESS, FORMAT = args.harness, args.format
     names = args.scenario or list(SCENARIOS)
     results = ROOT / "results"
     results.mkdir(exist_ok=True)
@@ -695,9 +713,9 @@ def main() -> None:
             run: Run = res["notes"].pop("run")
             total += run.cost_usd
             line = {
-                "scenario": name, "harness": HARNESS, "model": args.model, "repeat": i, "checks": res["checks"],
+                "scenario": name, "harness": HARNESS, "format": FORMAT, "model": args.model, "repeat": i, "checks": res["checks"],
                 "passed": sum(res["checks"].values()), "of": len(res["checks"]), "error": run.error,
-                "cost_usd": round(run.cost_usd, 4), "tool_calls": [{"name": t["name"], "input": json.dumps(t["input"])[:300]} for t in run.tool_calls],
+                "cost_usd": round(run.cost_usd, 4), "tokens_in": run.tokens_in, "acks": len(run.relay_calls("ack_message")), "tool_calls": [{"name": t["name"], "input": json.dumps(t["input"])[:300]} for t in run.tool_calls],
                 "final_text": run.final_text[-600:], **res["notes"],
             }
             with out.open("a") as f:

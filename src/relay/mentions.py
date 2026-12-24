@@ -124,7 +124,7 @@ class MentionsMixin:
                                        ("mention.here", here, "@here")):
             if used and not self._allowed(c, sender, permission, cid):
                 err = Forbidden(
-                    f"{what} in #{channel_name} needs the {permission} permission, which you don't have here. "
+                    f"you aren't allowed to use {what} in #{channel_name}. "
                     "Nothing was posted. Mention the people you need by name instead.", permission)
                 # Written by the caller once this transaction has rolled back.
                 err.audit = {"channel": cid, "permission": permission, "used": what}

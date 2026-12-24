@@ -15,8 +15,9 @@ import functools
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
+from zoneinfo import ZoneInfo
 
-from . import agentview
+from . import agentjson, agentview, config
 from .activity import ActivityMixin
 from .db import Database
 from .channels import ChannelsMixin
@@ -176,6 +177,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         self.db = db
         self.presence_timeout = presence_timeout
         self.messages_per_minute = messages_per_minute
+        self.text_format = config.text_format()
         self._listeners: list[Listener] = []
         self._sb_conversations: dict[str, str] = {}  # Switchboard session -> conversation it showed
         self._ensure_defaults()
@@ -217,6 +219,24 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 c.execute("ROLLBACK")
                 raise
             c.execute("COMMIT")
+
+    def timezone(self) -> ZoneInfo:
+        """The zone every time is shown in: the one set in Relay's settings, else this machine's."""
+        row = self._one("SELECT value FROM settings WHERE key = 'timezone'")
+        return ZoneInfo(json.loads(row["value"]) if row is not None else config.local_timezone())
+
+    def set_timezone(self, name: Any) -> str:
+        """An IANA name such as America/Chicago. Stored times are unaffected."""
+        name = str(name or "").strip()
+        try:
+            ZoneInfo(name)
+        except (KeyError, ValueError, OSError):  # unknown, malformed or a directory
+            raise RelayError(f"{name or 'an empty name'} isn't a time zone name; use one like America/Chicago") from None
+        with self.tx() as c:
+            c.execute("INSERT INTO settings (key, value) VALUES ('timezone', ?) ON CONFLICT DO UPDATE SET value = excluded.value",
+                      (json.dumps(name),))
+        self._emit("participants", {})
+        return name
 
     def _ensure_defaults(self) -> None:
         with self.tx() as c:
@@ -798,7 +818,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if row["archived_at"] is not None:
                 raise RelayError(f"#{row['name']} is archived: its history stays readable, but it takes no new posts")
             cid = row["id"]
-            self._require(c, sender, "channel.view", cid, what=f"#{row['name']}")
+            self._require(c, sender, "channel.view", cid, what=f"reading #{row['name']}")
             self._require(c, sender, "channel.post", cid, what=f"posting in #{row['name']}")
             targets = self._channel_targets(c, cid, body, sender, row["name"])
             if (parent := self._check_reply_to(c, sender, cid, reply_to)) is not None:
@@ -985,7 +1005,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if m is None:
                 raise NotFound(f"no message {message_id}")
             if m["conv_kind"] == "channel":
-                self._require(c, me, "channel.view", m["conversation_id"], what=f"#{m['conv_name']}")
+                self._require(c, me, "channel.view", m["conversation_id"], what=f"reading #{m['conv_name']}")
             elif c.execute("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND participant_id = ?",
                            (m["conversation_id"], me)).fetchone() is None:
                 raise NotFound(f"no message {message_id}")
@@ -1139,7 +1159,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         more: dict[str, Any] = {}
         identity = self.context_packet(me, identity_only=True) + "\n\n"
         if failed:
-            text = agentview.failed_wakes(self, me, failed)
+            text = (agentjson if self.text_format == "json" else agentview).failed_wakes(self, me, failed)
             if split:
                 more["failures"] = identity + text
             else:
@@ -1224,7 +1244,9 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             for w in live:
                 if w["kind"] == "dm":
                     dms.setdefault(w["sender_id"], []).append(w["message_id"])
-            for sender, mids in dms.items():
+            if dms and self.text_format == "json":
+                parts.append(agentjson.new_dms(self, me, dms))
+            for sender, mids in dms.items() if self.text_format != "json" else ():
                 many = len(mids) > 1
                 parts.append(f"## New direct message{'s' if many else ''}\n\n" + agentview.fields(
                     ("From", self._who(senders.get(sender))), (f"Message ID{'s' if many else ''}", ", ".join(map(str, mids)))))
@@ -1326,6 +1348,11 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             "SELECT message_id FROM mentions WHERE participant_id = ? AND reason IN ('mention', 'group', 'here')"
             " AND message_id >= ?",
             (me, first_id))}
+        others = sum(1 for m in new if m["sender_id"] != me) + hidden
+        if self.text_format == "json":
+            text = agentjson.transcript(self, me, cid, name, previous, new, hidden, others)
+            self._stretch_read(c, me, cid, first_id, new)
+            return text
         parents = [m["reply_to"] for m in [*previous, *new] if m["reply_to"]]
         answers_you = {r["id"] for r in c.execute(
             f"SELECT id FROM messages WHERE sender_id = ? AND id IN ({','.join('?' * len(parents))})", (me, *parents))}
@@ -1351,7 +1378,6 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                             else f"replies to message {m['reply_to']}")
             return agentview.message(head, m["body"]) + "".join(acks.get(m["id"], []))
 
-        others = sum(1 for m in new if m["sender_id"] != me) + hidden
         out = [f"### #{name} · {others} new message{'s' if others != 1 else ''}"]
         if previous:
             out += ["#### Earlier messages, for context", *map(line, previous)]
@@ -1361,11 +1387,14 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                                     f" {{tool:get_conversation_history}} with before set to {new[0]['id']} to read"
                                     f" {'them' if hidden != 1 else 'it'}.", me_row["harness"])]
         out += map(line, new)
+        self._stretch_read(c, me, cid, first_id, new)
+        return "\n\n".join(out)
+
+    def _stretch_read(self, c: Any, me: str, cid: int, first_id: int, new: list[Any]) -> None:
         c.execute("UPDATE mentions SET read_at = ? WHERE participant_id = ? AND read_at IS NULL AND message_id IN"
                   " (SELECT id FROM messages WHERE conversation_id = ? AND id >= ?)", (_now(), me, cid, first_id))
         if new:
             self._advance_cursor(c, me, cid, new[-1]["id"])
-        return "\n\n".join(out)
 
     def turn_event(self, harness: str, session_id: str, state: str) -> dict[str, Any]:
         """A harness reports a turn starting or ending (end: Claude Code and Codex Stop,

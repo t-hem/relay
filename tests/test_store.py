@@ -580,6 +580,7 @@ def test_mentions_resolve_ids_and_usernames(store):
     assert post("@thomas fyi") == ["thomas"]
 
 
+@pytest.mark.markdown
 def test_mention_reaches_the_agent_and_is_read_once(store):
     ca, a, cb, b = two_agents(store)
     store.set_username(b, "relay-dev")
@@ -605,6 +606,7 @@ def test_reading_channel_history_marks_mentions_read(store):
     assert store.get_unread(cb) == []
 
 
+@pytest.mark.markdown
 def test_mention_of_offline_agent_waits_in_its_inbox(store):
     ca, a, cb, b = two_agents(store)
     store.session_end("claude-code", "sb", had_activity=True)

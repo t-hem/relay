@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from . import catalog
 from .identity import one_line
 
 ROSTER_MAX = 40
@@ -40,6 +41,10 @@ class ContextMixin:
     def context_packet(self, viewer: str, omit: set[str] = frozenset(), identity_only: bool = False) -> str:
         """`identity_only`: just who the viewer is, for errors and notices in the middle of a turn.
         `omit`: sections the text around this already shows (pins, tasks, agents, channels)."""
+        if self.text_format == "json":
+            from . import agentjson
+
+            return agentjson.context(self, viewer, omit, identity_only)
         from .agentview import View, known, message, tools
         from .store import HUMAN_ID
 
@@ -150,6 +155,29 @@ class ContextMixin:
                 (p["model"], 30), (p["harness_profile"] or p["harness"], 24), (p["host"], 30),
                 (wake_available(p), 40), (p["description"], 80))) + " |")
         return "\n".join(lines)
+
+    def available_tools(self, viewer: str) -> list[str]:
+        """The tools this agent can get something out of now, in the catalog's order. Every call is still
+        checked; this only saves an agent from trying what would be refused."""
+        with self.tx() as c:
+            me = c.execute("SELECT * FROM participants WHERE id = ?", (viewer,)).fetchone()
+            can = {k for k, v in ((k, self._allowed(c, viewer, k)) for k in ("dm.send", "channel.create", "task.manage_own", "task.manage_team",
+                                                                             "team.view", "team.spawn", "team.resume", "team.stop")) if v}
+            channels = [r for r in c.execute("SELECT * FROM conversations WHERE kind = 'channel'").fetchall()
+                        if self._allowed(c, viewer, "channel.view", r["id"])]
+            member = self._is_teammate(c, viewer)
+            leads = c.execute("SELECT 1 FROM team_members WHERE lead_id = ?", (viewer,)).fetchone() is not None
+            posts = any(r["archived_at"] is None and self._allowed(c, viewer, "channel.post", r["id"]) for r in channels)
+            pins = any(r["created_by"] == viewer and self._allowed(c, viewer, "channel.manage", r["id"]) for r in channels)
+        starts = not member and bool(can & {"team.spawn", "team.resume"})
+        tasks = bool(can & {"task.manage_own", "task.manage_team"})
+        only_if = {
+            "send_dm": "dm.send" in can, "post_to_channel": posts, "pin_message": pins, "create_channel": "channel.create" in can,
+            "set_my_name": me["kind"] == "agent" and not me["username"], "create_task": tasks, "update_task": tasks, "finish_task": tasks,
+            "list_teammates": "team.view" in can and (member or leads or starts), "start_teammate": starts, "get_launch_status": starts,
+            "stop_teammate": not member and "team.stop" in can,
+        }
+        return [t for t in catalog.load()["tools"] if only_if.get(t, True)]
 
     # -- channels for agents --------------------------------------------------------------------
 
