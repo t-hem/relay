@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agentview, config, procs, switchboard
+from . import agentview, catalog, config, procs, switchboard
 from .db import Database
 from .identity import IdentityError
 from .reqlog import LoggingTransport, LogMiddleware, RequestLog
@@ -323,6 +323,17 @@ def create_app(
         request.state.caller = me
         return me
 
+    def error_text(data: Any) -> str:
+        """The refusal in words, from Relay's own errors or FastAPI's validation errors."""
+        if not isinstance(data, dict):
+            return "Relay couldn't do that."
+        if data.get("error"):
+            return str(data["error"])
+        detail = data.get("detail")
+        if isinstance(detail, list):
+            return "; ".join(f"{'.'.join(map(str, d.get('loc', [])[1:]))} is not valid ({d.get('msg', '')})" for d in detail)
+        return str(detail or "Relay couldn't do that.")
+
     @app.middleware("http")
     async def caller_identity(request: Request, call_next: Any) -> Any:
         """Every response to an authenticated caller says who that caller is, so the MCP
@@ -336,9 +347,18 @@ def create_app(
             except Unauthorized:
                 me = None
         tool = request.headers.get("x-relay-tool")
-        if tool and response.status_code < 400:  # a client that shows the result to a model
-            body = b"".join([chunk async for chunk in response.body_iterator])
-            response = JSONResponse(agentview.view(tool, json.loads(body)), status_code=response.status_code)
+        if tool in catalog.load()["tools"]:  # a client that shows the result to a model: give it the text
+            data = json.loads(b"".join([chunk async for chunk in response.body_iterator]) or b"null")
+
+            def text() -> str:
+                view = agentview.View(store, me.participant_id if me is not None else None)
+                if response.status_code < 400:
+                    return view.result(tool, data)
+                return view.error(tool, error_text(data))
+
+            said = await asyncio.to_thread(text)
+            response = JSONResponse(said if response.status_code < 400 else {"error": said}, status_code=response.status_code,
+                                    headers={"X-Relay-Rendered": "1"})
         if me is not None:
             response.headers["X-Relay-Identity"] = await asyncio.to_thread(store.identity_json, me.participant_id)
         return response

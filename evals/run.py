@@ -653,7 +653,8 @@ def main() -> None:
                     res = SCENARIOS[name](server, args.model, workdir)
                 finally:
                     server.stop()
-                if HARNESS != "pi" and "relay-shim" not in (server.used.read_text() if server.used.exists() else ""):
+                # Vibe starts the shim only when a tool is called, so its hook counts too.
+                if HARNESS != "pi" and not server.used.exists():
                     res["notes"]["run"].error = res["notes"]["run"].error or "did not use this copy of Relay"
             run: Run = res["notes"].pop("run")
             total += run.cost_usd

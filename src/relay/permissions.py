@@ -122,8 +122,8 @@ class PermissionsMixin:
 
         decision = self._explain(c, pid, permission, cid)
         if not decision["allowed"]:
-            raise Forbidden(f"{what or 'that'} needs the {permission} permission ({PERMISSIONS[permission][1].lower()}); "
-                            f"you don't have it here ({decision['source']})", permission)
+            raise Forbidden(f"{what or 'that'} needs the {permission} permission, which you don't have here."
+                            f" Reason: {decision['source']}. Ask Thomas if you need it", permission)
 
     def _require_manage(self, c: Any, actor: str, row: Any) -> None:
         """channel.manage, and for anyone but Thomas, only on channels they created."""

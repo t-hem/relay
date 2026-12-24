@@ -71,7 +71,7 @@ class World:
             text = text.replace(aid, f"agt_0000000{n}")
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
-        return re.sub(r"\| \d\d:\d\d\]", "| 10:24]", text)
+        return re.sub(r"(?<=· )\d\d:\d\d(?= ·|\n|$)|(?<=Updated: )\d\d:\d\d", "10:24", text)
 
 
 # -- what Relay pushes into a session ----------------------------------------------------------

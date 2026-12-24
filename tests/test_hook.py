@@ -41,9 +41,9 @@ def test_render_for_vibe():
 
     from relay.hook import render
 
-    out = json.loads(render("vibe", "post_tool", "Relay: 1 unread message (1 from X). Call get_unread_messages."))
-    assert out["hook_specific_output"]["additional_context"].startswith("Relay: 1 unread")
-    assert out["system_message"] == "Relay: 1 unread message."
+    out = json.loads(render("vibe", "post_tool", "## Relay context\n\nYou are @a\n\n## Unread messages\n\n- 1 post"))
+    assert out["hook_specific_output"]["additional_context"].startswith("## Relay context")
+    assert out["system_message"] == "Relay: unread messages"
 
 
 def test_keepalive_stops_when_the_harness_is_gone(monkeypatch):

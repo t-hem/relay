@@ -79,15 +79,6 @@ function ancestors(depth = 6): number[] {
   return out;
 }
 
-/** The caller's identity JSON from Relay's last answer (X-Relay-Identity), shown after every tool result. */
-let lastIdentity: string | undefined;
-
-function identityText(): string {
-  return lastIdentity
-    ? `Relay identity (you): ${lastIdentity}`
-    : 'Relay identity (you): {"self":null,"binding":"pending"} (Relay identity pending)';
-}
-
 async function request(method: string, route: string, body?: unknown, token?: string, timeoutMs = 10_000, tool = ""): Promise<any> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -98,12 +89,10 @@ async function request(method: string, route: string, body?: unknown, token?: st
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const identity = r.headers.get("x-relay-identity");
-  if (identity && token) lastIdentity = identity;
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const reason = data.error || data.detail || r.statusText;
-    const err = new Error(`Relay: ${data.code ? `${data.code}: ` : ""}${reason}`) as Error & { status?: number };
+    const err = new Error(reason) as Error & { status?: number }; // written for the model when a tool asked
     err.status = r.status;
     throw err;
   }
@@ -265,15 +254,8 @@ export default function (pi: ExtensionAPI) {
       name: `relay_${name}`, label: text.label, description: text.description, parameters: parameters(text.param),
       promptSnippet: text.description.split(". ")[0],
       async execute(_id: string, params: any) {
-        // Every result, errors included, ends with the caller's identity; the payload is unchanged.
-        let result;
-        try {
-          result = json(await run(params, (method, route, body) => call(method, route, body, name)));
-        } catch (e: any) {
-          throw new Error(`${e?.message ?? e}\n${identityText()}`);
-        }
-        result.content.push({ type: "text" as const, text: identityText() });
-        return result;
+        // Relay writes the whole text, errors included: identity, context, result, what to do next.
+        return json(await run(params, (method, route, body) => call(method, route, body, name)));
       },
     } as any);
   };

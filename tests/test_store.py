@@ -350,7 +350,7 @@ def test_every_dm_wakes_where_it_can(store):
     ca, a, cb, b = two_agents(store)
     m = store.send_dm(ca, b, "x")["message"]
     assert m["requested_delivery"] == "immediate"
-    assert m["granted_delivery"] == "normal" and "not listening" in m["downgrade_reason"]
+    assert m["granted_delivery"] == "normal" and "can't be woken right now" in m["downgrade_reason"]
     store.wake_check("claude-code", "sb")  # the plugin's listener connects
     assert store.send_dm(ca, b, "x")["message"]["granted_delivery"] == "immediate"
     store.session_end("claude-code", "sb", had_activity=True)
@@ -365,17 +365,17 @@ def test_inbox_notice_mentions_each_message_once_and_never_marks_read(store):
     store.send_dm(ca, b, "secret plan one")
     store.send_dm(ca, b, "secret plan two")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["new"] == 2 and "2 unread messages" in n["context"] and a in n["context"]
+    assert n["new"] == 2 and "- 2 direct messages from" in n["context"] and a in n["context"]
     assert "secret" not in n["context"] and "get_unread_messages" in n["context"]
     assert store.inbox_notice("claude-code", "sb")["context"] is None  # mentioned once
 
     store.send_dm(Caller(participant_id="thomas"), b, "from the boss")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["new"] == 1 and "3 unread messages" in n["context"] and "your operator" in n["context"]
+    assert n["new"] == 1 and n["unread"] == 3 and "- 1 direct message from Thomas, your operator" in n["context"]
 
     assert [m["body"] for m in store.get_unread(cb)] == ["secret plan one", "secret plan two", "from the boss"]
     store.send_dm(ca, b, "later")
-    assert "1 unread message " in store.inbox_notice("claude-code", "sb")["context"]
+    assert "- 1 direct message from" in store.inbox_notice("claude-code", "sb")["context"]
 
 
 def test_inbox_notice_for_unknown_or_archived_session(store):
@@ -510,7 +510,7 @@ def test_immediate_dm_wakes_the_listener_once(store):
     assert store.wake_check("claude-code", "sb") == {"current": True, "wake": None}
     store.send_dm(ca, b, "urgent")
     w = store.wake_check("claude-code", "sb")
-    assert w["count"] == 1 and "new DM from" in w["wake"] and a in w["wake"]
+    assert w["count"] == 1 and "New direct message" in w["wake"] and a in w["wake"]
     assert f"send_dm to {a}" in w["wake"] and "urgent" not in w["wake"]  # the agent reads it itself
     assert store.wake_check("claude-code", "sb")["wake"] is None  # handed out once
     assert [m["body"] for m in store.get_unread(cb)] == ["urgent"]
@@ -524,7 +524,7 @@ def test_wake_outstanding_keeps_immediate_while_the_woken_turn_runs(store):
     with store.tx() as c:  # long turn: the listener's last poll is now stale
         c.execute("UPDATE participants SET wake_listener_at = 0 WHERE id = ?", (b,))
     assert store.send_dm(ca, b, "two")["message"]["granted_delivery"] == "immediate"
-    assert "new DM from" in store.wake_check("claude-code", "sb")["wake"]  # next listener gets it
+    assert "New direct message" in store.wake_check("claude-code", "sb")["wake"]  # next listener gets it
 
 
 def test_wake_dropped_if_read_first_and_on_session_end(store):
@@ -585,9 +585,9 @@ def test_mention_reaches_the_agent_and_is_read_once(store):
     assert sent["mentions"][0]["granted_delivery"] == "immediate"
     w = store.wake_check("claude-code", "sb")["wake"]
     # The wake carries the posts themselves: the earlier one as context, the mention as new.
-    assert "Previous context:" in w and "unmentioned chatter" in w
-    new = w.split("--- New messages ---")[1]
-    assert f"[{sent['id']} | " in new and "(mentions you): @relay-dev is this yours?" in new
+    assert "Earlier messages, for context" in w and "unmentioned chatter" in w
+    new = w.split("#### New messages")[1]
+    assert f"[{sent['id']} · " in new and "· mentions you]\n> @relay-dev is this yours?" in new
     assert "If no response is needed, continue your current work silently." in w
     # Shown in the wake, so read: no notice and nothing unread afterwards.
     assert store.inbox_notice("claude-code", "sb")["context"] is None
@@ -608,7 +608,7 @@ def test_mention_of_offline_agent_waits_in_its_inbox(store):
     assert m["granted_delivery"] == "normal" and "offline" in m["downgrade_reason"]
     start(store, "sb", [901, 200], source="resume")
     [entry] = store.get_unread(cb)
-    assert entry["channel"] == "#general" and f"(mentions you): @{b} later" in entry["transcript"]
+    assert entry["channel"] == "#general" and f"· mentions you]\n> @{b} later" in entry["transcript"]
 
 
 @pytest.mark.parametrize("bridge_last", [False, True])

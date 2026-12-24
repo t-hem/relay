@@ -31,6 +31,12 @@ from . import catalog, config, procs
 
 log = logging.getLogger("relay.shim")
 
+PENDING = "Relay doesn't know which conversation this is yet."
+
+
+class RelayRefusal(ToolError):
+    """Relay's answer to a call it refused, already written for the model."""
+
 INSTRUCTIONS = catalog.instructions()
 
 
@@ -62,7 +68,6 @@ class RelayClient:
         self.app_token = app_token
         self.token: str | None = app_token
         self.participant_id: str | None = None
-        self.identity: str | None = None  # the caller's identity JSON from Relay's last answer
         self._lock = asyncio.Lock()
 
     async def ensure_registered(self) -> str:
@@ -101,13 +106,17 @@ class RelayClient:
             try:
                 token = await self.ensure_registered()
             except httpx.HTTPError as e:
-                raise ToolError(f"Relay service unreachable at {self.http.base_url}: {e}") from e
-            r = await self.http.request(method, path, headers={"Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {})}, **kw)
-            if r.headers.get("x-relay-identity"):
-                self.identity = r.headers["x-relay-identity"]
+                raise ToolError("Relay can't be reached right now. Continue without it, and tell Thomas if you needed it.") from e
+            try:
+                r = await self.http.request(method, path, headers={
+                    "Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {})}, **kw)
+            except httpx.HTTPError as e:
+                raise ToolError("Relay didn't answer. Whatever you asked for may or may not have been done.") from e
             if r.status_code == 401 and not self.app_token and attempt == 1:
                 self.token = None  # our registration was swept; register again
                 continue
+            if r.is_error and r.headers.get("x-relay-rendered"):
+                raise RelayRefusal(r.json()["error"])
             if r.is_error:
                 try:
                     data = r.json()
@@ -116,9 +125,9 @@ class RelayClient:
                         msg = f"{data['code']}: {msg}"
                 except ValueError:
                     msg = r.text
-                raise ToolError(f"Relay: {msg}")
+                raise ToolError(msg)
             return r.json()
-        raise ToolError("Relay: could not authenticate")
+        raise ToolError(f"{PENDING} Try again in a few seconds.")
 
     async def heartbeat_forever(self) -> None:
         while True:
@@ -152,28 +161,21 @@ def as_text(data: Any) -> str:
 
 
 class IdentityServer(MCPServer):
-    """Adds the caller's Relay identity as one more text block to every tool result,
-    errors included, leaving each tool's own content and structured result as they were."""
+    """Shows Relay's refusals as Relay wrote them. The SDK would put "Error executing tool x:" in
+    front; Relay's text already has a heading, the caller's identity and whole sentences."""
 
     def __init__(self, client: RelayClient, **kw: Any):
         super().__init__(**kw)
         self.client = client
 
-    def _identity_block(self) -> TextContent:
-        if self.client.identity:
-            text = f"Relay identity (you): {self.client.identity}"
-        else:
-            text = 'Relay identity (you): {"self":null,"binding":"pending"} (Relay identity pending)'
-        return TextContent(type="text", text=text)
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         try:
-            result = await super().call_tool(name, arguments, context)
+            return await super().call_tool(name, arguments, context)
         except ToolError as e:
-            return CallToolResult(content=[TextContent(type="text", text=str(e)), self._identity_block()], is_error=True)
-        if isinstance(result, CallToolResult):
-            result.content = [*result.content, self._identity_block()]
-        return result
+            cause = e.__cause__ if isinstance(e.__cause__, ToolError) else None
+            text = str(cause) if isinstance(cause, RelayRefusal) else f"## Error from {name}\n\n{cause or e}"
+            return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
 def build_server(client: RelayClient) -> MCPServer:

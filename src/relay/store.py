@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
+from . import agentview
 from .db import Database
 from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
@@ -52,15 +53,10 @@ IMMEDIATE_PER_SENDER = 12
 TURN_HOLD = 900.0
 # New channel posts shown in one transcript; older new ones are left to get_conversation_history.
 NEW_CAP = 40
-SHARED_ACTIVITY = (
-    "This is shared channel activity. Other participants may be speaking to one another.\n\n"
-    "Respond when someone asks you a question, requests your assistance, or you have relevant new information"
-    " to contribute.\n\n"
-    "If no response is needed, continue your current work silently. If you have no current work, end your turn.")
 # Harnesses whose plugin cannot start a turn on its own: only Switchboard can, through its
 # follow-up delivery, so their listener runs only inside a Switchboard terminal.
 NO_WAKE_HARNESSES = frozenset({"codex", "vibe"})
-INBOX_SUFFIX = "; the message waits in their inbox and they are told at their next action"
+INBOX_SUFFIX = ". The message waits in their inbox and they are told at their next action"
 _WORD = re.compile(r"[\w-]")
 
 
@@ -740,7 +736,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             return "normal", None  # Thomas sees everything live in the web UI
         now = _now()
         if not self._is_online(row, now):
-            return "normal", "the recipient is offline; it will see the message when it next checks Relay"
+            return "normal", "they are offline and will see the message when they next check Relay"
         listening = row["wake_outstanding"] or (
             row["wake_listener_at"] is not None and now - row["wake_listener_at"] <= self.presence_timeout
         )
@@ -750,7 +746,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                     f"immediate delivery reaches {row['harness']} agents only in a Switchboard terminal with"
                     f" follow-up delivery{INBOX_SUFFIX}"
                 )
-            return "normal", f"the recipient is not listening for immediate delivery right now{INBOX_SUFFIX}"
+            return "normal", f"they can't be woken right now{INBOX_SUFFIX}"
         if sender != HUMAN_ID:
             since = now - IMMEDIATE_WINDOW
             pair = c.execute(
@@ -1150,12 +1146,13 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             )
 
     def _who(self, p: Any) -> str:
-        """How a notice names a participant: display name, plus host and ID for agents."""
+        """How a notice names a participant: @username (or display name), plus the ID for agents."""
         if p is None:
             return "someone"
         if p["kind"] == "human":
             return f"{self.display_name(p)}, your operator"
-        return f"{self.display_name(p)} ({' · '.join(x for x in (p['host'], p['id']) if x)})"
+        name = f"@{p['username']}" if p["username"] else self.display_name(p)
+        return name if p["id"] in name else f"{name} ({p['id']})"
 
     def inbox_notice(self, harness: str, session_id: str, turn: bool = False, start: bool = False) -> dict[str, Any]:
         """What a harness hook should tell the agent at a pause: new unread DMs, by sender.
@@ -1175,7 +1172,6 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if row is None or row["archived_at"] is not None:
                 return {"context": None, "new": 0, "unread": 0}
             me = row["id"]
-            header = self.identity_header(row)
             if turn:  # a prompt was submitted: the agent is taking a turn
                 c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (_now(), me))
             ask = turn and self._wants_name(row)
@@ -1186,10 +1182,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 extra.append(note)
             rows = self._unread_rows(c, me)
             fresh = [r for r in rows if r["id"] > row["notified_message_id"]]  # not mentioned before
-            if not fresh:
-                said = "\n".join([header, *extra]) if (extra or start) else None
-                return {"context": said, "new": 0, "unread": len(rows)}
-            c.execute("UPDATE participants SET notified_message_id = ? WHERE id = ?", (fresh[-1]["id"], me))
+            if fresh:
+                c.execute("UPDATE participants SET notified_message_id = ? WHERE id = ?", (fresh[-1]["id"], me))
             counts: dict[tuple[str, str | None, bool], int] = {}
             for r in rows:
                 key = (r["sender_id"], r["channel"], r["reason"] in (None, *MENTION_REASONS))
@@ -1199,24 +1193,24 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
 
-        parts = []
-        for (pid, channel, mentioned), n in counts.items():
-            if channel is None:
-                parts.append(f"{n} from {self._who(senders.get(pid))}")
-            elif mentioned:
-                parts.append(f"{n} mention{'s' if n != 1 else ''} in #{channel} by {self._who(senders.get(pid))}")
-            else:
-                parts.append(f"{n} post{'s' if n != 1 else ''} in #{channel} by {self._who(senders.get(pid))}")
-        total = len(rows)
-        # Agents read "unrelated to my task" into a neutral notice and leave DMs unread; say
-        # plainly that what was sent to them comes first. Plain channel activity stays neutral.
-        addressed = any(channel is None or mentioned for (_, channel, mentioned) in counts)
-        context = (
-            f"Relay: {total} unread message{'s' if total != 1 else ''} ({', '.join(parts)})."
-            + (" Read them with get_unread_messages before you go on: a message sent to you can change"
-               " what you should do." if addressed else " Call get_unread_messages to read them.")
-        )
-        return {"context": "\n".join([header, context, *extra]), "new": len(fresh), "unread": total}
+        # A session start gets the whole context; later notices only say who the agent is.
+        if not (fresh or extra or start):
+            return {"context": None, "new": 0, "unread": len(rows)}
+        said = [self.context_packet(me, identity_only=not start)]
+        if fresh:
+            lines = []
+            for (pid, channel, mentioned), n in counts.items():
+                s = "s" if n != 1 else ""
+                what = f"direct message{s} from" if channel is None else f"mention{s} in #{channel} by" if mentioned \
+                    else f"post{s} in #{channel} by"
+                lines.append(f"- {n} {what} {self._who(senders.get(pid))}")
+            # Agents read "unrelated to my task" into a neutral notice and leave DMs unread; say
+            # plainly that what was sent to them comes first. Plain channel activity stays neutral.
+            addressed = any(channel is None or mentioned for (_, channel, mentioned) in counts)
+            said += ["## Unread messages", "\n".join(lines), agentview.tools(
+                "Read them with {tool:get_unread_messages} before you go on. A message sent to you can change what you should do."
+                if addressed else "Read them with {tool:get_unread_messages}.", harness)]
+        return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows)}
 
     def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:
         """One poll of a plugin's immediate-delivery listener.
@@ -1265,16 +1259,19 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             senders = {
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
-            lines = [self.identity_header(row)]
-            seen: set[str] = set()
+            parts, guides = [], []
+            dms: dict[str, list[int]] = {}
             for w in live:
-                if w["kind"] == "dm" and w["sender_id"] not in seen:
-                    seen.add(w["sender_id"])
-                    lines.append(
-                        f"Relay: new DM from {self._who(senders.get(w['sender_id']))}. Read it with"
-                        f" Relay's get_unread_messages tool. If a response is needed, reply with send_dm to"
-                        f" {w['sender_id']}. Otherwise, continue your current work."
-                    )
+                if w["kind"] == "dm":
+                    dms.setdefault(w["sender_id"], []).append(w["message_id"])
+            for sender, mids in dms.items():
+                many = len(mids) > 1
+                parts.append(f"## New direct message{'s' if many else ''}\n\n" + agentview.fields(
+                    ("From", self._who(senders.get(sender))), (f"Message ID{'s' if many else ''}", ", ".join(map(str, mids)))))
+            if dms:
+                many = sum(map(len, dms.values())) > 1
+                guides += [f"Read the message{'s' if many else ''} using {{tool:get_unread_messages}}.",
+                           agentview.DM_GUIDE % " or ".join(dms)]
             # Every channel with a live wake: the whole unread stretch, with earlier context.
             woken = {w["message_id"] for w in live if w["kind"] != "dm"}
             firsts: dict[int, int] = {}
@@ -1284,9 +1281,15 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             for r in unread:  # an earlier unread post in a woken channel starts the stretch
                 if r["channel"] is not None and r["conversation_id"] in firsts:
                     firsts[r["conversation_id"]] = min(firsts[r["conversation_id"]], r["id"])
+            names = []
             for cid, first in sorted(firsts.items(), key=lambda x: x[1]):
-                lines.append(self._channel_transcript(c, row, cid, first, harness))
-        return {"current": True, "wake": "\n".join(lines), "count": len(live), "participant_id": me,
+                names.append("#" + c.execute("SELECT name FROM conversations WHERE id = ?", (cid,)).fetchone()["name"])
+                parts.append(("## New channel messages\n\n" if len(names) == 1 else "") + self._channel_transcript(c, row, cid, first))
+            if names:
+                guides.append(agentview.CHANNEL_GUIDE % " or ".join(names))
+        wake = "\n\n".join([self.context_packet(me), *parts, "### What to do next",
+                            *(agentview.tools(g, harness) for g in guides)])
+        return {"current": True, "wake": wake, "count": len(live), "participant_id": me,
                 "message_ids": [w["message_id"] for w in live], "wake_ids": [w["id"] for w in live], "senders": ids}
 
     def record_delivery(self, harness: str, session_id: str, wake_ids: list[int], delivery_id: str | None,
@@ -1336,7 +1339,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         d = datetime.fromtimestamp(t)
         return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
 
-    def _channel_transcript(self, c: Any, me_row: Any, cid: int, first_id: int, harness: str = "") -> str:
+    def _channel_transcript(self, c: Any, me_row: Any, cid: int, first_id: int) -> str:
         """New posts in a channel from `first_id` on, after up to the configured number of
         earlier posts from the configured minutes before it, each with its ID and time.
         Marks the agent's mentions in the stretch read."""
@@ -1366,31 +1369,31 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
 
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])
-            who = "you" if m["sender_id"] == me else (p["username"] or self.display_name(p)) if p else m["sender_id"]
-            tags = ["mentions you"] if m["id"] in addressed else []
+            who = "you" if m["sender_id"] == me else (
+                f"@{p['username']}" if p["username"] else self.display_name(p)) if p else m["sender_id"]
+            head = [str(m["id"]), self._clock(m["created_at"]), who]
+            if m["id"] in addressed:
+                head.append("mentions you")
             if m["reply_to"]:
-                tags.append(f"replies to your message {m['reply_to']}" if m["reply_to"] in answers_you
+                head.append(f"replies to your message {m['reply_to']}" if m["reply_to"] in answers_you
                             else f"replies to message {m['reply_to']}")
-            tag = f" ({', '.join(tags)})" if tags else ""
-            body = m["body"].replace("\n", "\n    ")
-            return f"[{m['id']} | {self._clock(m['created_at'])}] {who}{tag}: {body}"
+            return agentview.message(head, m["body"])
 
         others = sum(1 for m in new if m["sender_id"] != me) + hidden
-        you = me_row["username"] or me
-        out = [f"[Relay #{name} | You: {you} | {others} new message{'s' if others != 1 else ''}]", ""]
+        out = [f"### #{name} · {others} new message{'s' if others != 1 else ''}"]
         if previous:
-            out += ["Previous context:", *map(line, previous), ""]
-        out += ["--- New messages ---", ""]
+            out += ["#### Earlier messages, for context", *map(line, previous)]
+        out += ["#### New messages"]
         if hidden:
-            out += [f"({hidden} earlier new message{'s' if hidden != 1 else ''} not shown; get_conversation_history"
-                    f" with before={new[0]['id']} returns them)"]
-        out += [*map(line, new), "", SHARED_ACTIVITY, "", f"When responding, use post_to_channel in #{name}."
-                f" Additional history is available through get_conversation_history."]
+            out += [agentview.tools(f"{hidden} earlier new message{'s are' if hidden != 1 else ' is'} not shown. Call"
+                                    f" {{tool:get_conversation_history}} with before set to {new[0]['id']} to read"
+                                    f" {'them' if hidden != 1 else 'it'}.", me_row["harness"])]
+        out += map(line, new)
         c.execute("UPDATE mentions SET read_at = ? WHERE participant_id = ? AND read_at IS NULL AND message_id IN"
                   " (SELECT id FROM messages WHERE conversation_id = ? AND id >= ?)", (_now(), me, cid, first_id))
         if new:
             self._advance_cursor(c, me, cid, new[-1]["id"])
-        return "\n".join(out)
+        return "\n\n".join(out)
 
     def turn_event(self, harness: str, session_id: str, state: str) -> dict[str, Any]:
         """A harness reports a turn starting or ending (end: Claude Code and Codex Stop,

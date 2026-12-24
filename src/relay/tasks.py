@@ -20,6 +20,8 @@ import json
 import time
 from typing import Any
 
+from . import agentview
+
 OPEN = ("active", "waiting", "blocked")
 FINISHED = ("done", "abandoned")
 STATES = OPEN + FINISHED
@@ -264,7 +266,8 @@ class TasksMixin:
             " ORDER BY id", (pid, *OPEN, time.time() - STALE_NOTICE_AFTER)).fetchall()
         if not rows:
             return None
-        items = ", ".join(f"T{r['id']} ({r['state']}: {r['action'][:60]})" for r in rows[:5])
-        more = f" and {len(rows) - 5} more" if len(rows) > 5 else ""
-        return (f"Relay activity board: your open tasks {items}{more} haven't been updated for a while. "
-                "If any changed while you were away, update it with update_task or finish_task.")
+        items = "\n".join(f"- T{r['id']} · {r['action'][:60]} · {r['state']}" for r in rows[:5])
+        more = f"\n- {len(rows) - 5} more" if len(rows) > 5 else ""
+        harness = c.execute("SELECT harness FROM participants WHERE id = ?", (pid,)).fetchone()["harness"]
+        return "## Tasks you haven't updated for a while\n\n" + items + more + agentview.tools(
+            "\n\nIf any of these changed while you were away, use {tool:update_task} or {tool:finish_task}.", harness)

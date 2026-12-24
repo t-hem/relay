@@ -147,7 +147,7 @@ def test_requests_and_wakes_are_logged_without_secrets():
         dm = next(e for e in log if e["path"] == "/v1/dms")
         assert dm["caller"] == pid_a and dm["status"] == 200 and "wake up" in dm["request"]
         wake = next(e for e in log if e["direction"] == "wake")
-        assert wake["peer"] == pid_b and wake["caller"] == pid_a and "new DM from" in wake["response"]
+        assert wake["peer"] == pid_b and wake["caller"] == pid_a and "New direct message" in wake["response"]
         assert next(e for e in log if e["path"].startswith("/ui/channels/"))["caller"] == "thomas"
         assert all(not e["path"].startswith("/ui/log") for e in http.get("/ui/log").json()["entries"])
         newest = http.get("/ui/log").json()["newest"]
@@ -195,19 +195,19 @@ def test_context_is_at_most_n_posts_from_m_minutes_before_the_first_new_one(stor
     new = post_at(store, other, "the new one", t0 + 30 * 60, monkeypatch)
     [entry] = store.get_unread(me(rec))
     text = entry["transcript"]
-    prev = text.split("Previous context:")[1].split("--- New messages ---")[0]
-    shown = [i for i in ids if f"[{i} | " in prev]
+    prev = text.split("#### Earlier messages")[1].split("#### New messages")[0]
+    shown = [i for i in ids if f"[{i} · " in prev]
     assert shown == ids[-10:]  # 30 in the last 30 minutes: only the last 10
-    assert f"[{new} | " in text.split("--- New messages ---")[1]
-    assert "[Relay #general | You: " in text and "| 1 new message]" in text
+    assert f"[{new} · " in text.split("#### New messages")[1]
+    assert text.startswith("### #general · 1 new message\n")
 
     store.set_channel_setting("general", "context_minutes", value=3)
     post_at(store, other, "second new", t0 + 31 * 60, monkeypatch)
-    prev = store.get_unread(me(rec))[0]["transcript"].split("Previous context:")[1].split("---")[0]
+    prev = store.get_unread(me(rec))[0]["transcript"].split("#### Earlier messages")[1].split("#### New")[0]
     assert prev.count("[") == 3  # only the posts from the 3 minutes before it
     store.set_channel_setting("general", "context_messages", value=0)
     post_at(store, other, "third new", t0 + 32 * 60, monkeypatch)
-    assert "Previous context:" not in store.get_unread(me(rec))[0]["transcript"]
+    assert "Earlier messages" not in store.get_unread(me(rec))[0]["transcript"]
 
 
 def test_wakes_wait_while_the_agent_takes_a_turn_and_go_out_together(store):
@@ -220,13 +220,13 @@ def test_wakes_wait_while_the_agent_takes_a_turn_and_go_out_together(store):
     assert store.wake_check("claude-code", "c2")["held"]
     store.turn_event("claude-code", "c2", "end")
     wake = store.wake_check("claude-code", "c2")["wake"]
-    assert "one" in wake and "two" in wake and "| 2 new messages]" in wake
+    assert "one" in wake and "two" in wake and "· 2 new messages" in wake
     # Handing out a wake starts the woken turn: the next post waits for its end.
     store.post_to_channel(me(sender), "#general", "three")
     assert store.wake_check("claude-code", "c2")["wake"] is None
     store.turn_event("claude-code", "c2", "end")
     wake = store.wake_check("claude-code", "c2")["wake"]
-    assert "three" in wake.split("--- New messages ---")[1] and ": one" not in wake.split("--- New messages ---")[1]
+    assert "> three" in wake.split("#### New messages")[1] and "> one" not in wake.split("#### New messages")[1]
 
 
 def test_a_harness_that_never_reports_turn_ends_is_not_held(store):

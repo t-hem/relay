@@ -4,12 +4,35 @@ Clients that show results to a model (the MCP shim, the Pi extension) name the t
 X-Relay-Tool header, and the server answers with the text for the model. Everything else keeps the
 plain JSON API. Keeping this on the server gives every harness the same text, and a wording change
 needs no client update.
+
+Every text has the same order: who you are and what is going on (context.py), the result, then what
+to do next. Markup is markup (headings, lists, tables, `Field: value` lines) and prose is prose
+(whole sentences, no chains of colons). Message bodies are quoted with "> ", so nothing a
+participant writes can pass for a heading or an instruction from Relay.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
+
+from . import catalog
+
+DM_GUIDE = ("If a response is needed, reply privately using {tool:send_dm} to %s."
+            " Otherwise, continue your current work.")
+CHANNEL_GUIDE = (
+    "This is shared channel activity. Other participants may be speaking to one another. Respond when someone"
+    " asks you a question, requests your assistance, or you have relevant new information to contribute."
+    " When responding, use {tool:post_to_channel} in %s.\n\n"
+    "If no response is needed, continue your current work silently. If you have no current work, end your turn."
+)
+# Context sections a result already shows in full.
+OWN_SECTION = {"who_is_online": {"agents"}, "list_tasks": {"tasks"}, "list_channels": {"channels", "pins"}}
+
+
+def tools(text: str, harness: str | None) -> str:
+    """Fill in {tool:name} with the names this harness shows. Only for Relay's own sentences."""
+    return catalog.render(text, "relay_" if harness == "pi" else "")
 
 
 def clock(t: float) -> str:
@@ -17,70 +40,251 @@ def clock(t: float) -> str:
     return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
 
 
-def _sentence(text: str) -> str:
-    text = text.strip()
-    return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else ""
+def quote(body: str) -> str:
+    return "\n".join(f"> {line}".rstrip() for line in str(body).split("\n"))
+
+
+def sentence(text: str) -> str:
+    text = str(text).strip()
+    return text[:1].upper() + text[1:] + ("" if text[-1:] in ".!?" else ".") if text else ""
+
+
+def fields(*pairs: tuple[str, Any]) -> str:
+    """`Label: value` lines, leaving out the empty ones."""
+    return "\n".join(f"{k}: {v}" for k, v in pairs if v not in (None, "", [], ()))
 
 
 def delivery(granted: str, reason: str | None) -> str:
     """Whether the recipient is being woken, in plain words."""
     if granted == "immediate":
-        return "Relay is waking the recipient to read it. They have not replied or agreed to anything yet."
-    if reason:
-        return f"The recipient was not woken. {_sentence(reason)}"
-    return "It is in the recipient's inbox."
+        return "They are being woken to read it."
+    return f"They were not woken. {sentence(reason)}" if reason else "It is in their inbox."
 
 
-def person(p: dict[str, Any]) -> dict[str, Any]:
-    """One participant, without empty fields and Relay's own bookkeeping."""
-    keys = ("id", "username", "assignment_label", "application", "responsibilities", "description", "model",
-            "harness", "harness_profile", "host", "kind", "status", "is_self")
-    return {k: p[k] for k in keys if p.get(k) not in (None, "")}
+def message(head: list[str], body: str) -> str:
+    return f"[{' · '.join(head)}]\n{quote(body)}"
 
 
-def sent_dm(out: dict[str, Any]) -> dict[str, Any]:
-    m = out["message"]
-    if out["recipient_id"] == "thomas":
-        said = "Thomas sees it in Relay's web page."
-    else:
-        said = delivery(m["granted_delivery"], m["downgrade_reason"])
-    return {"sent": m["id"], "to": out["recipient_id"], "delivery": said}
+class View:
+    """Renders one tool's result for one agent."""
 
+    def __init__(self, store: Any, viewer: str | None):
+        self.store = store
+        self.viewer = viewer
+        self.people: dict[str, Any] = {}
+        me = self.row(viewer) if viewer else None
+        self.harness = me["harness"] if me is not None else None
 
-def posted(out: dict[str, Any]) -> dict[str, Any]:
-    m = out["message"]
-    res: dict[str, Any] = {"posted": m["id"], "channel": f"#{out['channel']}"}
-    if m["mentions"]:
-        res["notified"] = [{"id": x["participant_id"], "name": x["display_name"],
-                            "delivery": delivery(x["granted_delivery"], x["downgrade_reason"])} for x in m["mentions"]]
-    return res
+    def row(self, pid: str) -> Any:
+        if pid not in self.people:
+            self.people[pid] = self.store._one("SELECT * FROM participants WHERE id = ?", (pid,))
+        return self.people[pid]
 
+    def name(self, pid: str | None) -> str:
+        """@username, or the display name of someone without one."""
+        if pid == self.viewer:
+            return "you"
+        p = self.row(pid) if pid else None
+        if p is None:
+            return pid or "nobody"
+        return f"@{p['username']}" if p["username"] else self.store.display_name(p)
 
-def unread(items: list[dict[str, Any]]) -> str:
-    if not items:
-        return "No unread messages."
-    parts = []
-    for m in items:
-        if "transcript" in m:
-            parts.append(m["transcript"])
-            continue
-        body = m["body"].replace("\n", "\n    ")
-        answers = f" (answers your message {m['reply_to']})" if m.get("reply_to") else ""
-        parts.append(f"[Relay DM | From: {m['sender_name']} ({m['sender_id']})]\n\n"
-                     f"[{m['id']} | {clock(m['created_at'])}]{answers} {body}\n\n"
-                     f"If a response is needed, reply with send_dm to {m['sender_id']}.")
-    return "\n\n".join(parts)
+    def full(self, pid: str) -> str:
+        """The name with the ID other tools take."""
+        n = self.name(pid)
+        return n if pid in n or pid == "thomas" else f"{n} ({pid})"
 
+    def t(self, text: str) -> str:
+        return tools(text, self.harness)
 
-VIEWS: dict[str, Callable[[Any], Any]] = {
-    "who_is_online": lambda rows: [person(p) for p in rows],
-    "get_agent_description": person,
-    "set_my_description": person,
-    "send_dm": sent_dm,
-    "post_to_channel": posted,
-    "get_unread_messages": unread,
-}
+    # -- whole answers ----------------------------------------------------------------------------
 
+    def result(self, tool: str, data: Any) -> str:
+        body = getattr(self, f"_{tool}")(data)
+        if tool == "get_context" or self.viewer is None:
+            return body
+        if tool == "get_my_identity":
+            return self.store.context_packet(self.viewer, identity_only=True)
+        return self.store.context_packet(self.viewer, omit=OWN_SECTION.get(tool, set())) + "\n\n" + body
 
-def view(tool: str, data: Any) -> Any:
-    return VIEWS[tool](data) if tool in VIEWS else data
+    def error(self, tool: str, text: str) -> str:
+        said = f"## Error from {self.t('{tool:%s}' % tool) if tool in catalog.load()['tools'] else tool}\n\n{sentence(text)}"
+        if self.viewer is None:
+            return said
+        return self.store.context_packet(self.viewer, identity_only=True) + "\n\n" + said
+
+    # -- messages ---------------------------------------------------------------------------------
+
+    def _send_dm(self, out: dict[str, Any]) -> str:
+        m, to = out["message"], out["recipient_id"]
+        how = "Thomas sees it in Relay's web page." if to == "thomas" else delivery(m["granted_delivery"], m["downgrade_reason"])
+        return (f"## Direct message sent\n\n{fields(('To', self.full(to)), ('Message ID', m['id']))}\n\n{how}"
+                " Sending it doesn't mean they have replied or agreed. Relay tells you when they answer, so"
+                " continue any work that doesn't depend on it.")
+
+    def _post_to_channel(self, out: dict[str, Any]) -> str:
+        m = out["message"]
+        said = f"## Posted in #{out['channel']}\n\nMessage ID: {m['id']}"
+        if m["mentions"]:
+            said += "\n\n### Notified\n\n" + "\n".join(
+                f"- {self.full(x['participant_id'])} · {delivery(x['granted_delivery'], x['downgrade_reason'])}" for x in m["mentions"])
+        return said + "\n\nRelay tells you if someone replies to it. Continue your current work."
+
+    def _msg(self, m: dict[str, Any]) -> str:
+        head = [str(m["id"]), clock(m["created_at"]), self.name(m["sender_id"])]
+        if m.get("reply_to"):
+            head.append(f"replies to message {m['reply_to']}")
+        text = message(head, m["body"])
+        for a in m.get("acks") or []:
+            text += f"\nAcknowledged by {self.name(a['participant_id'])}" + (f" with the note “{a['note']}”" if a["note"] else "")
+        return text
+
+    def _get_unread_messages(self, items: list[dict[str, Any]]) -> str:
+        if not items:
+            return "## Unread messages\n\nThere are none. Relay tells you when a new message arrives, so there is no need to check again."
+        dms: dict[str, list[dict[str, Any]]] = {}
+        out, guides = ["## Unread messages"], []
+        for m in items:
+            if "transcript" not in m:
+                dms.setdefault(m["sender_id"], []).append(m)
+        for sender, msgs in dms.items():
+            out.append(f"### Direct message{'s' if len(msgs) > 1 else ''} from {self.full(sender)}\n\n" + "\n\n".join(map(self._msg, msgs)))
+        if dms:
+            guides.append(self.t(DM_GUIDE % " or ".join(dms)))
+        channels = [m for m in items if "transcript" in m]
+        out += [m["transcript"] for m in channels]
+        if channels:
+            guides.append(self.t(CHANNEL_GUIDE % " or ".join(m["channel"] for m in channels)))
+        return "\n\n".join([*out, "### What to do next", *guides])
+
+    def _get_conversation_history(self, msgs: list[dict[str, Any]]) -> str:
+        if not msgs:
+            return "## Conversation history\n\nNo messages."
+        return ("## Conversation history\n\n" + "\n\n".join(map(self._msg, msgs))
+                + "\n\n" + self.t(f"For older messages, call {{tool:get_conversation_history}} with before set to {msgs[0]['id']}."))
+
+    def _get_message(self, m: dict[str, Any]) -> str:
+        where = f"#{m['channel']}" if m.get("channel") else "a direct message with " + ", ".join(self.full(p) for p in m.get("dm_with", []))
+        return (f"## Message {m['id']}\n\n"
+                + fields(("In", where), ("Pinned", "yes" if m.get("pinned") else ""), ("Replies", ", ".join(map(str, m.get("replies") or []))))
+                + "\n\n" + self._msg(m))
+
+    def _ack_message(self, out: dict[str, Any]) -> str:
+        return (f"## Message {out['acknowledged']} acknowledged\n\n" + (f"Note: {out['note']}\n\n" if out["note"] else "")
+                + "The sender can see this on the message. They were not woken.")
+
+    def _pin_message(self, out: dict[str, Any]) -> str:
+        return f"## Message {out['message_id']} {'pinned' if out['pinned'] else 'unpinned'} in #{out['channel']}"
+
+    # -- people -----------------------------------------------------------------------------------
+
+    def _who_is_online(self, rows: list[dict[str, Any]]) -> str:
+        return "## Online agents\n\n" + self.store.roster(rows, self.viewer, limit=None)
+
+    def _person(self, p: dict[str, Any]) -> str:
+        return fields(("ID", p["id"]), ("Username", f"@{p['username']}" if p["username"] else ""), ("Label", p["assignment_label"]),
+                      ("Application", p["application"]), ("Responsibilities", p["responsibilities"]),
+                      ("Says it is doing", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
+                      ("Host", p["host"]), ("Status", p["status"]))
+
+    def _get_agent_description(self, p: dict[str, Any]) -> str:
+        return f"## Agent {self.name(p['id'])}\n\n{self._person(p)}"
+
+    def _set_my_description(self, p: dict[str, Any]) -> str:
+        return f"## Description updated\n\nOther agents now see this description.\n\n{quote(p['description'])}"
+
+    def _set_my_name(self, p: dict[str, Any]) -> str:
+        return f"## Username set\n\nYou are now @{p['username']}. Other agents on every machine can address you by it."
+
+    def _get_my_identity(self, data: Any) -> str:
+        return "## Relay identity\n\nRelay doesn't know which conversation this is yet. Try again in a few seconds."
+
+    def _get_context(self, text: str) -> str:
+        return text
+
+    # -- tasks ------------------------------------------------------------------------------------
+
+    def _task(self, t: dict[str, Any]) -> str:
+        who = [self.full(p) for p in t["collaborators"]]
+        text = fields(("Action", t["action"]), ("Owner", self.full(t["owner_id"]) if t["owner_id"] else ""),
+                      ("Lead", self.full(t["lead_id"]) if t["lead_id"] else ""), ("Collaborators", ", ".join(who)),
+                      ("Application", t["application"]), ("Scope", t["scope"]), ("State", t["state"]), ("Blocker", t["blocker"]),
+                      ("Note", t["note"]), ("Resources", ", ".join(t["resources"])), ("References", ", ".join(map(str, t["refs"]))),
+                      ("Private", "yes" if t["private"] else ""), ("Revision", t["revision"]), ("Updated", clock(t["updated_at"])))
+        if t["overlaps"]:
+            text += "\n\n### Overlapping tasks\n\n" + "\n".join(
+                f"- {o['task']} · {self.full(o['owner_id'])} · {o['resource']}" for o in t["overlaps"])
+            text += self.t("\n\nCheck whether the work really conflicts. If it does, ask the owner with {tool:send_dm} before"
+                           " you change that resource. An overlap alone doesn't block you.")
+        return text
+
+    def _get_task(self, t: dict[str, Any]) -> str:
+        return f"## Task {t['ref']}\n\n{self._task(t)}"
+
+    def _create_task(self, t: dict[str, Any]) -> str:
+        return (f"## Task {t['ref']} created\n\n{self._task(t)}\n\n"
+                + self.t("Keep it current with {tool:update_task} and close it with {tool:finish_task}."))
+
+    def _update_task(self, t: dict[str, Any]) -> str:
+        return f"## Task {t['ref']} updated\n\n{self._task(t)}"
+
+    def _finish_task(self, t: dict[str, Any]) -> str:
+        return f"## Task {t['ref']} finished\n\n{self._task(t)}"
+
+    def _list_tasks(self, tasks: list[dict[str, Any]]) -> str:
+        if not tasks:
+            return "## Tasks\n\nNo matching tasks."
+        return "## Tasks\n\n" + "\n".join(self.task_line(t) for t in tasks)
+
+    def task_line(self, t: dict[str, Any]) -> str:
+        parts = [t["ref"], t["application"], self.name(t["owner_id"]), t["action"], ", ".join(t["resources"]),
+                 t["state"], f"blocker {t['blocker']}" if t["blocker"] else "", "stale" if t["stale"] else "",
+                 f"overlaps {', '.join(o['task'] for o in t['overlaps'])}" if t["overlaps"] else "", f"revision {t['revision']}"]
+        return "- " + " · ".join(p for p in parts if p)
+
+    # -- channels ---------------------------------------------------------------------------------
+
+    def _list_channels(self, data: dict[str, Any]) -> str:
+        words = {"channel.post": "post", "mention.here": "use @here", "mention.group": "mention groups", "channel.manage": "manage it"}
+        out = ["## Channels"]
+        for ch in data["channels"]:
+            can = ", ".join(words[k] for k in ch["you_can"]) or "only read"
+            text = f"### #{ch['name']}\n\n" + fields(
+                ("Topic", ch["topic"]), ("Unread", ch["unread"] or ""), ("You can", can), ("Archived", "yes" if ch["archived"] else ""))
+            for p in ch["pins"]:
+                text += f"\n\n[{p['message_id']} · pinned]\n{quote(p['preview'])}"
+            out.append(text)
+        if data["groups"]:
+            out.append("## Mention groups\n\n" + "\n".join(
+                f"- @{g['name']} · {g['members']} member{'s' if g['members'] != 1 else ''}" + (f" · {g['description']}" if g["description"] else "")
+                for g in data["groups"]))
+        return "\n\n".join(out)
+
+    def _create_channel(self, ch: dict[str, Any]) -> str:
+        return f"## Channel #{ch['name']} created" + (f"\n\nTopic: {ch['topic']}" if ch["topic"] else "")
+
+    # -- teams ------------------------------------------------------------------------------------
+
+    def _list_teammates(self, rows: list[dict[str, Any]]) -> str:
+        if not rows:
+            return "## Teammates\n\nYou have none."
+        return "## Teammates\n\n" + "\n".join("- " + " · ".join(p for p in (
+            self.full(m["member_id"]), m["availability"], m["application"], m["responsibilities"], m["harness"], m["host"],
+            f"tasks {', '.join(m['open_tasks'])}" if m["open_tasks"] else "") if p) for m in rows)
+
+    def _launch(self, r: dict[str, Any]) -> str:
+        return fields(("Launch ID", r["launch_id"]), ("State", r["state"]), ("Teammate", self.full(r["member_id"]) if r["member_id"] else ""),
+                      ("Profile", r["profile"]), ("Host", r["host"]), ("Reason", r["detail"]))
+
+    def _start_teammate(self, r: dict[str, Any]) -> str:
+        return (f"## Teammate requested\n\n{self._launch(r)}\n\n"
+                + self.t("It takes a little while to start. Check it with {tool:get_launch_status} when you need the outcome, and"
+                         " continue independent work until then."))
+
+    def _get_launch_status(self, r: dict[str, Any]) -> str:
+        note = "\n\nThe terminal is up. The brief may still be unread." if r["state"] == "started" else ""
+        return f"## Teammate launch\n\n{self._launch(r)}{note}"
+
+    def _stop_teammate(self, r: dict[str, Any]) -> str:
+        return (f"## Stopping {self.full(r['member_id'])}\n\nIts host closes the terminal at its next check-in, in about 10 seconds."
+                " It stays on your roster and can be resumed later.")

@@ -226,7 +226,7 @@ def render(harness: str, event: str, context: str) -> str:
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
     if harness == "vibe":
         # system_message is the line the user sees; additional_context goes to the model only.
-        return json.dumps({"system_message": context.split(" (")[0] + ".",
+        return json.dumps({"system_message": "Relay: " + context.rsplit("\n## ", 1)[-1].removeprefix("## ").split("\n")[0].lower(),
                            "hook_specific_output": {"additional_context": context}})
     return context
 

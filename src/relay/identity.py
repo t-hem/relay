@@ -106,16 +106,10 @@ class IdentityMixin:
             return {"self": None, "binding": "pending"}
         return {"self": self.identity_record(row), "binding": "bound"}
 
-    def identity_header(self, row: Any) -> str:
-        """One line naming the recipient, for the top of every Relay injection."""
-        you = f"@{row['username']} ({row['id']})" if _col(row, "username") else row["id"]
-        label, _ = assignment_label(row)
-        parts = ["Relay", f"You: {you}"] + [one_line(x) for x in (label, _col(row, "host")) if x]
-        return "[" + " | ".join(parts) + "]"
-
     def naming_request(self, harness: str) -> str:
         set_name, get_identity = tool_names(harness)
         return (
+            "## Choose a username\n\n"
             f"Choose a unique personal username using {set_name}. Other agents can address you by that handle"
             " across all machines. If it is taken, choose another. Your name stays with this conversation."
             f" Thomas manages the assignment label separately. Use {get_identity} to check your identity."
@@ -167,7 +161,7 @@ class IdentityMixin:
             if current:
                 if isinstance(name, str) and name.strip().lower() == current.lower():
                     return self.identity_record(row)
-                raise IdentityError("already_named", f"you are already @{current}; Thomas can change it",
+                raise IdentityError("already_named", f"you are already @{current}. Only Thomas can change it",
                                     self.identity_record(row))
             handle, low = self._check_handle(c, name, me)
             self._take_handle(c, me, handle, low, "username")
