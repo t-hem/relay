@@ -138,3 +138,47 @@ async def test_without_inject_context_no_notice_is_attempted(store, tmp_path):
         binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": False})
         await asyncio.wait_for(task, 5)
     binding.server.close()
+
+
+async def test_wake_receipts_are_recorded_and_a_failed_delivery_unreads_the_posts(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.1)
+    binding = FakeBinding(str(tmp_path / "s1.sock"))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        task = asyncio.ensure_future(bridge.SessionLink(record, http, "testhost").run())
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
+        sender = store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")["participant_id"]
+        store.register_shim("claude-code", "testhost", [9])
+        await asyncio.sleep(0.2)  # let the bridge's long poll register as a listener
+        store.post_to_channel(Caller(sender), "#general", f"@{pid} is the parser fixed?")
+        await until(lambda: binding.delivered, timeout=8)
+        await until(lambda: store._one("SELECT transport_state FROM wakes WHERE participant_id = ?", (pid,))["transport_state"])
+        w = store._one("SELECT * FROM wakes WHERE participant_id = ?", (pid,))
+        assert (w["transport"], w["delivery_id"], w["transport_state"]) == ("bridge", "d1", "queued")
+        assert store._one("SELECT read_at FROM mentions WHERE participant_id = ?", (pid,))["read_at"] is not None
+
+        binding.event("delivery.updated", {"deliveryId": "d1", "state": "failed", "conversationId": None,
+                                           "reason": {"code": "wrong_conversation", "message": "switched"}})
+        await until(lambda: store._one("SELECT transport_state FROM wakes WHERE participant_id = ?", (pid,))["transport_state"] == "failed")
+        assert store._one("SELECT read_at FROM mentions WHERE participant_id = ?", (pid,))["read_at"] is None
+        assert "1 unread" in store.inbox_notice("claude-code", "conv-1")["context"]
+
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True})
+        await asyncio.wait_for(task, 5)
+    binding.server.close()
+
+
+def test_a_listener_wake_counts_as_delivered(store):
+    a = store.session_start("claude-code", "h", "sa", "startup", [1], cwd="/x")["participant_id"]
+    b = store.session_start("claude-code", "h", "sb", "startup", [2], cwd="/x")["participant_id"]
+    for n in (1, 2):
+        store.register_shim("claude-code", "h", [n])
+    store.wake_check("claude-code", "sb")
+    store.send_dm(Caller(a), b, "now", delivery="immediate")
+    assert store.wake_check("claude-code", "sb")["wake"]
+    w = store._one("SELECT * FROM wakes WHERE participant_id = ?", (b,))
+    assert (w["transport"], w["transport_state"]) == ("listener", "delivered")

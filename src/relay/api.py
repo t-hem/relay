@@ -142,6 +142,16 @@ class SessionWait(BaseModel):
     harness: str
     session_id: str
     timeout: float = 25.0
+    transport: str = "listener"  # listener (a hook prints it) | bridge (relay-bridge delivers it)
+
+
+class DeliveryReport(BaseModel):
+    harness: str
+    session_id: str
+    wake_ids: list[int] = []
+    delivery_id: str | None = None
+    state: str
+    detail: str = ""
 
 
 class SessionEnd(BaseModel):
@@ -340,13 +350,18 @@ def create_app(
     def session_turn(body: TurnEvent) -> dict[str, Any]:
         return store.turn_event(body.harness, body.session_id, body.state)
 
+    @app.post("/v1/sessions/delivery")
+    def session_delivery(body: DeliveryReport) -> dict[str, Any]:
+        return store.record_delivery(body.harness, body.session_id, body.wake_ids, body.delivery_id, body.state, body.detail)
+
     @app.post("/v1/sessions/wait")
     async def session_wait(body: SessionWait) -> dict[str, Any]:
         """Long poll for a plugin's immediate-delivery listener: returns as soon as there
         is something to wake the agent with, the session ends, or `timeout` passes."""
         deadline = asyncio.get_running_loop().time() + max(0.0, min(body.timeout, 55.0))
         while True:
-            result = await asyncio.to_thread(store.wake_check, body.harness, body.session_id)
+            result = await asyncio.to_thread(store.wake_check, body.harness, body.session_id,
+                                             "bridge" if body.transport == "bridge" else "listener")
             if result["wake"] or not result["current"] or asyncio.get_running_loop().time() >= deadline:
                 if result["wake"]:
                     await asyncio.to_thread(

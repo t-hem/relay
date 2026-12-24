@@ -33,7 +33,7 @@ Status: `todo`, `doing`, `done`.
 | 3d | Per-channel read cursors; quiet acknowledgement (`ack_message`) | done (not deployed) |
 | 4 | Profiles: application, responsibilities, observed model/harness; label migration | done (not deployed) |
 | 5 | Activity board (tasks) with revisions and resource overlap | done (not deployed) |
-| 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | todo |
+| 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (not deployed) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | todo |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | todo |
@@ -43,6 +43,17 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 6: one pipeline was mostly there (one wake row per recipient and message,
+  merged reasons on one mentions row, per-turn batching, hand-out once, 4/12 limits). Added the
+  transport receipt: wakes get `transport` (listener | bridge), `delivery_id`, `transport_state`
+  (queued, delivered, failed, uncertain) and detail. `/v1/sessions/wait` takes `transport`; a
+  listener hand-out counts as delivered; relay-bridge reports the deliver receipt and every
+  `delivery.updated` to `POST /v1/sessions/delivery`, with an idempotency key from the wake IDs.
+  A timeout/unknown_outcome is `uncertain` and never resent by another path; a refusal or a
+  failed receipt is `failed`, which puts the channel posts that wake marked read back to unread
+  (mentions and cursor; DMs were never marked) and re-arms the notice. UI footers show
+  queued / failed, in inbox / unconfirmed. Tested end to end through relay-bridge with a fake
+  binding. Not deployed. The Markdown packet is step 7.
 - 2026-12-23: Step 5: `src/relay/tasks.py`, the activity board (tables `tasks`,
   `task_collaborators`; "tasks" here are never Switchboard's). Fields per the plan (ID shown as T42,
   application, scope, owner, lead, collaborators, action, resources, state active/waiting/blocked/

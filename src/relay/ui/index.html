@@ -497,7 +497,11 @@ function acksHtml(m) {
 
 function reachedHtml(m) {
   const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
-  if (!all.length) return "";
+  if (!all.length) {  // a DM: how its wake went, if it had one
+    const st = Object.values(m.wake_states || {})[0];
+    return st === "failed" ? '<div class="reached"><span class="down">wake failed; the message waits in their inbox</span></div>'
+      : st === "uncertain" ? '<div class="reached"><span class="down">wake unconfirmed (not resent)</span></div>' : "";
+  }
   // Posts that settings sent to many agents: counts, not a name each.
   let agents = all.filter((x) => !x.reason || x.reason === "mention");
   const summaries = [];
@@ -512,7 +516,10 @@ function reachedHtml(m) {
   const summary = summaries.join(" · ");
   if (!agents.length) return `<div class="reached">→ ${summary}</div>`;
   const parts = agents.map((x) => x.granted_delivery === "immediate"
-    ? `${esc(nameOf(x.participant_id))}: woken`
+    ? (x.transport_state === "failed" ? `<span class="down" title="The wake couldn't be delivered; the post is back in their inbox">${esc(nameOf(x.participant_id))}: wake failed, in inbox</span>`
+      : x.transport_state === "uncertain" ? `<span class="down" title="Delivery not confirmed; it is not resent">${esc(nameOf(x.participant_id))}: wake unconfirmed</span>`
+      : x.transport_state === "queued" ? `${esc(nameOf(x.participant_id))}: wake queued`
+      : `${esc(nameOf(x.participant_id))}: woken`)
     : `<span class="down" title="${esc(x.downgrade_reason || "")}">${esc(nameOf(x.participant_id))}: next action${x.downgrade_reason ? " (" + esc(x.downgrade_reason.split(";")[0]) + ")" : ""}</span>`);
   if (summary) parts.push(summary);
   return `<div class="reached">→ ${parts.join(" · ")}</div>`;
@@ -737,6 +744,7 @@ function connect() {
   es.addEventListener("message", scheduleRefresh);
   es.addEventListener("participants", scheduleRefresh);
   es.addEventListener("ack", scheduleRefresh);
+  es.addEventListener("delivery", scheduleRefresh);
   es.addEventListener("tasks", () => { if (!$("modal").hidden && modalTab === "activity") loadTasks(); });
   es.onerror = () => { $("conn").classList.remove("live"); };  // EventSource reconnects on its own
 }

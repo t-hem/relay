@@ -39,6 +39,7 @@ MAX_ANCESTOR_DEPTH = 4
 # Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
 # settings, so the sender's overall immediate limit doesn't apply to them.
 MENTION_REASONS = ("mention", "group", "here")
+TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
 IMMEDIATE_WINDOW = 600.0
 IMMEDIATE_PER_PAIR = 4
@@ -978,12 +979,19 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             r["id"]: self.display_name(r)
             for r in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(senders))})", list(senders))
         }
+        transport = {(r["message_id"], r["participant_id"]): r["transport_state"] for r in c.execute(
+            f"SELECT message_id, participant_id, transport_state FROM wakes WHERE message_id IN ({marks})"
+            f" AND transport_state IS NOT NULL ORDER BY id", ids)}
+        for mid, mentions in by_msg.items():
+            for x in mentions:
+                x["transport_state"] = transport.get((mid, x["participant_id"]))
         acks: dict[int, list[dict[str, Any]]] = {}
         for r in c.execute(f"SELECT * FROM message_acks WHERE message_id IN ({marks}) ORDER BY at", ids):
             acks.setdefault(r["message_id"], []).append({"participant_id": r["participant_id"], "note": r["note"], "at": r["at"]})
         for m in msgs:
             m["mentions"] = by_msg.get(m["id"], [])
             m["acks"] = acks.get(m["id"], [])
+            m["wake_states"] = {pid: st for (mid, pid), st in transport.items() if mid == m["id"]}
             m["sender_name"] = names.get(m["sender_id"], m["sender_id"])
         return msgs
 
@@ -1177,7 +1185,7 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
         )
         return {"context": "\n".join([header, context, *extra]), "new": len(fresh), "unread": total}
 
-    def wake_check(self, harness: str, session_id: str) -> dict[str, Any]:
+    def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:
         """One poll of a plugin's immediate-delivery listener.
 
         Records that the listener is there, and hands out the immediate DMs and channel
@@ -1208,6 +1216,11 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             ).fetchall():
                 state = "sent" if w["message_id"] in unread_ids else "dropped"
                 c.execute("UPDATE wakes SET state = ?, sent_at = ? WHERE id = ?", (state, now, w["id"]))
+                if state == "sent":
+                    # A listener hook prints the wake into the session as it gets it; a Bridge
+                    # delivery reports its receipt afterwards (record_delivery).
+                    c.execute("UPDATE wakes SET transport = ?, transport_state = ? WHERE id = ?",
+                              (transport, "delivered" if transport == "listener" else None, w["id"]))
                 if state == "sent":
                     live.append(w)
             if not live:
@@ -1240,7 +1253,47 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             for cid, first in sorted(firsts.items(), key=lambda x: x[1]):
                 lines.append(self._channel_transcript(c, row, cid, first, harness))
         return {"current": True, "wake": "\n".join(lines), "count": len(live), "participant_id": me,
-                "message_ids": [w["message_id"] for w in live], "senders": ids}
+                "message_ids": [w["message_id"] for w in live], "wake_ids": [w["id"] for w in live], "senders": ids}
+
+    def record_delivery(self, harness: str, session_id: str, wake_ids: list[int], delivery_id: str | None,
+                        state: str, detail: str = "") -> dict[str, Any]:
+        """How a batch of handed-out wakes travelled: a Harness Bridge delivery (its ID and receipt
+        state, reported again as it changes) or the listener hook (state "delivered" at hand-out).
+
+        A failed delivery puts the channel posts it carried back to unread for that agent (DMs
+        stay unread until fetched anyway), so its next notice and get_unread_messages show them.
+        Nothing is sent again by another path: uncertain stays uncertain until the Bridge says."""
+        if state not in TRANSPORT_STATES:
+            raise RelayError(f"state is one of {', '.join(TRANSPORT_STATES)}")
+        with self.tx() as c:
+            row = c.execute("SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?",
+                            (harness, session_id)).fetchone()
+            if row is None:
+                raise NotFound("unknown session")
+            pid = row["participant_id"]
+            ids = [int(i) for i in wake_ids] or [r["id"] for r in c.execute(
+                "SELECT id FROM wakes WHERE participant_id = ? AND delivery_id = ?", (pid, delivery_id))]
+            if not ids:
+                return {"updated": 0}
+            marks = ",".join("?" * len(ids))
+            wakes = c.execute(f"SELECT * FROM wakes WHERE participant_id = ? AND id IN ({marks})", (pid, *ids)).fetchall()
+            c.execute(f"UPDATE wakes SET transport = ?, delivery_id = COALESCE(?, delivery_id), transport_state = ?,"
+                      f" transport_detail = ? WHERE participant_id = ? AND id IN ({marks})",
+                      ("bridge" if delivery_id else "listener", delivery_id, state, detail[:300], pid, *ids))
+            if state == "failed":
+                for w in wakes:
+                    if w["kind"] == "dm" or w["sent_at"] is None:
+                        continue
+                    # Only what this wake marked read (not a fetch since then).
+                    c.execute("UPDATE mentions SET read_at = NULL WHERE participant_id = ? AND read_at <= ? AND message_id IN"
+                              " (SELECT id FROM messages WHERE conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)"
+                              " AND id >= ?)", (pid, w["sent_at"] + 5, w["message_id"], w["message_id"]))
+                    cid = c.execute("SELECT conversation_id FROM messages WHERE id = ?", (w["message_id"],)).fetchone()[0]
+                    c.execute("UPDATE read_state SET last_read_message_id = ? WHERE participant_id = ? AND conversation_id = ?"
+                              " AND last_read_message_id >= ?", (w["message_id"] - 1, pid, cid, w["message_id"]))
+                c.execute("UPDATE participants SET wake_outstanding = 0, notified_message_id = 0 WHERE id = ?", (pid,))
+        self._emit("delivery", {"participant_id": pid, "state": state})
+        return {"updated": len(wakes)}
 
     # -- channel transcripts -------------------------------------------------------
 

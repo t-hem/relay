@@ -283,6 +283,14 @@ class Database:
     # Columns added after the first release, by table. New columns go here, not only in
     # SCHEMA, so existing databases pick them up.
     ADDED_COLUMNS = {
+        "wakes": {
+            # How a handed-out wake travelled (step 6): the listener hook, or a Harness Bridge
+            # delivery with its ID and receipt state (queued, delivered, failed, uncertain).
+            "transport": "TEXT",
+            "delivery_id": "TEXT",
+            "transport_state": "TEXT",
+            "transport_detail": "TEXT",
+        },
         "conversations": {
             "topic": "TEXT NOT NULL DEFAULT ''",   # channels only
             "archived_at": "REAL",                  # an archived channel keeps its history, takes no posts

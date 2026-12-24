@@ -25,6 +25,7 @@ from . import config, procs
 log = logging.getLogger("relay.bridge")
 
 SCAN_EVERY = 3.0      # seconds between registry scans
+UNCERTAIN_CODES = {"timeout", "unknown_outcome"}
 NOTICE_EVERY = 5.0    # seconds between unread-notice checks
 WAIT_TIMEOUT = 25.0   # the server's wake long-poll
 # Bridge conversation.changed reasons -> Relay session-start sources.
@@ -43,6 +44,7 @@ class SessionLink:
         self.binding: BindingClient | None = None
         self.scope: str | None = None  # how the unread notice is injected, if at all
         self._wake_task: asyncio.Task[None] | None = None
+        self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
 
     # -- Relay's server -------------------------------------------------------------------------
 
@@ -143,6 +145,12 @@ class SessionLink:
             await self._notice(turn=True)
         elif kind in ("turn.completed", "turn.failed"):
             await self._turn("end")
+        elif kind == "delivery.updated" and data.get("deliveryId") in self._deliveries:
+            conv = self._deliveries[data["deliveryId"]]
+            reason = data.get("reason") or {}
+            await self._report(conv, [], data["deliveryId"], str(data.get("state")), str(reason.get("message", "")))
+            if data.get("state") in ("delivered", "failed"):
+                self._deliveries.pop(data["deliveryId"], None)
         elif kind == "model.changed" and self.conversation:
             pass  # recorded at the next session start; Relay shows the model from start reports
         elif kind == "session.ended":
@@ -168,7 +176,7 @@ class SessionLink:
             conv = self.conversation
             try:
                 out = await self._post("/v1/sessions/wait", {"harness": self.harness, "session_id": conv,
-                                                             "timeout": WAIT_TIMEOUT})
+                                                             "timeout": WAIT_TIMEOUT, "transport": "bridge"})
             except httpx.HTTPError as e:
                 log.warning("wake poll for %s failed: %s", conv, e)
                 await asyncio.sleep(5)
@@ -178,14 +186,32 @@ class SessionLink:
             text = out.get("wake")
             if not text or conv != self.conversation:
                 continue
+            wake_ids = [int(i) for i in out.get("wake_ids") or []]
+            # Same wakes, same key: a retried request can never become a second delivery.
             key = "relay-wake-" + hashlib.sha256(
-                (conv + ":" + ",".join(map(str, out.get("message_ids") or [])) + ":" + text).encode()).hexdigest()[:24]
+                (conv + ":" + ",".join(map(str, wake_ids or out.get("message_ids") or [])) + ":" + text).encode()
+            ).hexdigest()[:24]
             try:
                 receipt = await self.binding.deliver(text, key, mode="immediate", conversation_id=conv)
-                log.info("wake for %s: %s", conv, receipt.get("state"))
+                state, did, detail = str(receipt.get("state", "queued")), receipt.get("deliveryId"), ""
             except BridgeError as e:
-                # The messages stay unread in Relay; the agent still hears of them in its notice.
-                log.warning("wake for %s not delivered: %s", conv, e)
+                # A timeout or a lost answer may still have been delivered: uncertain, never resent.
+                # Anything else was refused: failed, and Relay puts the posts back to unread.
+                state = "uncertain" if e.code in UNCERTAIN_CODES else "failed"
+                did, detail = None, f"{e.code}: {e.message}"
+            if did and state in ("queued", "uncertain"):
+                self._deliveries[str(did)] = conv
+            log.info("wake for %s: %s %s", conv, state, detail)
+            await self._report(conv, wake_ids, did, state, detail)
+
+    async def _report(self, conv: str, wake_ids: list[int], delivery_id: Any, state: str, detail: str) -> None:
+        if state not in ("queued", "delivered", "failed", "uncertain"):
+            return
+        try:
+            await self._post("/v1/sessions/delivery", {"harness": self.harness, "session_id": conv, "wake_ids": wake_ids,
+                                                       "delivery_id": delivery_id, "state": state, "detail": detail})
+        except httpx.HTTPError as e:
+            log.warning("delivery report for %s failed: %s", conv, e)
 
 
 async def run(url: str, once: bool = False) -> None:
