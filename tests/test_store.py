@@ -609,3 +609,25 @@ def test_mention_of_offline_agent_waits_in_its_inbox(store):
     start(store, "sb", [901, 200], source="resume")
     [entry] = store.get_unread(cb)
     assert entry["channel"] == "#general" and f"(mentions you): @{b} later" in entry["transcript"]
+
+
+@pytest.mark.parametrize("bridge_last", [False, True])
+def test_vibe_shim_started_long_after_the_session_still_binds(store, bridge_last):
+    """Vibe starts its MCP server when first needed, minutes in; relay-bridge reports only the launcher."""
+    hook, bridge = [900, 103, 102, 101, 50], [101]
+    for chain in ((hook, bridge) if bridge_last else (bridge, hook)):
+        r = start(store, "v1", chain, harness="vibe")
+    with store.tx() as c:
+        c.execute("UPDATE pending_bindings SET created_at = created_at - 600")
+    store.session_heartbeat("vibe", "v1")
+    store.sweep()
+    assert shim(store, [103, 102, 101, 50], harness="vibe")["participant_id"] == r["participant_id"]
+
+
+def test_vibe_binding_is_swept_once_the_conversation_is_gone(store):
+    start(store, "v1", [900, 100, 50], harness="vibe")
+    with store.tx() as c:
+        c.execute("UPDATE pending_bindings SET created_at = created_at - 600")
+        c.execute("UPDATE participants SET last_seen = last_seen - 600 WHERE harness = 'vibe'")
+    store.sweep()
+    assert shim(store, [100, 50], harness="vibe")["participant_id"] is None

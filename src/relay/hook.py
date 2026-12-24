@@ -2,8 +2,9 @@
 
 A fallback for sessions relay-bridge can't fully serve. In a session with a Harness Bridge
 binding (HARNESS_BRIDGE_SOCKET set) relay-bridge reports the session and delivers wakes, so
-this hook stands down: entirely where the adapter can show Relay's unread notice itself
-(BRIDGE_NOTICE_HARNESSES), and otherwise only prints the notice. Without a binding (a
+this hook stands down where the adapter can also show Relay's unread notice
+(BRIDGE_NOTICE_HARNESSES). Codex and Vibe keep it running: it shows the notice, and Vibe's
+report names the process that starts its MCP shims, which binds them. Without a binding (a
 terminal outside Switchboard, an eval run) it does the whole job, except waking the agent.
 
 Reads the harness's hook JSON on stdin and always exits 0, so a missing or
@@ -64,15 +65,8 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
     session_id = payload.get("session_id")
     if not session_id:
         return None
-    if bridged():
-        # relay-bridge reports the session, its turns and presence, and delivers wakes.
-        if harness in BRIDGE_NOTICE_HARNESSES:
-            return None
-        if event in START_EVENTS:
-            return inbox(harness, session_id, start=True)
-        if event in PAUSE_EVENTS:
-            return inbox(harness, session_id, turn=event in TURN_EVENTS and not payload.get("agent_id"))
-        return None
+    if bridged() and harness in BRIDGE_NOTICE_HARNESSES:
+        return None  # relay-bridge does all of it
     if event in START_EVENTS:
         from . import procs  # psutil: only needed here
 

@@ -141,18 +141,18 @@ def test_retired_listener_flags_exit_quietly():
 
 
 def test_hook_stands_down_in_a_bridged_session(monkeypatch):
-    """relay-bridge serves a session with a Bridge binding: Claude's hook does nothing there, and
-    Codex's only shows the unread notice (its adapter can't), without reporting the session."""
+    """relay-bridge serves a bridged Claude session, so its hook does nothing there. Vibe's still
+    reports the session (that binds its shims) and shows the notice (its adapter can't)."""
     from relay import hook
 
     calls = []
     monkeypatch.setattr(hook, "post", lambda path, body, timeout: calls.append(path) or {})
     monkeypatch.setattr(hook, "inbox", lambda harness, sid, turn=False, start=False: f"notice {harness}")
+    monkeypatch.setattr(hook, "start_keepalive", lambda harness, sid: None)
     monkeypatch.setenv("HARNESS_BRIDGE_SOCKET", "/run/x.sock")
     for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"):
         assert hook.report("claude-code", {"hook_event_name": event, "session_id": "s"}, []) is None
-    assert hook.report("codex", {"hook_event_name": "SessionStart", "session_id": "s"}, []) == "notice codex"
-    assert hook.report("codex", {"hook_event_name": "PostToolUse", "session_id": "s"}, []) == "notice codex"
-    assert hook.report("codex", {"hook_event_name": "Stop", "session_id": "s"}, []) is None
-    assert hook.report("codex", {"hook_event_name": "SessionEnd", "session_id": "s"}, []) is None
     assert calls == []
+    assert hook.report("vibe", {"hook_event_name": "session_start", "session_id": "s"}, []) == "notice vibe"
+    assert hook.report("vibe", {"hook_event_name": "post_tool", "session_id": "s"}, []) == "notice vibe"
+    assert calls == ["/v1/sessions/start"]

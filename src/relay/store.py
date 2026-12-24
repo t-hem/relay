@@ -514,16 +514,21 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 for token in tokens:
                     self._attach(c, token, pid, now, ancestors)
                 # This process now runs this conversation: forget what it ran before.
+                chain = ancestors
                 for old in c.execute(
-                    "SELECT id, ancestors FROM pending_bindings WHERE harness = ? AND host = ? AND sticky = 1",
+                    "SELECT id, ancestors, participant_id FROM pending_bindings WHERE harness = ? AND host = ? AND sticky = 1",
                     (harness, host),
                 ).fetchall():
+                    # relay-bridge knows only the launcher; the hook's chain also names the
+                    # process that starts the shims. Keep the fuller one, whichever came first.
+                    if old["participant_id"] == pid and set(ancestors) < set(json.loads(old["ancestors"])):
+                        chain = json.loads(old["ancestors"])
                     if common_harness_pid(json.loads(old["ancestors"]), ancestors) is not None:
                         c.execute("DELETE FROM pending_bindings WHERE id = ?", (old["id"],))
                 c.execute(
                     "INSERT INTO pending_bindings (harness, host, ancestors, participant_id, created_at, sticky)"
                     " VALUES (?, ?, ?, ?, ?, 1)",
-                    (harness, host, json.dumps(ancestors), pid, now),
+                    (harness, host, json.dumps(chain), pid, now),
                 )
                 bound = bool(tokens)
             else:
@@ -669,11 +674,13 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         with self.tx() as c:
             dropped = c.execute("DELETE FROM shims WHERE last_seen < ?", (cutoff,)).rowcount
             c.execute("DELETE FROM pending_bindings WHERE created_at < ? AND sticky = 0", (cutoff,))
-            # A sticky binding lasts while its conversation has a live shim.
+            # A sticky binding lasts while its conversation has a live shim or is open (Vibe starts
+            # its MCP servers only when first needed, which can be long after the session starts).
             c.execute(
                 "DELETE FROM pending_bindings WHERE sticky = 1 AND created_at < ? AND participant_id NOT IN"
-                " (SELECT participant_id FROM shims WHERE participant_id IS NOT NULL)",
-                (cutoff,),
+                " (SELECT participant_id FROM shims WHERE participant_id IS NOT NULL)"
+                " AND participant_id NOT IN (SELECT id FROM participants WHERE last_seen >= ?)",
+                (cutoff, cutoff),
             )
         if dropped:
             self._emit("participants", {})

@@ -296,7 +296,8 @@ on the message and in the sender's reply, and the DM just waits in the inbox.
 serves every session with a Harness Bridge binding: it reports the session and its turns, delivers
 wakes, and shows the unread notice where the adapter can inject context (Claude Code, Pi). There
 (`HARNESS_BRIDGE_SOCKET` is set) Relay's own hooks stand down: Claude Code's do nothing, Pi's
-extension only serves the tools, and Codex's and Vibe's only show the notice. Without a binding (a
+extension only serves the tools. Codex's and Vibe's keep running: they show the notice, and Vibe's
+report is what binds its MCP servers. Without a binding (a
 terminal outside Switchboard, an eval) the hooks report the session and show the notice as before.
 
 **One prompt per turn.** While an agent is taking a turn, its wakes wait in Relay, and when the

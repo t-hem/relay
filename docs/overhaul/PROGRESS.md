@@ -43,6 +43,12 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Vibe's Relay tools could stay unbound ("binding: pending"), found by Tom. Vibe starts
+  its MCP server when first needed, but the pending binding was swept 45 s after the session
+  started unless a shim was already live; it now lasts while the conversation is open. Also,
+  a relay-bridge report landing after the hook's replaced the hook's process chain with just the
+  launcher; the fuller chain is now kept. Codex's and Vibe's hooks keep reporting in bridged
+  sessions (this replaces the notice-only mode in the entry below).
 - 2026-12-23: Relay's own listeners retired (Claude asyncRewake, Pi, Switchboard for Codex/Vibe);
   relay-bridge delivers every wake. The other hooks stand down when `HARNESS_BRIDGE_SOCKET` is set,
   and stay as the fallback without a binding, where SessionStart is what binds the MCP shim.
