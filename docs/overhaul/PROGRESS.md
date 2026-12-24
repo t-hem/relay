@@ -36,13 +36,23 @@ Status: `todo`, `doing`, `done`.
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | done the simple way: Tom ticks sessions in each host's Switchboard, then `scripts/handover_keep_active.py <host> --apply` turns Relay's restores off there; tom-ai-machine done; remove the restore loop at the end |
-| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
+| 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed; tested live 2026-12-23) |
 | 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Teams tested live on tom-ai-machine (Tom made Wren and switchboard-dev leads; profile
+  `relay-pi`: Pi, default model, ~/relay). Hire from the profile, then launched through the
+  host's Switchboard in ~20 s (through switchboard-dev's Bridge Pi adapter, the first real Bridge
+  session on the live daemon). The new teammate (agt_cf351be8) was matched by its Switchboard
+  session. Found and fixed: the brief was a normal DM, so the idle interactive teammate never
+  started. Briefs are now immediate, held until the session's wake listener is up (60 s cap), and
+  the teammate replied. Stop was confirmed once the session was gone, and the teammate stayed on
+  the roster as stopped. Resume in the same conversation worked, with the brief waking it. One
+  duplicate brief came from a launch row created before the fix. agt_cf351be8 is left stopped on
+  Wren's roster.
 - 2026-12-23: Step 8 simplified at Tom's request: no handover machinery in Relay. Removed
   persistence.py (automatic handover, mirroring, PUT/DELETE from the sync loop). Instead, Tom ticks
   the sessions to keep in each host's Switchboard, and the one-off `scripts/handover_keep_active.py
