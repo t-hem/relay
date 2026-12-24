@@ -1193,12 +1193,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 p["id"]: p for p in c.execute(f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)
             }
 
-        # A session start gets the whole context, unless something is unread: below that much text
-        # Haiku skipped the notice about half the time, and reading the messages brings the context
-        # anyway. Later notices only say who the agent is.
+        # A session start gets the whole context; later notices only say who the agent is.
         if not (fresh or extra or start):
             return {"context": None, "new": 0, "unread": len(rows)}
-        said = [self.context_packet(me, identity_only=bool(fresh) or not start)]
+        said = [self.context_packet(me, identity_only=not start)]
         if fresh:
             lines = []
             for (pid, channel, mentioned), n in counts.items():
