@@ -21,6 +21,7 @@ import time
 from typing import Any
 
 from . import agentview
+from .identity import agent_name
 
 OPEN = ("active", "waiting", "blocked")
 FINISHED = ("done", "abandoned")
@@ -92,7 +93,7 @@ class TasksMixin:
         if pid is None:
             return None
         row = c.execute("SELECT * FROM participants WHERE id = ?", (pid,)).fetchone()
-        return (row["username"] or self.display_name(row)) if row is not None else pid
+        return (row["username"] or agent_name(row)) if row is not None else pid
 
     def list_tasks(self, viewer: str, mine: bool = False, application: str | None = None,
                    state: str | None = None, resource: str | None = None, include_finished: bool = False,

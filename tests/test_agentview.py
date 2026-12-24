@@ -54,7 +54,13 @@ def test_a_wake_result_never_claims_more_than_is_known():
 def test_the_roster_says_who_can_be_woken_and_why_not():
     store, client, (me, other) = world()
     text = client.get("/v1/participants", params={"online_only": True}, headers={"x-relay-tool": "who_is_online"}).json()
-    assert "| Wake available | Current activity |" in text and "No — listener unavailable" in text
+    assert "No agent with a username is online." in text  # unnamed agents aren't listed
+    store.set_username(me, "Ash")
+    store.set_profile(me, application="Relay")
+    text = client.get("/v1/participants", params={"online_only": True}, headers={"x-relay-tool": "who_is_online"}).json()
+    assert "| Wake available | Current activity |" in text and other not in text
+    assert f"| @Ash ({me}) (you) | Relay | null | null | codex | box | No — listener unavailable | w |" in text
+    assert "Application: Relay\nResponsibilities: null\nModel: null\nHarness: codex\nHost: box\nCurrent activity: w" in text
     store.wake_check("codex", "s1")
     store.session_start("codex", "box", "s1", "resume", [1], wake_problem="adapter unverified")
     assert store.get_participant(me)["wake_problem"] == "adapter unverified"

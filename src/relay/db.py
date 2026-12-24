@@ -351,7 +351,7 @@ class Database:
             "created_by": "TEXT",
         },
         "participants": {
-            "nickname": "TEXT",                 # Thomas's assignment label override
+            "nickname": "TEXT",                 # unused: the old assignment label
             # Profile (step 4). NULL = never set, so the one-time label migration can tell.
             "application": "TEXT",              # the project, e.g. Lumi; set by Thomas (or the team's lead)
             "responsibilities": "TEXT",         # current scope, e.g. "FireRed routing and battle decisions"
@@ -365,7 +365,7 @@ class Database:
             # Folder Switchboard launched the terminal in: where the harness files the
             # conversation, unlike a hook's cwd, which follows the shell.
             "sb_cwd": "TEXT",
-            "sb_title_user": "TEXT",
+            "sb_title_user": "TEXT",            # unused, like the two below: labels came from these
             "sb_title_external": "TEXT",
             "sb_title_harness": "TEXT",
             # Extra modes the harness plugin can deliver, e.g. "immediate"; normal always works.

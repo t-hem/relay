@@ -1,9 +1,9 @@
-"""Agent identities: usernames agents choose, assignment labels Thomas controls.
+"""Agent identities: the username an agent chooses, and the application and responsibilities
+Thomas gives it.
 
-`id` stays the participant's key for everything. `username` is a unique handle the agent
-claims once (set_my_name); `assignment_label` is what the session is assigned to (Thomas's
-override, else the Switchboard titles) and may repeat. The display name combines them:
-"Ash - Nuzlocke Codex".
+`id` stays the participant's key for everything. `username` is a unique handle the agent claims
+once (set_my_name). People see "Wren • Relay" (username • application, display_name); agents see
+@Wren, or just the ID of an agent that hasn't chosen a name yet (agent_name).
 
 A handle, once claimed, is reserved forever in `handles` (a primary key on its lowercase
 form, with no host column), so a claim on one machine excludes it on every other, offline
@@ -31,15 +31,6 @@ MAX_NAME_PROMPTS = 3  # real turns on which an unnamed agent is asked; then it i
 NAMING_TOOLS_REVISION = 2  # config.TOOLS_REVISION that brought set_my_name
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
-# Which of a participant's fields the assignment label comes from, in order.
-LABEL_SOURCES = (
-    ("nickname", "set in Relay"),
-    ("sb_title_user", "Switchboard title"),
-    ("sb_title_external", "Switchboard API title"),
-    ("sb_title_harness", "harness title"),
-)
-
-
 def _col(row: Any, key: str) -> Any:
     try:
         return row[key]
@@ -47,22 +38,11 @@ def _col(row: Any, key: str) -> Any:
         return None
 
 
-def assignment_label(row: Any) -> tuple[str | None, str | None]:
-    """The effective label and where it comes from."""
-    for key, source in LABEL_SOURCES:
-        value = _col(row, key)
-        if value and str(value).strip():
-            return str(value).strip(), source
-    return None, None
-
-
-def inherited_label(row: Any) -> tuple[str | None, str | None]:
-    """The label without Thomas's override: what clearing the override shows."""
-    for key, source in LABEL_SOURCES[1:]:
-        value = _col(row, key)
-        if value and str(value).strip():
-            return str(value).strip(), source
-    return None, None
+def agent_name(row: Any) -> str:
+    """How agents see a participant: @username, else the ID, which is what tools take."""
+    if _col(row, "username"):
+        return f"@{row['username']}"
+    return row["id"] if row["kind"] == "agent" else row["description"] or row["id"]
 
 
 def one_line(text: str) -> str:
@@ -93,9 +73,8 @@ class IdentityMixin:
     # -- reading ------------------------------------------------------------------
 
     def identity_record(self, row: Any) -> dict[str, Any]:
-        label, _ = assignment_label(row)
-        return {"id": row["id"], "username": _col(row, "username"), "assignment_label": label,
-                "host": _col(row, "host") or None}
+        return {"id": row["id"], "username": _col(row, "username"), "application": _col(row, "application") or None,
+                "responsibilities": _col(row, "responsibilities") or None, "host": _col(row, "host") or None}
 
     def identity(self, participant_id: str | None) -> dict[str, Any]:
         """The caller's own record, or self None while its binding is pending."""
@@ -112,7 +91,8 @@ class IdentityMixin:
             "## Choose a username\n\n"
             f"Choose a unique personal username using {set_name}. Other agents can address you by that handle"
             " across all machines. If it is taken, choose another. Your name stays with this conversation."
-            f" Thomas manages the assignment label separately. Use {get_identity} to check your identity."
+            f" Thomas sets your application and responsibilities."
+            f" Use {get_identity} to check your identity."
         )
 
     def _wants_name(self, row: Any) -> bool:

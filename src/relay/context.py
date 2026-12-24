@@ -40,7 +40,7 @@ class ContextMixin:
     def context_packet(self, viewer: str, omit: set[str] = frozenset(), identity_only: bool = False) -> str:
         """`identity_only`: just who the viewer is, for errors and notices in the middle of a turn.
         `omit`: sections the text around this already shows (pins, tasks, agents, channels)."""
-        from .agentview import View, message, tools
+        from .agentview import View, known, message, tools
         from .store import HUMAN_ID
 
         me = self.get_participant(viewer)
@@ -64,9 +64,10 @@ class ContextMixin:
 
         you = f"@{me['username']} ({me['id']})" if me["username"] else f"{me['id']}, with no username yet"
         lines = ["## Relay context", "", f"You are {you} · self: true"]
-        lines += [f"{k}: {_line(v, w)}" for k, v, w in (
-            ("Application", me["application"], 60), ("Responsibilities", me["responsibilities"] or me["assignment_label"], 200),
-            ("Host", me["host"], 60)) if v]
+        lines += [known(*((k, _line(v, w)) for k, v, w in (
+            ("Application", me["application"], 60), ("Responsibilities", me["responsibilities"], 200), ("Model", me["model"], 60),
+            ("Harness", me["harness_profile"] or me["harness"], 40), ("Host", me["host"], 60),
+            ("Current activity", me["description"], 120))))]
         if identity_only:
             return "\n".join(lines)
         can = []
@@ -115,7 +116,7 @@ class ContextMixin:
                 lines.append(fill(f"- {len(shown) - TASKS_MAX} more are shown by {{tool:list_tasks}}"))
 
         if "agents" not in omit:
-            online = [p for p in self.list_participants(online_only=True) if p["kind"] != "human"]
+            online = [p for p in self.list_participants(online_only=True) if p["kind"] != "human" and p["username"]]
             lines += ["", "### Online agents", "", self.roster(online, viewer)]
             if len(online) > ROSTER_MAX:
                 lines += ["", fill(f"{len(online) - ROSTER_MAX} more are shown by {{tool:who_is_online}}.")]
@@ -133,18 +134,20 @@ class ContextMixin:
         return "\n".join(lines)
 
     def roster(self, people: list[dict[str, Any]], viewer: str | None, limit: int | None = ROSTER_MAX) -> str:
-        """Participants as a table, the viewer first."""
+        """Participants as a table, the viewer first. Agents without a username yet are left out: others
+        can't @mention them, and one that never chose a name is often an unused session."""
         from .agentview import wake_available
 
-        people = sorted(people, key=lambda p: (p["id"] != viewer, (p["username"] or p["display_name"]).lower()))
+        people = sorted((p for p in people if p["username"]), key=lambda p: (p["id"] != viewer, p["username"].lower()))
+        if not people:
+            return "No agent with a username is online."
         lines = ["| Agent | Application | Responsibilities | Model | Harness | Host | Wake available | Current activity |",
                  "|---|---|---|---|---|---|---|---|"]
         for p in people[:limit]:
-            name = f"@{p['username']}" if p["username"] else p["display_name"]
-            name += ("" if p["id"] in name else f" ({p['id']})") + (" (you)" if p["id"] == viewer else "")
-            lines.append("| " + " | ".join(_cell(x, w) for x, w in (
-                (name, 70), (p["application"], 30), (p["responsibilities"] or p["assignment_label"], 60),
-                (p["model"] or "unknown", 30), (p["harness_profile"] or p["harness"], 24), (p["host"], 30),
+            name = f"@{p['username']} ({p['id']})" + (" (you)" if p["id"] == viewer else "")
+            lines.append("| " + " | ".join(_cell(x or "null", w) for x, w in (
+                (name, 70), (p["application"], 30), (p["responsibilities"], 60),
+                (p["model"], 30), (p["harness_profile"] or p["harness"], 24), (p["host"], 30),
                 (wake_available(p), 40), (p["description"], 80))) + " |")
         return "\n".join(lines)
 

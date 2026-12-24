@@ -87,6 +87,10 @@ class SessionLink:
         if self.conversation is not None:
             await self._post("/v1/sessions/turn", {"harness": self.harness, "session_id": self.conversation, "state": state})
 
+    async def _model(self, model: str | None) -> None:
+        if model and self.conversation is not None:
+            await self._post("/v1/sessions/model", {"harness": self.harness, "session_id": self.conversation, "model": model})
+
     async def _notice(self, turn: bool = False, start: bool = False) -> None:
         """Ask Relay what the agent should hear (new unread messages, identity, a username request)
         and put it in the session's context for its next action or turn."""
@@ -143,7 +147,9 @@ class SessionLink:
         await self.binding.subscribe(after_seq=snap["seq"])
         conv = snap.get("conversationId")
         if conv and conv != self.conversation:
-            await self._start(conv, "resume" if first else "resume", snap)
+            await self._start(conv, "resume", snap)
+        else:
+            await self._model(snap.get("model"))  # it may have changed in the gap
 
     async def _events(self) -> None:
         assert self.binding is not None
@@ -181,8 +187,8 @@ class SessionLink:
             await self._report(conv, [], data["deliveryId"], str(data.get("state")), str(reason.get("message", "")))
             if data.get("state") == "failed":
                 self._deliveries.pop(data["deliveryId"], None)
-        elif kind == "model.changed" and self.conversation:
-            pass  # recorded at the next session start; Relay shows the model from start reports
+        elif kind == "model.changed":
+            await self._model(data.get("model"))
         elif kind == "session.ended":
             await self._end(str(data.get("reason", "")), data.get("hadActivity"))
             return True

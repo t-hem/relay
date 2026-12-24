@@ -97,6 +97,9 @@ async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path,
         await until(lambda: binding.injected)
         assert binding.injected[0]["key"] == "relay.inbox" and binding.injected[0]["scope"] == "nextAction"
 
+        binding.event("model.changed", {"model": "opus-next"})
+        await until(lambda: store.get_participant(pid)["model"] == "opus-next")
+
         # A turn holds wakes; its end releases them, delivered through the binding.
         binding.event("turn.started")
         await until(lambda: store._one("SELECT turn_busy_at FROM participants WHERE id = ?", (pid,))["turn_busy_at"])

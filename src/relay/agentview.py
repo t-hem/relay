@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from . import catalog
+from .identity import agent_name
 
 DM_GUIDE = ("If a response is needed, reply privately using {tool:send_dm} to %s."
             " Otherwise, continue your current work.")
@@ -99,6 +100,11 @@ def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
+def known(*pairs: tuple[str, Any]) -> str:
+    """`Label: value` lines about an agent, where null says a field is empty."""
+    return "\n".join(f"{k}: {'null' if v in (None, '') else v}" for k, v in pairs)
+
+
 def message(head: list[str], body: str) -> str:
     return f"[{' · '.join(head)}]\n{quote(body)}"
 
@@ -119,13 +125,13 @@ class View:
         return self.people[pid]
 
     def name(self, pid: str | None) -> str:
-        """@username, or the display name of someone without one."""
+        """@username, or the ID of an agent without one."""
         if pid == self.viewer:
             return "you"
         p = self.row(pid) if pid else None
         if p is None:
             return pid or "nobody"
-        return f"@{p['username']}" if p["username"] else self.store.display_name(p)
+        return agent_name(p)
 
     def full(self, pid: str) -> str:
         """The name with the ID other tools take."""
@@ -228,8 +234,7 @@ class View:
         return "## Online agents\n\n" + self.store.roster(rows, self.viewer, limit=None)
 
     def _person(self, p: dict[str, Any]) -> str:
-        return fields(("ID", p["id"]), ("Username", f"@{p['username']}" if p["username"] else ""), ("Label", p["assignment_label"]),
-                      ("Application", p["application"]), ("Responsibilities", p["responsibilities"]),
+        return known(("ID", p["id"]), ("Username", f"@{p['username']}" if p["username"] else ""), ("Application", p["application"]), ("Responsibilities", p["responsibilities"]),
                       ("Current activity", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
                       ("Host", p["host"]), ("Status", p["status"]),
                       ("Wake available", wake_available(p)))
@@ -318,7 +323,7 @@ class View:
         if not rows:
             return "## Teammates\n\nYou have none."
         return "## Teammates\n\n" + "\n".join("- " + " · ".join(p for p in (
-            self.full(m["member_id"]), m["availability"], m["application"], m["responsibilities"], m["harness"], m["host"],
+            self.full(m["member_id"]), m["availability"], m["application"] or "application null", m["responsibilities"] or "responsibilities null", m["harness"], m["host"],
             f"tasks {', '.join(m['open_tasks'])}" if m["open_tasks"] else "") if p) for m in rows)
 
     def _launch(self, r: dict[str, Any]) -> str:

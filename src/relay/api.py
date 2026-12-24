@@ -52,6 +52,10 @@ class SessionRef(BaseModel):
     session_id: str
 
 
+class ModelReport(SessionRef):
+    model: str
+
+
 class InboxRequest(SessionRef):
     turn: bool = False   # a prompt was submitted: a real turn
     start: bool = False  # session start, resume, clear or compaction
@@ -212,10 +216,6 @@ class AppRegistration(BaseModel):
 class Profile(BaseModel):
     description: str | None = None
     model: str | None = None
-
-
-class Nickname(BaseModel):
-    nickname: str | None = None
 
 
 class DirectMessage(BaseModel):
@@ -399,6 +399,10 @@ def create_app(
     @app.post("/v1/sessions/inbox")
     def session_inbox(body: InboxRequest) -> dict[str, Any]:
         return store.inbox_notice(body.harness, body.session_id, turn=body.turn, start=body.start, split=body.split)
+
+    @app.post("/v1/sessions/model")
+    def session_model(body: ModelReport) -> dict[str, Any]:
+        return store.set_model(body.harness, body.session_id, body.model)
 
     @app.post("/v1/sessions/turn")
     def session_turn(body: TurnEvent) -> dict[str, Any]:
@@ -613,10 +617,6 @@ def create_app(
     @app.post("/ui/dms")
     def ui_dm(body: DirectMessage) -> dict[str, Any]:
         return store.send_dm(OPERATOR, body.recipient_id, body.body)
-
-    @app.patch("/ui/participants/{participant_id}")
-    def ui_rename(participant_id: str, body: Nickname) -> dict[str, Any]:
-        return store.set_nickname(participant_id, body.nickname)
 
     @app.put("/ui/participants/{participant_id}/username")
     def ui_username(participant_id: str, body: Username) -> dict[str, Any]:

@@ -33,17 +33,17 @@ class World:
         self.store = Store(Database(":memory:"))
         self.app = create_app(self.store, sweep_interval=0, switchboard_url=None)
         self.ids: dict[str, str] = {}
-        for n, (name, label) in enumerate([("tern", "Billing Claude"), ("iris", "Staging Claude"),
-                                           ("kiln", "Migration Codex"), ("marlo", "Docs Vibe")], 1):
-            self.ids[name] = self.agent(name, label, n * 100)
+        for n, (name, work) in enumerate([("tern", ("Billing", "App Lead")), ("iris", ("Staging", "App Lead")),
+                                           ("kiln", ("Billing", "Schema migration")), ("marlo", (None, None))], 1):
+            self.ids[name] = self.agent(name, work, n * 100)
 
-    def agent(self, name: str | None, label: str, pid: int) -> str:
+    def agent(self, name: str | None, work: tuple[str | None, str | None], pid: int) -> str:
         s = self.store
         aid = s.session_start("claude-code", HOST, f"session-{pid}", "startup", [pid], cwd="/home/thomas/billing",
                               model="opus", delivery_modes=["immediate"], tools_revision=99)["participant_id"]
         s.register_shim("claude-code", HOST, [pid])
         with s.tx() as c:
-            c.execute("UPDATE participants SET username = ?, nickname = ? WHERE id = ?", (name, label, aid))
+            c.execute("UPDATE participants SET username = ?, application = ?, responsibilities = ? WHERE id = ?", (name, *work, aid))
         s.wake_check("claude-code", f"session-{pid}")  # its listener is there, so it can be woken
         return aid
 
@@ -120,7 +120,7 @@ def pushed() -> list[tuple[str, str, str]]:
     add("Notice: the same post, when set to receive every post", "Only if it wasn't woken for it.", w, w.notice())
     w = World()
     add("Notice: session start", "Start, resume, clear or compaction, with nothing unread.", w, w.notice(start=True))
-    w = World(); new = w.agent(None, "Search Claude", 900); w.ids["new"] = new
+    w = World(); new = w.agent(None, (None, None), 900); w.ids["new"] = new
     add("Notice: choose a username", "The first prompts of an agent without one.", w, w.notice("session-900", turn=True))
     w = World(); w.dm("tern", "The migration is done; staging is yours.", to="iris")
     out_ = w.store.wake_check("claude-code", "session-200", transport="bridge")

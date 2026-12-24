@@ -1,7 +1,7 @@
-"""Reads session titles from the local Switchboard daemon.
+"""Reads sessions from the local Switchboard daemon: profile, folder and conversation.
 
 Switchboard is optional: if it is not running or not configured, Relay carries on
-with its own fallback names. The Relay server reads its own machine's daemon; every
+without it. The Relay server reads its own machine's daemon; every
 other machine runs `relay-switchboard-sync`, which reads that machine's daemon with
 its local token and pushes the sessions to Relay, so no host token leaves its machine.
 Sessions are matched to Relay participants on host and harness PID (see
@@ -67,22 +67,19 @@ async def interactive_bridge_sessions(http: httpx.AsyncClient) -> set[str] | Non
 
 
 def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Only what Store.apply_switchboard_sessions reads: titles, PIDs and the
+    """Only what Store.apply_switchboard_sessions reads: profile, PIDs and the
     conversation each terminal shows, nothing else Switchboard knows."""
     out = []
     for s in sessions:
         if not isinstance(s, dict):
             continue
         conv = s.get("conversation") if isinstance(s.get("conversation"), dict) else {}
-        titles = s.get("titles") if isinstance(s.get("titles"), dict) else {}
         resume = s.get("resume") if isinstance(s.get("resume"), dict) else {}
         out.append({
             "id": s.get("id"), "pid": s.get("pid"), "status": s.get("status", "running"),
             "agent": s.get("agent"), "cwd": s.get("cwd"), "createdAt": s.get("createdAt"),
             "exitCode": s.get("exitCode"), "idempotencyKey": s.get("idempotencyKey"),
             "resume": {"conversationId": resume.get("conversationId")} if resume.get("conversationId") else None,
-            "customTitle": s.get("customTitle"), "title": s.get("title"),
-            "titles": {k: titles.get(k) for k in ("user", "external", "harness")},
             "conversation": {k: conv.get(k) for k in ("harness", "id", "profile")},
         })
     return out

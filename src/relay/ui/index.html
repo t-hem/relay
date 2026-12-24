@@ -190,7 +190,6 @@
   .acttable button { margin-right: 4px; white-space: nowrap; background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .msg .reached .down { color: var(--warn); }
   form .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-  form label.immediate { color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
   .placeholder { color: var(--muted); margin: auto; text-align: center; padding: 40px; }
   form { padding: 0 20px 20px; }
   form textarea {
@@ -218,12 +217,11 @@
   </div>
 </nav>
 <main>
-  <header><span class="title" id="title"></span><button class="rename" id="rename" type="button" hidden>Edit assignment label</button><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button><span class="info" id="info"></span></header>
+  <header><span class="title" id="title"></span><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button><span class="info" id="info"></span></header>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
-    <div class="row"><div class="note" id="note"></div>
-      <label class="immediate" id="immediateBox" hidden title="Wake the agent now instead of at its next action"><input type="checkbox" id="immediate"> Immediate</label></div>
+    <div class="row"><div class="note" id="note"></div></div>
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
@@ -408,10 +406,10 @@ const seen = JSON.parse(localStorage.getItem("relay.seen") || "{}");  // convers
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const nameOf = (id) => people.get(id)?.display_name || id;
-// "<machine> · <id>" tells apart agents whose names match; Thomas needs none.
+// "<machine> • <id>" tells apart agents whose names match; Thomas needs none.
 const whereOf = (id) => {
   const p = people.get(id);
-  return !p || p.kind === "human" ? "" : [p.host, p.id].filter(Boolean).join(" · ");
+  return !p || p.kind === "human" ? "" : [p.host, p.id].filter(Boolean).join(" • ");
 };
 const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</span>' : ""}<span class="side">
   <span class="name">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
@@ -485,12 +483,12 @@ function renderSidebar() {
 
 let renderedConv = null, lastId = 0;
 
-// Every name an @mention can use, longest first, so "@Switchboard Codex" beats "@Switchboard".
+// Every name an @mention can use: usernames and IDs, longest first.
 function mentionNames() {
   const names = [];
   for (const p of state.participants) {
     if (p.status === "archived") continue;
-    for (const n of [p.id, p.username, p.nickname, p.assignment_label, p.display_name]) if (n && n.length >= 2) names.push([n.toLowerCase(), p.id]);
+    for (const n of [p.id, p.username]) if (n && n.length >= 2) names.push([n.toLowerCase(), p.id]);
   }
   return names.sort((a, b) => b[0].length - a[0].length);
 }
@@ -557,8 +555,7 @@ function reachedHtml(m) {
 
 function msgHtml(m, prev) {
   const cont = prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
-  const asked = m.requested_delivery !== m.granted_delivery
-    ? `<div class="delivery">not woken${m.downgrade_reason ? ": " + esc(m.downgrade_reason) : ""}</div>` : "";
+  const asked = m.downgrade_reason ? `<div class="delivery">not woken: ${esc(m.downgrade_reason)}</div>` : "";
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
   return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
@@ -583,13 +580,12 @@ async function renderMain() {
   } else if (conv) {
     $("title").textContent = convLabel(conv);
     const other = conv.kind === "dm" && conv.members.includes(state.me) ? people.get(conv.members.find((m) => m !== state.me)) : null;
-    $("info").textContent = conv.kind === "channel" ? (conv.topic || "Everyone can read and post here") : (other ? describe(other) : "");
+    $("info").textContent = conv.kind === "channel" ? (conv.topic || "Everyone can read and post here") : (other ? whereOf(other.id) : "");
     headerPerson = other;
   } else {
-    $("title").textContent = person.display_name; $("info").textContent = describe(person);
+    $("title").textContent = person.display_name; $("info").textContent = whereOf(person.id);
     headerPerson = person;
   }
-  $("rename").hidden = !headerPerson;
   $("username").hidden = !(headerPerson && headerPerson.kind === "agent");
   $("application").hidden = $("responsibilities").hidden = !(headerPerson && headerPerson.kind !== "human");
   const canPost = !conv || (conv.kind === "channel" ? !conv.archived : conv.members.includes(state.me));
@@ -597,7 +593,6 @@ async function renderMain() {
   $("readonly").textContent = conv?.archived ? `#${conv.name} is archived. Its history stays readable, but it takes no new posts.`
     : "A conversation between two agents. You can read it but not post in it.";
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
-  $("immediateBox").hidden = conv?.kind === "channel";
   if ((conv?.id ?? null) !== renderedConv || !$("note").textContent) { $("note").className = "note"; $("note").textContent = noteText(conv); }
 
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
@@ -613,14 +608,6 @@ async function renderMain() {
   if (conv.last_message_id) { seen[conv.id] = conv.last_message_id; localStorage.setItem("relay.seen", JSON.stringify(seen)); }
 }
 
-function describe(p) {
-  if (!p) return "";
-  const label = p.assignment_label ? `label: ${p.assignment_label_source}` : "";
-  const work = [p.application, p.responsibilities].filter(Boolean).join(": ");
-  return [p.status, p.username ? "@" + p.username : "", work, label, p.model || "model unknown", p.harness, p.harness_profile, p.host, p.lifetime, p.id]
-    .filter(Boolean).join(" · ");
-}
-
 let headerPerson = null;
 
 // Edit one field of the participant in the header, in place of its title.
@@ -630,7 +617,7 @@ function editInPlace(value, placeholder, save) {
   const input = document.createElement("input");
   input.className = "title"; input.value = value || ""; input.placeholder = placeholder; input.title = placeholder;
   title.replaceWith(input); input.id = "title";
-  for (const b of ["rename", "username", "application", "responsibilities"]) $(b).hidden = true;
+  for (const b of ["username", "application", "responsibilities"]) $(b).hidden = true;
   input.focus();
   let done = false;
   const finish = async (keep) => {
@@ -646,14 +633,6 @@ function editInPlace(value, placeholder, save) {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
   input.addEventListener("blur", () => finish(true));
 }
-
-// The assignment label: Thomas's override of what Switchboard or the harness reports.
-$("rename").addEventListener("click", () => {
-  const who = headerPerson;
-  const inherited = who.inherited_label ? `"${who.inherited_label}" (${who.inherited_label_source})` : "no label";
-  editInPlace(who.nickname, `Assignment label; empty restores ${inherited}`, (v) =>
-    api(`/ui/participants/${who.id}`, { method: "PATCH", body: JSON.stringify({ nickname: v }) }));
-});
 
 // Application and Responsibilities: what the agent works on, set by Thomas.
 $("application").addEventListener("click", () => {
@@ -717,7 +696,7 @@ $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); })
 function noteText(conv) {
   return conv?.kind === "channel"
     ? "Enter to send. @name wakes that agent where its harness allows; others see it at their next action."
-    : "Enter to send. The agent sees it at its next action, or now if Immediate is ticked.";
+    : "Enter to send. This wakes the agent if it can be woken; otherwise it sees the message at its next action.";
 }
 
 async function send() {
@@ -729,9 +708,8 @@ async function send() {
     if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      const delivery = $("immediate").checked ? "immediate" : "normal";
-      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, delivery }) });
-      if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent as normal: " + r.message.downgrade_reason; }
+      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
+      if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent, but not woken: " + r.message.downgrade_reason; }
     }
     input.value = ""; input.style.height = "auto";
     await refresh();

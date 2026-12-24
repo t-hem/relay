@@ -25,7 +25,7 @@ from .tasks import TasksMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
 from .wakes import WakesMixin
-from .identity import IdentityError, IdentityMixin, assignment_label, inherited_label, one_line
+from .identity import IdentityError, IdentityMixin, agent_name, one_line
 
 DELIVERY_MODES = ("normal", "immediate")
 # Names from before the two-mode design; old shims still send "passive".
@@ -231,11 +231,6 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 )
             self._move_general_settings(c)
             self._seed_roles(c)
-            # A manual assignment label becomes Responsibilities, verbatim, once. The label
-            # stays as it was (titles, lookups and mentions keep using it); Application waits
-            # for Thomas.
-            c.execute("UPDATE participants SET responsibilities = trim(nickname), responsibilities_source = 'label'"
-                      " WHERE responsibilities IS NULL AND nickname IS NOT NULL AND trim(nickname) != ''")
 
     # -- participants -------------------------------------------------------
 
@@ -246,48 +241,28 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
 
     @staticmethod
     def display_name(row: Any) -> str:
-        """"<username> - <assignment label>" when both exist, else whichever does, else
-        description, model and ID so same-folder agents stay distinct. The label is
-        Thomas's override, else a Switchboard title (his, the API's, the harness's).
-        Host and ID are shown next to every name by the UI, so this stays bare."""
-        label, _ = assignment_label(row)
-        try:
-            username = row["username"]
-        except (KeyError, IndexError):
-            username = None
-        if username and label:
-            return f"{username} - {label}"
-        if username or label:
-            return username or label
-        model = f" ({row['model']})" if row["model"] else ""
+        """What the web UI calls a participant: "<username> • <application>". An agent missing either
+        shows "Temp" or "Unassigned" in its place; nothing is stored for it."""
         if row["kind"] != "agent":
-            return row["description"] or row["id"]
-        return f"{row['description'] or row['harness'] or 'agent'}{model} {row['id']}"
+            return row["username"] or row["description"] or row["id"]
+        return f"{row['username'] or 'Temp'} • {row['application'] or 'Unassigned'}"
 
     def _describe(self, row: Any, now: float) -> dict[str, Any]:
-        name = self.display_name(row)
-        label, label_source = assignment_label(row)
-        inherited, inherited_source = inherited_label(row)
         if row["archived_at"] is not None:
             status = "archived"
         else:
             status = "online" if self._is_online(row, now) else "offline"
         return {
             "id": row["id"],
-            "display_name": name,
+            "display_name": self.display_name(row),
             "description": row["description"],
             "model": row["model"],
             "harness": row["harness"],
             "harness_profile": row["sb_agent"] or row["harness_profile"],
-            "nickname": row["nickname"],
             "username": row["username"],
             "application": row["application"] or None,
             "responsibilities": row["responsibilities"] or None,
             "responsibilities_source": row["responsibilities_source"] if row["responsibilities"] else None,
-            "assignment_label": label,
-            "assignment_label_source": label_source,
-            "inherited_label": inherited,
-            "inherited_label_source": inherited_source,
             "switchboard_session_id": row["sb_session_id"],
             "host": row["host"],
             "kind": row["kind"],
@@ -917,44 +892,21 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
     # -- settings -------------------------------------------------------------
 
     def _mention_targets(self, c: Any, body: str, sender: str) -> list[str]:
-        """Participants a post @mentions, by ID, nickname or Switchboard title.
-
-        Case-insensitive; at each @ the longest name wins, so "@Switchboard Codex" is
-        not read as "@Switchboard". A name several participants share mentions them all.
-        """
+        """Participants a post @mentions, by username or ID, in order. Case-insensitive, whole names only."""
         if "@" not in body:
             return []
-        names: dict[str, set[str]] = {}
-        usernames: dict[str, set[str]] = {}  # unique handles: one participant each
-        for r in c.execute("SELECT * FROM participants WHERE archived_at IS NULL"):
-            if r["username"]:
-                usernames[r["username"].lower()] = {r["id"]}
-            for n in (r["id"], r["nickname"], r["sb_title_user"], r["sb_title_external"], r["sb_title_harness"]):
-                if n and len(n.strip()) >= 2:
-                    names.setdefault(n.strip().lower(), set()).add(r["id"])
         low = body.lower()
-        found: list[tuple[int, int, bool, set[str]]] = []
-        for table, is_handle in ((usernames, True), (names, False)):
-            for name, pids in table.items():
-                needle = "@" + name
+        found: list[tuple[int, str]] = []
+        for r in c.execute("SELECT id, username FROM participants WHERE archived_at IS NULL"):
+            for name in filter(None, (r["id"], r["username"])):
+                needle = "@" + name.lower()
                 i = low.find(needle)
                 while i != -1:
                     end = i + len(needle)
-                    starts_word = i == 0 or not _WORD.match(low[i - 1])
-                    ends_word = end == len(low) or not _WORD.match(low[end])
-                    if starts_word and ends_word:
-                        found.append((i, end, is_handle, pids))
+                    if (i == 0 or not _WORD.match(low[i - 1])) and (end == len(low) or not _WORD.match(low[end])):
+                        found.append((i, r["id"]))
                     i = low.find(needle, i + 1)
-        # By position; at one @ a username wins outright, then the longest label.
-        found.sort(key=lambda f: (f[0], not f[2], f[0] - f[1]))
-        out: list[str] = []
-        taken_until = -1
-        for start, end, _, pids in found:
-            if start < taken_until:
-                continue
-            taken_until = end
-            out.extend(sorted(p for p in pids if p != sender and p not in out))
-        return out
+        return list(dict.fromkeys(pid for _, pid in sorted(found) if pid != sender))
 
     def _decorate(self, c: Any, msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Add each message's mentions and its sender's display name."""
@@ -964,7 +916,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         marks = ",".join("?" * len(ids))
         by_msg: dict[int, list[dict[str, Any]]] = {}
         for r in c.execute(
-            f"SELECT mn.*, mn.reason AS mention_reason, p.nickname, p.username, p.sb_title_user, p.sb_title_external, p.sb_title_harness, p.description,"
+            f"SELECT mn.*, mn.reason AS mention_reason, p.username, p.application, p.description,"
             f" p.model, p.kind, p.harness, p.id AS pid FROM mentions mn JOIN participants p ON p.id = mn.participant_id"
             f" WHERE mn.message_id IN ({marks}) ORDER BY mn.rowid",
             ids,
@@ -1126,12 +1078,12 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             )
 
     def _who(self, p: Any) -> str:
-        """How a notice names a participant: @username (or display name), plus the ID for agents."""
+        """How a notice names a participant: @username plus the ID, or just the ID without one."""
         if p is None:
             return "someone"
         if p["kind"] == "human":
             return f"{self.display_name(p)}, your operator"
-        name = f"@{p['username']}" if p["username"] else self.display_name(p)
+        name = agent_name(p)
         return name if p["id"] in name else f"{name} ({p['id']})"
 
     def inbox_notice(self, harness: str, session_id: str, turn: bool = False, start: bool = False,
@@ -1370,8 +1322,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
 
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])
-            who = "you" if m["sender_id"] == me else (
-                f"@{p['username']}" if p["username"] else self.display_name(p)) if p else m["sender_id"]
+            who = "you" if m["sender_id"] == me else agent_name(p) if p else m["sender_id"]
             head = [str(m["id"]), self._clock(m["created_at"]), who]
             if m["id"] in addressed:
                 head.append("mentions you")
@@ -1477,33 +1428,34 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             "SELECT DISTINCT application FROM participants WHERE application IS NOT NULL AND application != ''"
             " ORDER BY lower(application)")]
 
-    @_changes_presence
-    def set_nickname(self, participant_id: str, nickname: str | None) -> dict[str, Any]:
-        """Thomas's name for a participant. Empty or None clears it."""
-        nickname = (nickname or "").strip() or None
+    def set_model(self, harness: str, session_id: str, model: str) -> dict[str, Any]:
+        """The harness reports the model a session uses now."""
         with self.tx() as c:
-            if c.execute("UPDATE participants SET nickname = ? WHERE id = ?", (nickname, participant_id)).rowcount == 0:
-                raise NotFound(f"no participant {participant_id!r}")
-        return self.get_participant(participant_id)
+            changed = bool(model) and c.execute(
+                "UPDATE participants SET model = ? WHERE model != ? AND id ="
+                " (SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?)",
+                (model, model, harness, session_id)).rowcount > 0
+        if changed:
+            self._emit("participants", {})
+        return {"changed": changed}
 
     def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
-        """One host's Switchboard sessions: titles and Codex threads, then the teammate launches
+        """One host's Switchboard sessions: profiles and Codex threads, then the teammate launches
         and stops that host should carry out (keeping sessions alive is Switchboard's own job)."""
         changed = self.apply_switchboard_sessions(host, sessions)
         return {"changed": changed, **self.team_requests(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
-        """Copy Switchboard session titles onto the participants they belong to.
+        """Record which Switchboard session, profile and folder each participant runs in.
 
         A Switchboard session reports the PID it launched. That is the harness PID a
         bound shim knows, or (when the harness sits behind wrappers, like Vibe under
         Switchboard's delivery adapter) one of the processes above the session-start
         hook; the nearest one wins. Only online participants are matched, since PIDs
-        get reused. Titles are kept on the participant, so an agent keeps its name
-        after it goes offline. Returns how many participants changed.
+        get reused. What was recorded stays after it goes offline. Returns how many participants changed.
         """
         by_pid = {s["pid"]: s for s in sessions if s.get("pid") and s.get("status", "running") == "running"}
-        # First follow conversation switches, so a resumed conversation gets its title in this pass.
+        # First follow conversation switches, so a resumed conversation is matched in this pass.
         switched = self._follow_switchboard_conversations(host, by_pid.values())
         changed = 0
         now = _now()
@@ -1527,21 +1479,15 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                         matches[r["id"]] = (rank, r, sb)
                         break
             for _, r, sb in matches.values():
-                titles = sb.get("titles") or {}
                 new = (
                     sb.get("id"),
                     sb.get("agent"),
                     sb.get("cwd") or r["sb_cwd"],
-                    titles.get("user") or sb.get("customTitle"),
-                    titles.get("external"),
-                    titles.get("harness") or sb.get("title"),
                 )
-                old = (r["sb_session_id"], r["sb_agent"], r["sb_cwd"], r["sb_title_user"], r["sb_title_external"],
-                       r["sb_title_harness"])
+                old = (r["sb_session_id"], r["sb_agent"], r["sb_cwd"])
                 if new != old:
                     c.execute(
-                        "UPDATE participants SET sb_session_id = ?, sb_agent = ?, sb_cwd = ?, sb_title_user = ?,"
-                        " sb_title_external = ?, sb_title_harness = ? WHERE id = ?",
+                        "UPDATE participants SET sb_session_id = ?, sb_agent = ?, sb_cwd = ? WHERE id = ?",
                         (*new, r["id"]),
                     )
                     changed += 1

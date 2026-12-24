@@ -105,7 +105,7 @@ class TeamsMixin:
         return {
             "member_id": m["member_id"], "lead_id": m["lead_id"],
             "username": p["username"] if p is not None else None,
-            "name": self.display_name(p) if p is not None else m["member_id"],
+            "name": (p["username"] or p["id"]) if p is not None else m["member_id"],
             "availability": self._availability(c, m, now),
             "application": (p["application"] if p is not None else None) or m["application"] or None,
             "responsibilities": (p["responsibilities"] if p is not None else None) or m["responsibilities"] or None,

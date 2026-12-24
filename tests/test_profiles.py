@@ -10,25 +10,6 @@ def agent(store, n):
     return pid
 
 
-def test_a_manual_label_moves_to_responsibilities_once_verbatim(tmp_path):
-    path = tmp_path / "relay.db"
-    store = Store(Database(path))
-    a, b = agent(store, 1), agent(store, 2)
-    store.set_nickname(a, "Nuzlocke Claude")
-    store.db.conn.close()
-
-    store = Store(Database(path))  # restart: migration runs
-    p = store.get_participant(a)
-    assert (p["responsibilities"], p["responsibilities_source"], p["application"]) == ("Nuzlocke Claude", "label", None)
-    assert p["assignment_label"] == "Nuzlocke Claude"  # the label itself is untouched
-    assert store.get_participant(b)["responsibilities"] is None
-
-    store.set_profile(a, responsibilities="")  # Thomas clears it: a restart doesn't bring it back
-    store.db.conn.close()
-    store = Store(Database(path))
-    assert store.get_participant(a)["responsibilities"] is None
-
-
 def test_thomas_sets_application_and_responsibilities():
     store = Store(Database(":memory:"))
     a = agent(store, 1)

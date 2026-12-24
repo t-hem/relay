@@ -171,7 +171,8 @@ def test_who_is_online_and_profile(store):
     store.update_profile(ca, description="Investigate TTS failures", model="GLM 5.3")
     online = {p["id"]: p for p in store.list_participants(online_only=True)}
     assert set(online) == {a, b}  # Thomas is offline until the web UI exists
-    assert online[a]["display_name"] == f"Investigate TTS failures (GLM 5.3) {a}"
+    assert online[a]["display_name"] == "Temp • Unassigned"
+    assert (online[a]["description"], online[a]["model"]) == ("Investigate TTS failures", "GLM 5.3")
 
 
 def test_app_registration_is_stable(store):
@@ -254,35 +255,24 @@ def test_operator_sees_all_conversations(store):
     assert [m["body"] for m in store.messages_in(dm["id"])] == ["between agents"]
 
 
-def test_display_name_priority(store):
-    s = shim(store, [100])
-    r = store.session_start("claude-code", HOST, "s1", "startup", [900, 100], cwd="/x/relay", model="opus")
-    pid = r["participant_id"]
-    name = lambda: store.get_participant(pid)["display_name"]
-    assert name() == f"relay (opus) {pid}"
-
-    sb = {"id": "sb1", "agent": "claude 2", "pid": 100, "status": "running",
-          "titles": {"user": None, "harness": "Fix the parser", "external": None}}
+def test_switchboard_sessions_record_the_profile(store):
+    shim(store, [100])
+    pid = start(store, "s1", [900, 100])["participant_id"]
+    sb = {"id": "sb1", "agent": "claude 2", "pid": 100, "status": "running", "titles": {"user": "Parser Claude"}}
     assert store.apply_switchboard_sessions(HOST, [sb]) == 1
-    assert name() == "Fix the parser"
-    sb["titles"]["external"] = "Task 42"
-    store.apply_switchboard_sessions(HOST, [sb])
-    assert name() == "Task 42"
-    sb["titles"]["user"] = "Parser Claude"
-    store.apply_switchboard_sessions(HOST, [sb])
-    assert name() == "Parser Claude"
     p = store.get_participant(pid)
     assert p["switchboard_session_id"] == "sb1" and p["harness_profile"] == "claude 2"
+    assert "Parser" not in str(p)  # titles name nobody
     assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # nothing changed
 
-    store.set_nickname(pid, "Parsy")
-    assert name() == "Parsy"
-    store.set_nickname(pid, "  ")
-    assert name() == "Parser Claude"
 
-    # Titles survive the session going offline.
-    store.session_end("claude-code", "s1", had_activity=True)
-    assert name() == "Parser Claude"
+def test_a_model_switch_is_recorded(store):
+    shim(store, [100])
+    pid = start(store, "s1", [900, 100])["participant_id"]
+    assert store.set_model("claude-code", "s1", "claude-opus-5-6") == {"changed": True}
+    assert store.set_model("claude-code", "s1", "claude-opus-5-6") == {"changed": False}
+    assert store.set_model("claude-code", "s1", "") == {"changed": False}
+    assert store.get_participant(pid)["model"] == "claude-opus-5-6"
 
 
 def test_switchboard_only_matches_same_host_and_pid(store):
@@ -292,7 +282,7 @@ def test_switchboard_only_matches_same_host_and_pid(store):
     assert store.apply_switchboard_sessions(HOST, [other_pid]) == 0
     same_pid_elsewhere = {"id": "y", "pid": 100, "status": "running", "titles": {"user": "Nope"}}
     assert store.apply_switchboard_sessions("other-host", [same_pid_elsewhere]) == 0
-    assert "Nope" not in store.get_participant(pid)["display_name"]
+    assert store.get_participant(pid)["switchboard_session_id"] is None
 
 
 def test_migration_adds_columns_to_existing_database(tmp_path):
@@ -308,7 +298,7 @@ def test_migration_adds_columns_to_existing_database(tmp_path):
     )
     old.close()
     store = Store(Database(path))
-    assert store.get_participant("thomas")["nickname"] is None
+    assert store.get_participant("thomas")["username"] is None
 
 
 def test_concurrent_use_from_threads(tmp_path):
@@ -331,7 +321,7 @@ def test_concurrent_use_from_threads(tmp_path):
         try:
             for i in range(100):
                 store.send_dm(ca, b, f"m{i}")
-                store.apply_switchboard_sessions(HOST, [{"id": "x", "pid": 100, "titles": {"user": f"t{i}"}}])
+                store.apply_switchboard_sessions(HOST, [{"id": f"x{i}", "pid": 100}])
         except Exception as e:
             errors.append(e)
 
@@ -459,19 +449,19 @@ def test_vibe_presence_comes_from_the_session_not_its_shims(store):
     assert store.session_heartbeat("vibe", "nope") == {"current": False}
 
 
-def test_switchboard_title_found_through_the_hook_chain(store):
+def test_switchboard_session_found_through_the_hook_chain(store):
     # Switchboard launched `vibe` (4103) -> its delivery adapter (4196) -> vibe-app-server (4214) -> sh (6094) -> hook.
     pid = start(store, "v1", [6094, 4214, 4196, 4103, 2514], harness="vibe")["participant_id"]
     sb = {"id": "zf", "agent": "vibe", "pid": 4103, "status": "running",
           "titles": {"user": "Relay Vibe", "harness": "Slack test", "external": None}}
     outer = {"id": "outer", "agent": "claude", "pid": 2514, "status": "running", "titles": {"user": "Outer"}}
     assert store.apply_switchboard_sessions(HOST, [outer, sb]) == 1
-    assert store.get_participant(pid)["display_name"] == "Relay Vibe"  # the nearest session wins
+    assert store.get_participant(pid)["switchboard_session_id"] == "zf"  # the nearest session wins
 
     store.session_end("vibe", "v1", had_activity=True)
-    sb["titles"]["user"] = "Renamed"
+    sb["agent"] = "renamed"
     assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # offline: PIDs may be reused
-    assert store.get_participant(pid)["display_name"] == "Relay Vibe"
+    assert store.get_participant(pid)["harness_profile"] == "vibe"
 
 
 def test_codex_resume_seen_by_switchboard_binds_before_any_hook(store):
@@ -575,15 +565,15 @@ def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
         store.set_wake_limit("wakes_per_pair", 0)
 
 
-def test_mentions_resolve_ids_nicknames_and_longest_titles(store):
+def test_mentions_resolve_ids_and_usernames(store):
     ca, a, cb, b = two_agents(store)
     shim(store, [300])
     c = start(store, "sc", [903, 300])["participant_id"]
-    store.set_nickname(b, "Switchboard")
-    store.set_nickname(c, "Switchboard Codex")
+    store.set_username(b, "Switchboard")
+    store.set_username(c, "Switchboard-Codex")
     post = lambda body: [m["participant_id"] for m in store.post_to_channel(ca, "#general", body)["message"]["mentions"]]
-    assert post("@switchboard codex look at this") == [c]
-    assert post("@Switchboard, and @switchboard codex.") == [b, c]
+    assert post("@switchboard-codex look at this") == [c]
+    assert post("@Switchboard, and @switchboard-codex.") == [b, c]
     assert post(f"ping @{b} and @{a}") == [b]  # never yourself
     assert post("mail me at me@switchboard.dev") == []  # not at the start of a word
     assert post("@switchboarders") == []  # whole names only
@@ -592,7 +582,7 @@ def test_mentions_resolve_ids_nicknames_and_longest_titles(store):
 
 def test_mention_reaches_the_agent_and_is_read_once(store):
     ca, a, cb, b = two_agents(store)
-    store.set_nickname(b, "relay-dev")
+    store.set_username(b, "relay-dev")
     store.wake_check("claude-code", "sb")
     store.post_to_channel(ca, "#general", "unmentioned chatter")
     sent = store.post_to_channel(ca, "#general", "@relay-dev is this yours?")["message"]

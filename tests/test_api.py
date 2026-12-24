@@ -84,7 +84,7 @@ def test_wait_long_polls_until_a_wake():
         assert http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "nope"}).json()["current"] is False
 
 
-def test_another_machine_pushes_its_switchboard_titles():
+def test_another_machine_pushes_its_switchboard_sessions():
     store = Store(Database(":memory:"))
     app = create_app(store, switchboard_url=None)
     with TestClient(app) as http:
@@ -96,13 +96,14 @@ def test_another_machine_pushes_its_switchboard_titles():
                    "titles": {"user": "Debt-Management Claude"}, "env": {"SECRET": "x"}}
         assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0, "launches": [], "stops": []}
         assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1, "launches": [], "stops": []}
-        assert store.get_participant(pid)["display_name"] == "Debt-Management Claude"
+        p = store.get_participant(pid)
+        assert (p["switchboard_session_id"], p["harness_profile"], p["display_name"]) == ("sb1", "claude", "Temp • Unassigned")
 
 
-def test_slim_keeps_only_what_titles_need():
+def test_slim_keeps_only_what_relay_reads():
     from relay.switchboard import slim
 
     [s] = slim([{"id": "a", "pid": 1, "env": {"K": "v"}, "titles": {"user": "T", "x": 1},
                  "conversation": {"id": "c", "harness": "codex", "path": "/p"}}])
-    assert "env" not in s and s["titles"] == {"user": "T", "external": None, "harness": None}
+    assert "env" not in s and "titles" not in s
     assert s["conversation"] == {"harness": "codex", "id": "c", "profile": None}
