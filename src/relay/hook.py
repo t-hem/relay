@@ -1,12 +1,17 @@
 """Harness hook: reports session start and end to Relay, and shows new messages.
 
+A fallback for sessions relay-bridge can't fully serve. In a session with a Harness Bridge
+binding (HARNESS_BRIDGE_SOCKET set) relay-bridge reports the session and delivers wakes, so
+this hook stands down: entirely where the adapter can show Relay's unread notice itself
+(BRIDGE_NOTICE_HARNESSES), and otherwise only prints the notice. Without a binding (a
+terminal outside Switchboard, an eval run) it does the whole job, except waking the agent.
+
 Reads the harness's hook JSON on stdin and always exits 0, so a missing or
 broken Relay never disturbs the harness. On session start and at pauses
 (a prompt submitted, a tool finished) it prints a one-line notice of new unread
 Relay messages in the harness's context format, and nothing otherwise.
 
-    relay-hook --harness claude-code [--delivery immediate]
-    relay-hook --harness claude-code --listen   # immediate delivery (Claude Code asyncRewake)
+    relay-hook --harness codex
 
 Runs after every tool call, so it sticks to the standard library on that path.
 """
@@ -22,6 +27,9 @@ import time
 import urllib.request
 
 from . import config
+
+# Harnesses whose Bridge adapter injects context, so relay-bridge shows the unread notice.
+BRIDGE_NOTICE_HARNESSES = ("claude-code", "pi")
 
 START_EVENTS = ("SessionStart", "session_start")
 END_EVENTS = ("SessionEnd", "session_end")
@@ -45,11 +53,25 @@ def post(path: str, body: dict, timeout: float) -> dict:
         return json.loads(r.read() or b"{}")
 
 
+def bridged() -> bool:
+    """relay-bridge serves this session: it has a Harness Bridge binding."""
+    return bool(os.environ.get("HARNESS_BRIDGE_SOCKET"))
+
+
 def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
     """Tell Relay about the event; return context to show the agent, if any."""
     event = payload.get("hook_event_name", "")
     session_id = payload.get("session_id")
     if not session_id:
+        return None
+    if bridged():
+        # relay-bridge reports the session, its turns and presence, and delivers wakes.
+        if harness in BRIDGE_NOTICE_HARNESSES:
+            return None
+        if event in START_EVENTS:
+            return inbox(harness, session_id, start=True)
+        if event in PAUSE_EVENTS:
+            return inbox(harness, session_id, turn=event in TURN_EVENTS and not payload.get("agent_id"))
         return None
     if event in START_EVENTS:
         from . import procs  # psutil: only needed here
@@ -84,8 +106,6 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
         procs.debug_log("hook", response=post("/v1/sessions/start", body, timeout=3))
         if harness in KEEPALIVE_HARNESSES:
             start_keepalive(harness, session_id)
-        if harness in SWITCHBOARD_WAKE_HARNESSES and os.environ.get("SWITCHBOARD_DELIVERY_TOKEN"):
-            start_switchboard_listener(harness, session_id)
         return inbox(harness, session_id, start=True)
     if event in END_EVENTS:
         from . import procs
@@ -113,16 +133,13 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
 # Harnesses whose MCP servers run only during a tool call, so nothing else shows
 # that the conversation is open (Relay's HOOK_PRESENCE_HARNESSES).
 KEEPALIVE_HARNESSES = {"vibe": ("vibe",)}  # harness -> process name prefixes
-# Harnesses only Switchboard can start a turn in: inside a Switchboard terminal with
-# follow-up delivery, a detached listener hands Relay's wakes to the local Switchboard.
-SWITCHBOARD_WAKE_HARNESSES = {"vibe": ("vibe",), "codex": ("codex",)}
 
 
 def harness_process(harness: str) -> int | None:
     """The harness process this hook runs under, found by name."""
     import psutil
 
-    prefixes = KEEPALIVE_HARNESSES.get(harness) or SWITCHBOARD_WAKE_HARNESSES.get(harness, ())
+    prefixes = KEEPALIVE_HARNESSES.get(harness, ())
     try:
         proc = psutil.Process(os.getpid()).parent()
         for _ in range(6):
@@ -151,40 +168,6 @@ def start_keepalive(harness: str, session_id: str) -> None:
     )
 
 
-def start_switchboard_listener(harness: str, session_id: str) -> None:
-    """Leave a detached listener that wakes this conversation through Switchboard."""
-    from . import procs
-
-    pid = harness_process(harness)
-    procs.debug_log("hook", switchboard_listener_for=pid, session_id=session_id,
-                    switchboard_session=os.environ.get("SWITCHBOARD_SESSION_ID"))
-    if pid is None:
-        return
-    subprocess.Popen(
-        [sys.executable, "-m", "relay.hook", "--harness", harness, "--listen-switchboard", session_id,
-         "--watch-pid", str(pid)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True,  # the inherited environment carries the Switchboard session and token
-    )
-
-
-def deliver_to_switchboard(wake: str) -> dict:
-    """Queue Relay's prompt as a follow-up turn in this Switchboard terminal."""
-    import uuid
-
-    origin = os.environ["SWITCHBOARD_DELIVERY_ORIGIN"].rstrip("/")
-    session = os.environ["SWITCHBOARD_SESSION_ID"]
-    req = urllib.request.Request(
-        f"{origin}/sessions/{session}/deliveries",
-        data=json.dumps({"content": wake, "mode": "immediate", "idempotencyKey": f"relay-{uuid.uuid4()}"}).encode(),
-        headers={"content-type": "application/json",
-                 "authorization": "Bearer " + os.environ["SWITCHBOARD_DELIVERY_TOKEN"]},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=5) as r:
-        return json.loads(r.read() or b"{}")
-
-
 def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
     """Heartbeat until the harness process exits or Relay says the session is over."""
     interval = config.PRESENCE_TIMEOUT / 3
@@ -203,119 +186,6 @@ def keepalive(harness: str, session_id: str, watch_pid: int) -> None:
         except Exception:
             pass  # Relay restarting or unreachable: keep trying
         time.sleep(interval)
-
-
-def claude_print_mode() -> bool:
-    """Whether the Claude Code running this hook is a one-shot `claude -p` / `--print` run."""
-    import psutil
-
-    try:
-        pid = int(os.environ.get("CLAUDE_PID") or 0) or os.getppid()
-        args = psutil.Process(pid).cmdline()
-    except (ValueError, psutil.Error):
-        return False
-    return any(a in ("-p", "--print") for a in args[1:])
-
-
-def listen(harness: str, payload: dict) -> int:
-    """Immediate-delivery listener, run as a Claude Code `asyncRewake` hook on SessionStart
-    and Stop. Long-polls Relay and, when an immediate DM or mention arrives, exits 2 with
-    the Relay prompt on stderr, which wakes the conversation with it (or queues it behind
-    the current turn). The next Stop starts a new listener. One per conversation: a
-    second one exits at once.
-    """
-    session_id = payload.get("session_id")
-    if not session_id or payload.get("agent_id"):  # subagents share the parent's conversation
-        return 0
-    if claude_print_mode():  # `claude -p` waits for async hooks, so a listener would hold it open forever
-        return 0
-    if payload.get("hook_event_name") == "Stop":
-        turn_end(harness, session_id)  # before listening, so what waited during the turn comes now
-
-    def wake(text: str) -> bool:
-        print(text, file=sys.stderr)
-        return True  # stop: exiting is what wakes Claude Code
-
-    # Watch Claude Code itself: the hook runs under a shell that outlives it when it dies.
-    claude = int(os.environ.get("CLAUDE_PID") or 0)
-    parent = os.getppid()
-    alive = (lambda: _pid_alive(claude)) if claude else (lambda: os.getppid() == parent)
-    return 2 if _locked_listen(harness, session_id, wake, alive) else 0
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-
-
-def listen_switchboard(harness: str, session_id: str, watch_pid: int) -> None:
-    """Detached listener for a harness in a Switchboard terminal: each wake becomes a
-    Switchboard follow-up delivery, and listening goes on until the harness exits or
-    Relay ends the conversation."""
-
-    def wake(text: str) -> bool:
-        from . import procs
-
-        try:
-            receipt = deliver_to_switchboard(text)
-            procs.debug_log("hook", session_id=session_id, switchboard_delivery=receipt.get("state"),
-                            reason=receipt.get("reason"))
-        except Exception as e:  # the message is still unread in Relay; the notice covers it
-            procs.debug_log("hook", session_id=session_id, switchboard_delivery_error=str(e))
-        return False
-
-    _locked_listen(harness, session_id, wake, lambda: _pid_alive(watch_pid))
-
-
-def _locked_listen(harness: str, session_id: str, wake, alive) -> bool:
-    """Run one listener per conversation (a lock file); True if it ended by waking."""
-    import fcntl
-    from pathlib import Path
-
-    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "relay"
-    state.mkdir(parents=True, exist_ok=True)
-    lock_path = state / f"listen-{harness}-{session_id}.lock"
-    lock = open(lock_path, "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    try:
-        return _listen(harness, session_id, wake, alive)
-    finally:
-        # Relay hands each wake out once, so a rare second listener racing this unlink is harmless.
-        lock_path.unlink(missing_ok=True)
-
-
-def _listen(harness: str, session_id: str, wake, alive) -> bool:
-    started = time.monotonic()
-    seen_current = False
-    while alive():
-        try:
-            result = post("/v1/sessions/wait", {"harness": harness, "session_id": session_id, "timeout": 25}, 35)
-        except Exception:
-            time.sleep(5)  # Relay restarting or unreachable
-            continue
-        if result.get("wake"):
-            if os.environ.get("RELAY_DEBUG"):
-                from . import procs
-
-                procs.debug_log("hook", session_id=session_id, wake=result.get("count"))
-            if wake(result["wake"]):
-                return True
-            seen_current = True
-        elif result.get("current"):
-            seen_current = True
-        elif seen_current or time.monotonic() - started > 20:
-            return False  # the session ended (the start hook runs beside this one, so allow it time)
-        else:
-            time.sleep(1)
-    return False
 
 
 def loaded_tools_revision(harness: str) -> int:
@@ -413,28 +283,22 @@ def main() -> None:
     parser.add_argument("--harness", required=True)
     parser.add_argument("--delivery", action="append", default=[],
                         help="an extra delivery mode this plugin supports, e.g. immediate (repeatable)")
-    parser.add_argument("--listen", action="store_true", help="wait for immediate messages (asyncRewake hook)")
-    parser.add_argument("--keepalive", metavar="SESSION_ID", help=argparse.SUPPRESS)
+    # Retired listeners: sessions that loaded Relay's old hooks still run these until they restart.
+    # Exit 0 quietly; an asyncRewake hook that exits 2 (argparse's error code) wakes its agent.
+    parser.add_argument("--listen", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--listen-switchboard", metavar="SESSION_ID", help=argparse.SUPPRESS)
+    parser.add_argument("--keepalive", metavar="SESSION_ID", help=argparse.SUPPRESS)
     parser.add_argument("--watch-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     from .config import in_switchboard_task
 
     if in_switchboard_task():  # tasks are not participants: no identity, notices or listeners
         sys.exit(0)
+    if args.listen or args.listen_switchboard:
+        sys.exit(0)
     if args.keepalive:
         keepalive(args.harness, args.keepalive, args.watch_pid)
         return
-    if args.listen_switchboard:
-        listen_switchboard(args.harness, args.listen_switchboard, args.watch_pid)
-        return
-    if args.listen:
-        try:
-            code = listen(args.harness, json.load(sys.stdin))
-        except Exception as e:
-            print(f"relay-hook: {e}", file=sys.stderr)
-            code = 0
-        sys.exit(code)
     try:
         payload = json.load(sys.stdin)
         context = report(args.harness, payload, args.delivery)

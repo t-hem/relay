@@ -183,7 +183,7 @@ def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: s
         return run_codex(server, model, cwd, prompt, timeout)
     if HARNESS == "vibe":
         return run_vibe(server, model, cwd, prompt, timeout)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
     env["RELAY_URL"] = server.url
     cmd = [
         "claude", "-p", prompt, "--model", model, "--session-id", session_id,
@@ -222,7 +222,8 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
            "--tools", "read,grep,find,ls,edit,write,relay_*", prompt]
     run = Run()
     try:
-        out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         out = e
         run.error = "timeout"

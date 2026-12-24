@@ -1,7 +1,11 @@
 // Relay extension for Pi: joins each Pi session to Relay with a stable identity,
 // adds Relay's tools as native Pi tools, and mentions new unread messages at the
-// agent's next prompt or tool result. Immediate DMs and @mentions wake the agent
-// with a Relay prompt (a follow-up turn), held while Thomas is typing.
+// agent's next prompt or tool result.
+//
+// In a session with a Harness Bridge binding (HARNESS_BRIDGE_SOCKET), relay-bridge reports
+// the session, shows the unread notice and delivers wakes, so this file only registers and
+// serves the tools. Without one (a terminal outside Switchboard, an eval run) it reports
+// the session and shows the notice itself; nothing wakes the agent there.
 //
 // Pi runs extensions in its own process and knows the session ID, so this file
 // does the work of both the MCP shim and the lifecycle hook the other harnesses
@@ -28,6 +32,8 @@ const catalog: { instructions: string; tools: Record<string, { label: string; de
 const renderRefs = (text: string) => text.replace(/\{tool:([a-z_]+)\}/g, "relay_$1");
 
 const HARNESS = "pi";
+/** relay-bridge serves this session (it has a Harness Bridge binding). */
+const BRIDGED = !!process.env.HARNESS_BRIDGE_SOCKET;
 /** RELAY_URL, else the machine's ~/.config/relay/url, else this machine (as relay-hook does). */
 function relayUrl(): string {
   let url = (process.env.RELAY_URL || "").trim();
@@ -41,7 +47,6 @@ function relayUrl(): string {
 }
 const URL_BASE = relayUrl();
 const HEARTBEAT_MS = 15_000;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEBUG = true; // like the other plugins while harnesses are being validated
 
 function debugLog(fields: Record<string, unknown>): void {
@@ -120,46 +125,6 @@ export default function (pi: ExtensionAPI) {
   let sessionFile: string | undefined;
   let refreshIdentity = false; // set at session start (incl. resume, new, fork): next notice repeats identity
   let timer: ReturnType<typeof setInterval> | undefined;
-  let generation = 0; // bumped when a session starts or ends, which stops its listener
-  let prompts = 0; // dialogs open in Pi's UI
-
-  pi.on("ui_prompt_start", () => { prompts++; });
-  pi.on("ui_prompt_end", () => { prompts = Math.max(0, prompts - 1); });
-
-  /** Whether Thomas is in the middle of something in Pi: a draft, a dialog or queued input. */
-  function operatorBusy(ctx: any): boolean {
-    try {
-      return prompts > 0 || !!ctx.ui?.getEditorText?.() || !!ctx.hasPendingMessages?.();
-    } catch { return false; }
-  }
-
-  /** Immediate delivery: long-poll Relay and wake the agent with each Relay prompt. */
-  async function listen(gen: number, ctx: any, id: string): Promise<void> {
-    const started = Date.now();
-    let seenCurrent = false;
-    while (gen === generation) {
-      let result: any;
-      try {
-        result = await request("POST", "/v1/sessions/wait", { harness: HARNESS, session_id: id, timeout: 25 }, undefined, 35_000);
-      } catch {
-        await sleep(5_000); // Relay restarting or unreachable
-        continue;
-      }
-      if (result.wake) {
-        while (gen === generation && operatorBusy(ctx)) await sleep(1_000);
-        if (gen !== generation) return; // the message stays unread and shows in the next notice
-        pi.sendMessage({ customType: "relay", content: result.wake, display: true, details: {} },
-          { triggerTurn: true, deliverAs: "followUp" });
-        debugLog({ event: "wake", session_id: id, count: result.count });
-      } else if (result.current) {
-        seenCurrent = true;
-      } else if (seenCurrent || Date.now() - started > 20_000) {
-        return; // the session ended
-      } else {
-        await sleep(1_000);
-      }
-    }
-  }
 
   async function register(): Promise<string> {
     const data = await request("POST", "/v1/shims", {
@@ -188,7 +153,7 @@ export default function (pi: ExtensionAPI) {
 
   /** turn: a prompt was submitted (when an unnamed agent is asked to choose a username). */
   async function notice(turn = false): Promise<string | undefined> {
-    if (!sessionId) return undefined;
+    if (!sessionId || BRIDGED) return undefined;
     const start = refreshIdentity; // the first notice after a session start repeats the identity line
     try {
       const data = await request("POST", "/v1/sessions/inbox",
@@ -200,13 +165,15 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (event: any, ctx: any) => {
-    const gen = ++generation;
     sessionId = ctx.sessionManager.getSessionId();
     sessionFile = ctx.sessionManager.getSessionFile() ?? undefined;
     refreshIdentity = true;
     if (!sessionId) return;
     try {
       await register();
+      if (BRIDGED) { // relay-bridge reports the session
+        debugLog({ event: "session_start", session_id: sessionId, bridged: true, participant_id: participantId });
+      } else {
       const profileDir = process.env.PI_CODING_AGENT_DIR?.replace(/\/$/, "");
       const result = await request("POST", "/v1/sessions/start", {
         harness: HARNESS,
@@ -222,19 +189,24 @@ export default function (pi: ExtensionAPI) {
       });
       participantId = result.participant_id ?? participantId;
       debugLog({ event: "session_start", session_id: sessionId, reason: event?.reason, ancestors: ancestors(), response: result });
+      }
     } catch (e: any) {
       debugLog({ event: "session_start_failed", error: String(e?.message ?? e) });
     }
+    if (timer) clearInterval(timer);
     timer = setInterval(() => { call("POST", "/v1/heartbeat").catch(() => {}); }, HEARTBEAT_MS);
     timer.unref?.();
-    void listen(gen, ctx, sessionId);
   });
 
   pi.on("session_shutdown", async (event: any) => {
-    generation++;
     if (timer) clearInterval(timer);
     timer = undefined;
     if (!sessionId) return;
+    if (BRIDGED) {
+      if (token) await request("DELETE", "/v1/shims/me", undefined, token, 3000).catch(() => {});
+      token = undefined;
+      return; // relay-bridge reports the end
+    }
     // Pi writes a session file once something is said; none means nothing happened.
     let hadActivity: boolean | null = null;
     if (sessionFile) {
@@ -257,9 +229,9 @@ export default function (pi: ExtensionAPI) {
     if (text) return { message: { customType: "relay", content: text, display: true } };
   });
 
-  // The turn ended: Relay sends what waited during it (immediate messages wait while a turn runs).
+  // The turn ended (Relay holds wakes while a turn runs; it also marks the agent idle).
   pi.on("agent_end", async () => {
-    if (!sessionId) return;
+    if (!sessionId || BRIDGED) return;
     await request("POST", "/v1/sessions/turn", { harness: HARNESS, session_id: sessionId, state: "end" }, undefined, 1500)
       .catch(() => {});
   });

@@ -68,64 +68,6 @@ def test_keepalive_stops_when_relay_says_the_session_ended(monkeypatch):
     hook.keepalive("vibe", "v1", os.getpid())
 
 
-def test_listener_wakes_once_and_cleans_up(monkeypatch, tmp_path, capsys):
-    from relay import hook
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    replies = iter([{"current": True, "wake": None}, {"current": True, "wake": "Relay: wake up", "count": 1}])
-    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(replies))
-    assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "Stop"}) == 2
-    assert capsys.readouterr().err.strip() == "Relay: wake up"
-    assert not list((tmp_path / "relay").glob("listen-*"))  # lock removed
-
-
-def test_listener_skips_subagents_and_stops_when_the_session_ends(monkeypatch, tmp_path):
-    from relay import hook
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setattr(hook, "post", lambda path, body, timeout: {"current": False, "wake": None})
-    assert hook.listen("claude-code", {"session_id": "s1", "agent_id": "sub"}) == 0
-    calls = iter([{"current": True, "wake": None}, {"current": False, "wake": None}])
-    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(calls))
-    assert hook.listen("claude-code", {"session_id": "s1"}) == 0
-
-
-def test_switchboard_listener_delivers_each_wake_and_keeps_listening(monkeypatch, tmp_path):
-    import os
-
-    from relay import hook
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    replies = iter([
-        {"current": True, "wake": "Relay: one", "count": 1},
-        {"current": True, "wake": None},
-        {"current": True, "wake": "Relay: two", "count": 1},
-        {"current": False, "wake": None},
-    ])
-    monkeypatch.setattr(hook, "post", lambda path, body, timeout: next(replies))
-    sent = []
-    monkeypatch.setattr(hook, "deliver_to_switchboard", lambda text: sent.append(text) or {"state": "queued"})
-    hook.listen_switchboard("codex", "thread-1", os.getpid())
-    assert sent == ["Relay: one", "Relay: two"]
-
-
-def test_switchboard_listener_starts_only_in_a_switchboard_terminal(monkeypatch):
-    from relay import hook
-
-    started = []
-    monkeypatch.setattr(hook, "post", lambda path, body, timeout: {})
-    monkeypatch.setattr(hook, "start_switchboard_listener", lambda h, s: started.append((h, s)))
-    monkeypatch.setattr("relay.procs.ancestors", lambda harness: [1])
-    payload = {"hook_event_name": "SessionStart", "session_id": "t1"}
-    monkeypatch.delenv("SWITCHBOARD_DELIVERY_TOKEN", raising=False)
-    hook.report("codex", payload, [])
-    assert started == []
-    monkeypatch.setenv("SWITCHBOARD_DELIVERY_TOKEN", "tok")
-    hook.report("codex", payload, [])
-    hook.report("claude-code", payload, [])
-    assert started == [("codex", "t1")]
-
-
 def test_service_url_from_env_then_machine_file(monkeypatch, tmp_path):
     from relay import config
 
@@ -137,39 +79,6 @@ def test_service_url_from_env_then_machine_file(monkeypatch, tmp_path):
     assert config.service_url() == "https://relay.example.ts.net:8446"
     monkeypatch.setenv("RELAY_URL", "http://other:1")
     assert config.service_url() == "http://other:1"
-
-
-def test_listener_stays_out_of_claude_print_runs(monkeypatch, tmp_path):
-    import subprocess
-    import sys
-
-    from relay import hook
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setattr(hook, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("polled Relay")))
-    fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "-p", "hi"])
-    try:
-        monkeypatch.setenv("CLAUDE_PID", str(fake.pid))
-        assert hook.claude_print_mode()
-        assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "SessionStart"}) == 0
-    finally:
-        fake.kill()
-    monkeypatch.setenv("CLAUDE_PID", str(__import__("os").getpid()))
-    assert not hook.claude_print_mode()
-
-
-def test_listener_stops_when_claude_dies_even_if_its_shell_lives(monkeypatch, tmp_path):
-    import subprocess
-    import sys
-
-    from relay import hook
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    fake = subprocess.Popen([sys.executable, "-c", "pass"])
-    fake.wait()
-    monkeypatch.setenv("CLAUDE_PID", str(fake.pid))  # already gone
-    monkeypatch.setattr(hook, "post", lambda *a, **k: {"current": True, "wake": None})
-    assert hook.listen("claude-code", {"session_id": "s1", "hook_event_name": "Stop"}) == 0
 
 
 def test_switchboard_tasks_are_ignored(monkeypatch, capsys):
@@ -218,3 +127,32 @@ def test_vibe_reports_the_tools_of_the_plugin_snapshot_it_loaded(monkeypatch, tm
     assert hook.loaded_tools_revision("claude-code") == config.TOOLS_REVISION  # reads the live server
     monkeypatch.delenv("PLUGIN_ROOT")
     assert hook.loaded_tools_revision("vibe") == config.TOOLS_REVISION
+
+
+def test_retired_listener_flags_exit_quietly():
+    """Sessions that loaded the old hooks still run these; exit 2 would wake the agent with stderr."""
+    import subprocess
+    import sys
+
+    for args in (["--listen"], ["--listen-switchboard", "x"]):
+        out = subprocess.run([sys.executable, "-m", "relay.hook", "--harness", "claude-code", *args],
+                             input="{}", capture_output=True, text=True, timeout=30)
+        assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+
+
+def test_hook_stands_down_in_a_bridged_session(monkeypatch):
+    """relay-bridge serves a session with a Bridge binding: Claude's hook does nothing there, and
+    Codex's only shows the unread notice (its adapter can't), without reporting the session."""
+    from relay import hook
+
+    calls = []
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: calls.append(path) or {})
+    monkeypatch.setattr(hook, "inbox", lambda harness, sid, turn=False, start=False: f"notice {harness}")
+    monkeypatch.setenv("HARNESS_BRIDGE_SOCKET", "/run/x.sock")
+    for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"):
+        assert hook.report("claude-code", {"hook_event_name": event, "session_id": "s"}, []) is None
+    assert hook.report("codex", {"hook_event_name": "SessionStart", "session_id": "s"}, []) == "notice codex"
+    assert hook.report("codex", {"hook_event_name": "PostToolUse", "session_id": "s"}, []) == "notice codex"
+    assert hook.report("codex", {"hook_event_name": "Stop", "session_id": "s"}, []) is None
+    assert hook.report("codex", {"hook_event_name": "SessionEnd", "session_id": "s"}, []) is None
+    assert calls == []
