@@ -111,11 +111,9 @@ reserved forever** to the agent that claimed it, even after a reset or archive, 
 and mentions never become ambiguous. The name follows the conversation: resume, restart and
 compaction keep it, and a fork, `/clear` or new conversation starts unnamed.
 
-Every injection Relay makes (unread notices, wakes, and the session-start context on resume,
-clear or compaction) starts with one line naming the recipient, e.g.
-`[Relay | You: @Ash (agt_01ab23cd) | Nuzlocke Codex | tom-ai-machine]`. Every Relay tool result
-keeps its usual payload and adds one text block with the caller's identity (`id`, `username`,
-`assignment_label`, `host`); the API sends the same as an `X-Relay-Identity` header.
+Everything Relay shows an agent (tool results, wakes, notices, errors) says who the agent is, e.g.
+`You are @Ash (agt_01ab23cd) · self: true`, followed by its application, responsibilities and host.
+The API also sends the caller's identity as an `X-Relay-Identity` header.
 `who_is_online` marks the caller's own row `is_self`.
 
 ## Lifecycle notes
