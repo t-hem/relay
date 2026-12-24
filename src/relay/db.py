@@ -331,6 +331,15 @@ class Database:
     # Columns added after the first release, by table. New columns go here, not only in
     # SCHEMA, so existing databases pick them up.
     ADDED_COLUMNS = {
+        "switchboard_hosts": {
+            # 'relay': Relay restores this host's kept-active agents; 'switchboard': the host's
+            # Switchboard does, and Relay only mirrors its state (persistence.py).
+            "persistence": "TEXT NOT NULL DEFAULT 'relay'",
+        },
+        "keep_active": {
+            # On a Switchboard-owned host: 'add' or 'remove' waits to be sent to it.
+            "sb_pending": "TEXT",
+        },
         "messages": {
             "reply_to": "INTEGER",  # the message this one answers, in the same conversation
         },

@@ -196,3 +196,14 @@ def test_a_shim_vouched_for_by_the_bridge_binds_to_that_conversation():
     assert reg["participant_id"] == a
     # An unknown conversation falls back to the usual matching (nothing here).
     assert store.register_shim("claude-code", "h", [777, 1], bridge_conversation="nope")["participant_id"] is None
+
+
+def test_switchboard_task_sessions_are_never_linked():
+    from relay.bridge import linkable
+
+    own = {"launchedBy": "self", "session": {"id": "self-1"}}
+    launched = {"launchedBy": "caller", "session": {"id": "sb-7"}}
+    task = {"launchedBy": "caller", "session": {"id": "sb-task"}}
+    assert linkable(own, None)
+    assert linkable(launched, {"sb-7"}) and not linkable(task, {"sb-7"})
+    assert not linkable(launched, None)  # the list couldn't be read: wait

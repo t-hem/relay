@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 from harness_bridge import BindingClient, BridgeError, ConnectionClosed, GapDetected, list_bindings
 
-from . import config, procs
+from . import config, procs, switchboard
 
 log = logging.getLogger("relay.bridge")
 
@@ -225,14 +225,30 @@ async def run(url: str, once: bool = False) -> None:
     links: dict[str, asyncio.Task[None]] = {}
     async with httpx.AsyncClient(base_url=url, timeout=WAIT_TIMEOUT + 10) as http:
         while True:
-            for record in list_bindings():
+            records = list_bindings()
+            interactive: set[str] | None = None
+            if any(r.get("launchedBy") == "caller" for r in records):
+                interactive = await switchboard.interactive_bridge_sessions(http)
+            for record in records:
                 sid = str(record.get("session", {}).get("id"))
+                if not linkable(record, interactive):
+                    continue
                 if sid not in links or links[sid].done():
                     links[sid] = asyncio.ensure_future(_guarded(SessionLink(record, http, host)))
             if once:
                 await asyncio.gather(*links.values(), return_exceptions=True)
                 return
             await asyncio.sleep(SCAN_EVERY)
+
+
+def linkable(record: dict[str, Any], interactive: set[str] | None) -> bool:
+    """A session Relay may watch and deliver into: one the harness started itself, or one
+    Switchboard launched that its Bridge list shows as interactive. Switchboard's managed task
+    sessions are in the same registry and are never Relay's to wake; when that list can't be
+    read, launched sessions wait."""
+    if record.get("launchedBy") != "caller":
+        return True
+    return interactive is not None and str(record.get("session", {}).get("id")) in interactive
 
 
 async def _guarded(link: SessionLink) -> None:

@@ -62,10 +62,12 @@ class RestoreMixin:
             if p is None:
                 raise NotFound(f"no participant {participant_id!r}")
             if not enabled:
+                row = c.execute("SELECT host FROM keep_active WHERE participant_id = ?", (participant_id,)).fetchone()
+                remove = row is not None and self.host_persistence(c, row["host"]) == "switchboard"
                 c.execute(
                     "UPDATE keep_active SET enabled = 0, state = 'pending', restore_id = NULL, detail = NULL,"
-                    " updated_at = ? WHERE participant_id = ?",
-                    (now, participant_id),
+                    " sb_pending = ?, updated_at = ? WHERE participant_id = ?",
+                    ("remove" if remove else None, now, participant_id),
                 )
             else:
                 target = self._restore_target(c, p)
@@ -78,6 +80,8 @@ class RestoreMixin:
                     " attempts = 0, next_attempt_at = 0, restore_id = NULL, detail = NULL, updated_at = :now",
                     {"pid": participant_id, "now": now, **target},
                 )
+                if self.host_persistence(c, target["host"]) == "switchboard":
+                    c.execute("UPDATE keep_active SET sb_pending = 'add' WHERE participant_id = ?", (participant_id,))
         self._emit("participants", {})
         return self.get_participant(participant_id)
 
@@ -133,6 +137,9 @@ class RestoreMixin:
     def _host_seen(self) -> dict[str, float]:
         return {r["host"]: r["last_inventory_at"] for r in self._all("SELECT * FROM switchboard_hosts")}
 
+    def _host_owner(self) -> dict[str, str]:
+        return {r["host"]: r["persistence"] for r in self._all("SELECT host, persistence FROM switchboard_hosts")}
+
     def _describe_keep_active(self, row: Any, hosts: dict[str, float], now: float) -> dict[str, Any] | None:
         if row is None:
             return None
@@ -144,6 +151,9 @@ class RestoreMixin:
             detail = f"no Switchboard report from {row['host']}" + (" yet" if seen is None else " lately")
         elif state == "retrying" and row["next_attempt_at"] > now:
             detail = f"{detail + '; ' if detail else ''}next try in {int(row['next_attempt_at'] - now)}s"
+        owner = self._host_owner().get(row["host"], "relay")
+        if owner == "switchboard" and row["sb_pending"] == "add" and host_online:
+            state, detail = "pending", "handing over to the host's Switchboard"
         return {
             "enabled": True,
             "state": state,
@@ -153,6 +163,7 @@ class RestoreMixin:
             "host_online": host_online,
             "attempts": row["attempts"],
             "conversation_id": row["conversation_id"],
+            "kept_by": "Switchboard" if owner == "switchboard" else "Relay",
         }
 
     # -- reconciling against a host's inventory ---------------------------------
@@ -177,7 +188,10 @@ class RestoreMixin:
                 " ON CONFLICT(host) DO UPDATE SET last_inventory_at = excluded.last_inventory_at",
                 (host, now),
             )
-            for t in c.execute("SELECT * FROM keep_active WHERE enabled = 1 AND host = ?", (host,)).fetchall():
+            owned = c.execute("SELECT persistence FROM switchboard_hosts WHERE host = ?", (host,)).fetchone()
+            kept = [] if owned and owned["persistence"] == "switchboard" else \
+                c.execute("SELECT * FROM keep_active WHERE enabled = 1 AND host = ?", (host,)).fetchall()
+            for t in kept:  # none once the host's Switchboard keeps them itself
                 p = c.execute("SELECT * FROM participants WHERE id = ?", (t["participant_id"],)).fetchone()
                 upd = self._next_restore_step(t, p, by_conv, by_resume, exited, now, last_launch, bool(requests))
                 if upd.pop("_launch", False):

@@ -35,7 +35,7 @@ Status: `todo`, `doing`, `done`.
 | 5 | Activity board (tasks) with revisions and resource overlap | done (deployed 2026-12-23) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
-| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
+| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | Relay side done, host by host; waiting for Switchboard S6 (only tom-ai-machine will answer at first) |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
 | 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
 
@@ -43,6 +43,19 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 8, Relay's side (`src/relay/persistence.py`), agreed with switchboard-dev
+  (messages 63-65): each host's sync loop reads GET /bridge/persistence (host token). The first
+  time a host answers, Relay hands it over for good: stops restoring there first
+  (`switchboard_hosts.persistence = 'switchboard'`), then PUTs its kept-active entries
+  (`keep_active.sb_pending = 'add'`, retried until the list shows them). After that it mirrors
+  state, detail, session and followed conversation IDs from the list, sends the Keep active
+  toggle as PUT/DELETE, and follows removals made in Switchboard. A 404 or unreadable list never
+  hands a host over or back. Switchboard skips entries already running, which covers a restore
+  Relay launched just before. UI shows "kept by Switchboard" and hides Retry there. Relay's
+  restore loop stays for hosts that haven't switched (code removal once all three have).
+  relay-bridge now skips Switchboard-launched bindings (`launchedBy: caller`) unless GET
+  /bridge/sessions (subscriber token from host.json `bridge.subscriberToken`) lists them as
+  interactive, so task sessions are never woken.
 - 2026-12-23: Step 10 with Codex (sandboxed `--harness codex`, Tom OK'd the approval overrides
   for evals) and the wording changes the runs called for: channel replies notify the replied-to
   author (reason `reply`, needs mention.user); the unread notice is firm when something was sent
