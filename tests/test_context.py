@@ -92,3 +92,20 @@ def test_routes():
         mid = http.post("/v1/channels/general/messages", headers=h, json={"body": "hi"}).json()["message"]["id"]
         assert http.get(f"/v1/messages/{mid}", headers=h).json()["id"] == mid
         assert http.put(f"/v1/messages/{mid}/pin", headers=h, json={"pinned": True}).status_code == 403
+
+
+def test_a_channel_reply_notifies_the_author_of_the_post():
+    from relay.db import Database
+    from relay.store import Caller, Store
+
+    store = Store(Database(":memory:"))
+    def agent(n):
+        pid = store.session_start("claude-code", "h", f"s{n}", "startup", [100 + n], cwd="/x")["participant_id"]
+        return Caller(pid, store.register_shim("claude-code", "h", [100 + n])["token"])
+    iris, tern = agent(1), agent(2)
+    asked = store.post_to_channel(iris, "general", "is the deploy still running?")["message"]
+    reply = store.post_to_channel(tern, "general", "No, it finished.", reply_to=asked["id"])["message"]
+    assert [(m["participant_id"], m["reason"]) for m in reply["mentions"]] == [(iris.participant_id, "reply")]
+    # Replying to your own post notifies nobody.
+    again = store.post_to_channel(tern, "general", "Also: logs are in /tmp.", reply_to=reply["id"])["message"]
+    assert again["mentions"] == []

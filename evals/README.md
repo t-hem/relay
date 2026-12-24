@@ -70,3 +70,30 @@ can't be set up front, so the eval server adopts the first new Pi session as the
 | identity | 2 | 1, 1 of 1 (from the start notice, no tool call needed) |
 
 Total $0.034.
+
+### Step 10: Codex, and wording changes from the cross-harness runs, 2026-12-23
+
+`--harness codex` runs `codex exec` (gpt-6 luna) with its installed Relay plugin inside bwrap: own
+PID namespace, read-only filesystem except the eval's temp dir and CODEX_HOME, empty
+/run/user/<uid>. Codex's own sandbox can't nest there, so it runs danger-full-access inside, and
+Relay's tools are approved for the run (`approval_policy="never"`,
+`plugins."relay@relay".mcp_servers.relay.default_tools_approval_mode="approve"`; Tom OK'd both
+for evals). A throwaway HOME holds .config/relay/url, because Codex starts MCP servers without
+RELAY_URL. The live Relay got no messages or participants from any run.
+
+What the first Codex runs showed, and what changed:
+
+- **mention**: Codex answered with `reply_to` instead of naming iris, and a reply notified nobody.
+  Now a channel reply notifies the author of the post it answers, like an @mention (reason
+  `reply`), and the scenario counts a reply to iris's post as addressing her. Codex: 4/5 ×3, then
+  5/5 ×3.
+- **pending_dm**: Codex (2 of 3) and Haiku (3 of 6) left the waiting DM unread as "not part of
+  this task". When something was sent to the agent (DM, mention, reply), the notice now says
+  "Read them with get_unread_messages before you go on: a message sent to you can change what you
+  should do." Plain channel activity keeps the neutral line. Haiku: 4/4 at 5/5. Codex reads it 3/3
+  now; its remaining misses are waiting for marlo's go-ahead before editing.
+- **chatter**: Codex posted a thank-you 3 of 3. post_to_channel now says a thank-you or "noted"
+  belongs in ack_message. Codex: 2 of 4 quiet after; Haiku 6/6, Pi 2/2. Still Codex's weak spot.
+
+Final runs with all changes: Pi 16/16 checks; Haiku overlap, board, mention, identity at full marks;
+Codex overlap 5/5, board 3/3, mention 5/5, identity 1/1, chatter 1/2.

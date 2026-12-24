@@ -261,7 +261,7 @@ wheels = [
 
 [[package]]
 name = "harness-bridge"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 source = { editable = "../harness-bridge/clients/python" }
 
 [package.metadata]

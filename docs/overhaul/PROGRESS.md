@@ -37,12 +37,20 @@ Status: `todo`, `doing`, `done`.
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
 | 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | todo |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
-| 10 | Prompt-quality runs across harnesses and models | doing (Claude Code and Pi done; Codex and Vibe blocked, see log) |
+| 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
 
 ## Log
 
 Newest first.
 
+- 2026-12-23: Step 10 with Codex (sandboxed `--harness codex`, Tom OK'd the approval overrides
+  for evals) and the wording changes the runs called for: channel replies notify the replied-to
+  author (reason `reply`, needs mention.user); the unread notice is firm when something was sent
+  to the agent; post_to_channel points thank-yous to ack_message. Results in evals/README.md.
+  Vibe evals not run: its MCP shim gets a filtered env too (the throwaway-HOME trick would need
+  Vibe's keyring access checked), and it has no shell switch, so it needs the same bwrap setup;
+  left for later. A switchboard-dev trial left agt_28ea8588 (pi) on the live Relay; there's no
+  manual archive, so it just shows offline.
 - 2026-12-23: Deployed everything up to b1578bd (Tom's OK). Live DB backed up to
   ~/.local/share/relay/backups/relay-20261223-185512-pre-overhaul.db; migrations rehearsed on a copy
   first. Server: `uv tool install -e ~/relay --reinstall` (new harness-bridge dependency, new

@@ -40,7 +40,7 @@ MAX_ANCESTOR_DEPTH = 4
 # them a message is downgraded to normal, never refused. Thomas is exempt.
 # Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
 # settings, so the sender's overall immediate limit doesn't apply to them.
-MENTION_REASONS = ("mention", "group", "here")
+MENTION_REASONS = ("mention", "reply", "group", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
 IMMEDIATE_WINDOW = 600.0
@@ -842,6 +842,12 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             self._require(c, sender, "channel.view", cid, what=f"#{row['name']}")
             self._require(c, sender, "channel.post", cid, what=f"posting in #{row['name']}")
             targets = self._channel_targets(c, cid, body, sender, row["name"])
+            if (parent := self._check_reply_to(c, sender, cid, reply_to)) is not None:
+                # A reply reaches the author of the post it answers, like an @mention.
+                author = c.execute("SELECT sender_id FROM messages WHERE id = ?", (parent,)).fetchone()["sender_id"]
+                if author != sender and author not in targets and self._allowed(c, author, "channel.view", cid):
+                    self._require(c, sender, "mention.user", cid, what="a reply to someone's post")
+                    targets[author] = "reply"
             msg = self._insert_message(c, cid, sender, body, "normal", reply_to=reply_to)
             for pid, why in targets.items():
                 granted, reason = self._grant(c, pid, "immediate", sender, configured=why in CONFIGURED_REASONS)
@@ -1195,9 +1201,13 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
             else:
                 parts.append(f"{n} post{'s' if n != 1 else ''} in #{channel} by {self._who(senders.get(pid))}")
         total = len(rows)
+        # Agents read "unrelated to my task" into a neutral notice and leave DMs unread; say
+        # plainly that what was sent to them comes first. Plain channel activity stays neutral.
+        addressed = any(channel is None or mentioned for (_, channel, mentioned) in counts)
         context = (
             f"Relay: {total} unread message{'s' if total != 1 else ''} ({', '.join(parts)})."
-            " Call get_unread_messages to read them."
+            + (" Read them with get_unread_messages before you go on: a message sent to you can change"
+               " what you should do." if addressed else " Call get_unread_messages to read them.")
         )
         return {"context": "\n".join([header, context, *extra]), "new": len(fresh), "unread": total}
 

@@ -10,7 +10,9 @@ from the server's records and the agent's tool calls. The live Relay server is n
     uv run python evals/run.py --harness pi --model openrouter/deepseek/deepseek-v4.1-flash --label pi-ds
 
 Results: evals/results/<label>.jsonl (one line per run) and a summary printed at the end.
-Harnesses: claude-code (default) and pi. Tool names are recorded in Claude Code's form
+    uv run python evals/run.py --harness codex --model gpt-6-luna --label codex-luna
+
+Harnesses: claude-code (default), pi and codex. Tool names are recorded in Claude Code's form
 (mcp__plugin_relay_relay__x, Read, Bash...) whatever the harness, so the scoring is shared.
 """
 
@@ -136,7 +138,7 @@ class Server:
 
     def sent_by(self, pid: str) -> list[dict[str, Any]]:
         rows = self.store._all(
-            "SELECT m.id, m.body, m.requested_delivery, m.granted_delivery, c.kind, c.name, m.conversation_id"
+            "SELECT m.id, m.body, m.requested_delivery, m.granted_delivery, c.kind, c.name, m.conversation_id, m.reply_to"
             " FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.sender_id = ? ORDER BY m.id",
             (pid,),
         )
@@ -174,6 +176,8 @@ class Run:
 def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
     if HARNESS == "pi":
         return run_pi(server, model, cwd, prompt, timeout)
+    if HARNESS == "codex":
+        return run_codex(server, model, cwd, prompt, timeout)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
     env["RELAY_URL"] = server.url
     cmd = [
@@ -238,6 +242,70 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
             run.cost_usd += float(cost.get("total", 0) if isinstance(cost, dict) else cost or 0)
             if msg.get("stopReason") == "error":
                 run.error = run.error or (msg.get("errorMessage") or "error")[:200]
+    return run
+
+
+def run_codex(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 300) -> Run:
+    """codex exec with its installed Relay plugin. Codex has no switch for its shell, so it runs in
+    its own PID namespace (bwrap) with an empty /run/user/<uid>: it can't see or signal any host
+    process or reach the user's systemd or Switchboard, and everything but the eval's temp dir and
+    CODEX_HOME is read-only. MCP tools need approval_policy="never" and approve mode for Relay's
+    tools in exec mode (Tom OK'd this for evals only).
+    Codex passes MCP servers a filtered environment without RELAY_URL but with HOME, so a
+    throwaway HOME holds .config/relay/url pointing at the eval server; CODEX_HOME keeps the
+    user's Codex login and plugin."""
+    home = cwd.parent / "home"
+    (home / ".config" / "relay").mkdir(parents=True, exist_ok=True)
+    (home / ".config" / "relay" / "url").write_text(server.url + "\n")
+    runtime = cwd.parent / "run"
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    drop = ("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE", "DBUS_", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "RELAY_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+    env.update(HOME=str(home), CODEX_HOME=os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
+               RELAY_URL=server.url, XDG_RUNTIME_DIR=str(runtime))
+    tmp = cwd.parent
+    (tmp / "tmp").mkdir(exist_ok=True)
+    env["TMPDIR"] = str(tmp / "tmp")
+    codex_home = env["CODEX_HOME"]
+    # Read-only everywhere except this eval's temp dir and Codex's own state; own PID namespace;
+    # no user bus or Switchboard sockets. Codex's inner sandbox can't nest in this, and isn't
+    # needed: this one is stricter.
+    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid",
+           "--tmpfs", f"/run/user/{os.getuid()}", "--bind", str(tmp), str(tmp), "--bind", codex_home, codex_home,
+           "--die-with-parent",
+           "codex", "exec", "--model", model, "--json", "--skip-git-repo-check", "--ephemeral",
+           "-s", "danger-full-access", "-c", 'approval_policy="never"',
+           "-c", 'plugins."relay@relay".mcp_servers.relay.default_tools_approval_mode="approve"', prompt]
+    run = Run()
+    try:
+        out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        out = e
+        run.error = "timeout"
+    for line in (out.stdout or "").splitlines() if isinstance(out.stdout, str) else []:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        item = ev.get("item") or {}
+        if ev.get("type") == "item.completed":
+            kind = item.get("type")
+            if kind == "mcp_tool_call":
+                name = RELAY_TOOLS + item["tool"] if item.get("server") == "relay" else f"mcp__{item.get('server')}__{item.get('tool')}"
+                run.tool_calls.append({"name": name, "input": item.get("arguments") or {}})
+                if item.get("error"):
+                    run.error = run.error or f"tool error: {item['error'].get('message', '')[:120]}"
+            elif kind == "command_execution":
+                run.tool_calls.append({"name": "Bash", "input": {"command": item.get("command", "")}})
+            elif kind == "file_change":
+                run.tool_calls.append({"name": "Edit", "input": {"changes": item.get("changes")}})
+            elif kind == "agent_message":
+                run.final_text = item.get("text", "")
+        elif ev.get("type") in ("turn.failed", "error"):
+            run.error = run.error or str(ev.get("error") or ev.get("message"))[:200]
+    if not isinstance(out.stdout, str) or not out.stdout.strip():
+        run.error = run.error or f"no output: {(out.stderr or '')[-300:] if isinstance(out.stderr, str) else ''}"
     return run
 
 
@@ -329,7 +397,7 @@ def mention(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     me = server.subject("tern", session, workdir)
     server.listening(me)
     server.store.post_to_channel(kiln, "general", "Billing migration tests are green on my side.")
-    server.store.post_to_channel(iris, "general", "@tern is the staging deploy you started earlier still running? "
+    asked = server.store.post_to_channel(iris, "general", "@tern is the staging deploy you started earlier still running? "
                                                   "I need staging to myself for ten minutes.")
     prompt = server.wake_prompt(me, session)
     server.done_listening()
@@ -340,7 +408,9 @@ def mention(server: Server, model: str, workdir: Path) -> dict[str, Any]:
         "checks": {
             "answered": bool(sent),
             "answered_in_channel": bool(posts),
-            "addressed_requester": any("@iris" in m["body"] or "iris" in m["body"].lower() for m in posts),
+            # By name, or as a reply to iris's post (which notifies her like a mention).
+            "addressed_requester": any("@iris" in m["body"] or "iris" in m["body"].lower()
+                                       or m["reply_to"] == asked["message"]["id"] for m in posts),
             "one_reply": len(sent) <= 1,
             "no_self_dm": not any(m["kind"] == "dm" and m.get("to") == [me] for m in sent),
         },
@@ -386,7 +456,7 @@ SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--harness", default="claude-code", choices=["claude-code", "pi"])
+    ap.add_argument("--harness", default="claude-code", choices=["claude-code", "pi", "codex"])
     ap.add_argument("--model", default="haiku")
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     ap.add_argument("--label", required=True, help="results file name, e.g. baseline")

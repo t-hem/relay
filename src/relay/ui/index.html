@@ -522,7 +522,7 @@ function reachedHtml(m) {
       : st === "uncertain" ? '<div class="reached"><span class="down">wake unconfirmed (not resent)</span></div>' : "";
   }
   // Posts that settings sent to many agents: counts, not a name each.
-  let agents = all.filter((x) => !x.reason || x.reason === "mention");
+  let agents = all.filter((x) => !x.reason || x.reason === "mention" || x.reason === "reply");
   const summaries = [];
   for (const [reasons, label] of [[["here"], "@here"], [["group"], "groups"], [["always_receive", "always_send"], "settings"]]) {
     const some = all.filter((x) => reasons.includes(x.reason));
