@@ -21,3 +21,17 @@ Decide before building:
   to avoid duplicate alarms, and what happens to a reply that arrives at the deadline. Consider showing
   the original question and related replies in the wake, so the sender can decide whether to follow up.
   Relay sending the message again by itself is out of scope.
+
+## Thomas's messages in Relay as permission
+
+When Thomas approves something in Relay, the agent still has to ask again in its own chat. The web page has no login, so
+a message from "thomas" only shows that someone could open the page, and harnesses treat what a tool returns as
+information, not as the user speaking. The first case was "you can restart whenever" in #general, 2026-12-24.
+
+To work out:
+
+- How Relay knows it is Thomas: a login or passkey for the page, or the identity the tailnet proxy passes along.
+- How an agent, or a program such as the log monitor, sees that a message was verified: a field Relay sets, never text.
+- What it covers: probably an answer to one specific request from one agent, not a general go-ahead.
+- How it reaches the harness as the user's word. Relay can't decide this alone: each harness has its own permission
+  check, and going around it is not the aim.
