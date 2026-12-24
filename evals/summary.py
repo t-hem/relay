@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-SETUPS = ("opus", "haiku", "codex", "pi", "vibe")
+SETUPS = ("opus", "haiku", "codex", "pi", "vibe", "muse")
 got: dict = collections.defaultdict(lambda: [0, 0])
 scenarios: list[str] = []
 for label in sys.argv[1:]:

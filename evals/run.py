@@ -188,7 +188,7 @@ class Run:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     final_text: str = ""
     cost_usd: float = 0.0
-    tokens_in: int = 0  # Claude Code only
+    tokens_in: int = 0  # Claude Code and Pi only
     error: str | None = None
 
     def relay_calls(self, name: str | None = None) -> list[dict[str, Any]]:
@@ -246,7 +246,11 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
     # This copy's extension, in place of the installed one (Pi loads it from the repository).
     cmd = ["pi", "-p", "--mode", "json", "--no-session", "--model", model,
            "--no-extensions", "-e", str(ROOT.parent / "plugins" / "pi" / "index.ts"),
+           *(["-e", str(ROOT / "pi-llama.ts")] if model.startswith("llama/") else []),
            "--tools", "read,grep,find,ls,edit,write,relay_*", prompt]
+    if model.startswith("llama/"):  # a local model: slow is not wrong
+        env["LLAMA_MODEL"] = model.removeprefix("llama/")
+        timeout = 900
     run = Run()
     try:
         out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
@@ -271,7 +275,9 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
                     texts.append(block.get("text", ""))
             if texts:
                 run.final_text = "\n".join(texts)
-            cost = (msg.get("usage") or {}).get("cost") or {}
+            u = msg.get("usage") or {}
+            run.tokens_in += sum(int(u.get(k) or 0) for k in ("input", "cacheRead", "cacheWrite"))
+            cost = u.get("cost") or {}
             run.cost_usd += float(cost.get("total", 0) if isinstance(cost, dict) else cost or 0)
             if msg.get("stopReason") == "error":
                 run.error = run.error or (msg.get("errorMessage") or "error")[:200]

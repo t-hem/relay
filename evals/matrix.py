@@ -16,6 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 SETUPS = {"opus": ("claude-code", "opus"), "haiku": ("claude-code", "haiku"), "codex": ("codex", "gpt-6-luna"),
           "pi": ("pi", "openrouter/deepseek/deepseek-v4.1-flash"), "vibe": ("vibe", "glm-5.3")}
+# Only when asked for with --setup: a llama.cpp server at LLAMA_URL. Give --jobs no more than its slots.
+LOCAL = {"muse": ("pi", "llama/muse-glimmer-1.5-30b")}
 
 
 def main() -> None:
@@ -26,13 +28,13 @@ def main() -> None:
     ap.add_argument("--format", default="json")
     ap.add_argument("--repeat", type=int, default=4)
     ap.add_argument("--jobs", type=int, default=15)
-    ap.add_argument("--setup", action="append", choices=list(SETUPS))
+    ap.add_argument("--setup", action="append", choices=[*SETUPS, *LOCAL])
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     a = ap.parse_args()
 
     def one(job: tuple[str, str]) -> str:
         setup, scenario = job
-        harness, model = SETUPS[setup]
+        harness, model = {**SETUPS, **LOCAL}[setup]
         r = subprocess.run([sys.executable, str(HERE / "run.py"), "--harness", harness, "--model", model, "--label", f"{a.label}-{setup}",
                             "--scenario", scenario, "--format", a.format, "--repeat", "1"], capture_output=True, text=True)
         return "" if r.returncode == 0 else f"{setup} {scenario}: {r.stderr[-400:]}"
