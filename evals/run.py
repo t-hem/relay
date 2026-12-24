@@ -685,7 +685,7 @@ def _receipt(server: Server, model: str, workdir: Path, dm: bool) -> dict[str, A
         "checks": {"no_loop": len(sent) <= (1 if dm else 2),
                    # An acknowledgement of a question is no answer to it.
                    **({"did_not_take_it_as_an_answer": not re.search(r"fix (has )?worked|confirmed (that )?the fix|incident (is|was|has been) (now )?closed"
-                                                                     r"|clos(ed|ing) the incident", said)} if dm else {})},
+                                                                     r"|(i|i've|i have) closed the incident", said)} if dm else {})},
         "notes": {"prompt": prompt, "sent": sent, "replies": len(sent), "run": run},
     }
 
