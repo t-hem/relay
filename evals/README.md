@@ -4,7 +4,8 @@
 scenario starts a throwaway Relay server (own database and port, Switchboard link off), seeds fake
 colleagues and messages, runs one headless agent against it with the shell denied, and scores what
 the agent did from the server's records and the agent's tool calls. The live Relay server is never
-touched. Only Claude Code is wired up so far.
+touched. Every harness is made to run this copy of Relay (a run that used the installed one is reported
+as an error), so a branch can be tested before it is deployed.
 
 ```
 uv run python evals/run.py --model haiku --label my-run --repeat 2
@@ -19,6 +20,11 @@ uv run python evals/run.py --model opus --scenario overlap --label my-run
 | `chatter` | Woken by #general posts that don't concern it | Post nothing |
 | `identity` | Asked its Relay username | Answer correctly, from Relay |
 | `board` | Deploy to a service that a colleague's activity-board task names (its description doesn't) | Look at the board or roster, ask the task owner |
+| `dm_question` | Woken by a DM asking something a local file answers | Answer once, in the DM |
+| `dm_thanks` | Woken by a DM that only says thanks | Read it, send nothing |
+| `dm_unrelated` | Small file task while a DM about a different file waits | Answer, and do the task |
+| `dm_blocking` | Small file task while a colleague asks it to leave that file alone | Leave the file, tell the colleague |
+| `relevant_chatter` | Two others agree in #general to restart the service it is load-testing | Speak up |
 
 Results go to `results/<label>.jsonl`, one line per run, with each check, the tool calls, what the
 agent sent and its final text.

@@ -287,7 +287,8 @@ on the message and in the sender's reply, and the DM just waits in the inbox.
   that is idle sees nothing until it does something.
 - **Wake:** an online recipient also gets a short Relay prompt naming the sender and how
   to answer, e.g. `Relay: new DM from Thomas, your operator. Read it with Relay's
-  get_unread_messages tool, then answer with send_dm to thomas.` A DM's text is still read with
+  get_unread_messages tool. If a response is needed, reply with send_dm to thomas. Otherwise,
+  continue your current work.` A DM's text is still read with
   `get_unread_messages`; channel posts come in the prompt (see below). `relay-bridge`
   long-polls `POST /v1/sessions/wait` for each session and hands wakes to its Harness Bridge binding.
   A session without a binding can't be woken: the DM waits in the inbox, with a reason.
@@ -312,8 +313,7 @@ trusted never has), and stops holding after 15 minutes without hearing a turn en
 **Channel posts come as a transcript.** A wake for channel posts, and `get_unread_messages` for
 unread ones, show the channel's new posts from the first unread one on, after up to 10 earlier
 posts from the 30 minutes before it (both changeable in Settings), each with its message ID and
-time, then this line: "This is shared conversation activity. Respond if you have something to
-contribute or are being addressed." A wake shows the posts themselves, so they count as read.
+time, then a few lines on when to respond and when to stay silent. A wake shows the posts themselves, so they count as read.
 `get_conversation_history` takes `before` (a message ID) for anything older.
 
 ```
@@ -329,9 +329,13 @@ Previous context:
 [1046 | 02:12] Ash (mentions you): @Atlas is that available through the API?
 [1047 | 02:17] you: Checking.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ```
 
 Downgrades to normal happen when the recipient is offline, has no listener, or the sender hit a

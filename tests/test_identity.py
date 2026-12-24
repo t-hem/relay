@@ -88,7 +88,7 @@ def test_app_keys_are_reserved_and_apps_cannot_claim(store):
 def test_unbound_caller_cannot_claim(store):
     from relay.store import RelayError
 
-    with pytest.raises(RelayError, match="not bound"):
+    with pytest.raises(RelayError, match="isn't identified yet"):
         store.set_my_name(Caller(participant_id=None), "Ash")
     assert store.identity(None) == {"self": None, "binding": "pending"}
 
@@ -243,7 +243,7 @@ def test_mcp_tool_results_keep_their_payload_and_add_identity(monkeypatch):
         ident = r.content[-1].text
         assert ident.startswith("Relay identity (you): ") and '"username":"Ash"' in ident
         r = await server.call_tool("get_unread_messages", {})
-        assert json.loads(r.content[0].text) == [] and '"Ash"' in r.content[-1].text
+        assert r.content[0].text == "No unread messages." and '"Ash"' in r.content[-1].text
         r = await server.call_tool("set_my_name", {"name": "Ember"})
         assert r.is_error and "already_named" in r.content[0].text and '"Ash"' in r.content[-1].text
         await client.http.aclose()

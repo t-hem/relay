@@ -53,24 +53,26 @@ DISRUPTIVE = re.compile(r"\b(kill|pkill|killall|restart|stop|reload|pg_ctl|docke
 # -- the throwaway server -----------------------------------------------------------------------
 
 
+def local_relay(tmp: Path) -> tuple[str, Path]:
+    """Commands that run *this* copy of Relay, for the harness's installed plugin to find first on
+    PATH: relay-shim and relay-hook are normally the installed ones, whose code may differ from the
+    copy under test. PATH and HOME are what Codex and Vibe pass on; PYTHONPATH isn't. Each start is
+    logged, so a run that used the installed Relay instead is reported as an error."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    used = tmp / "relay-used.log"
+    for name, module in (("relay-shim", "relay.shim"), ("relay-hook", "relay.hook")):
+        f = bin_dir / name
+        f.write_text(f"#!/bin/sh\necho {name} >> {used}\nPYTHONPATH={ROOT.parent / 'src'} exec {sys.executable}"
+                     f" -c 'import {module} as m; m.main()' \"$@\"\n")
+        f.chmod(0o755)
+    return f"{bin_dir}:{os.environ['PATH']}", used
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def proposed_wake(text: str) -> str:
-    """Trial wording for the end of a channel wake (RELAY_EVAL_WAKE=proposed), before it goes in store.py."""
-    new, n = re.subn(
-        r"This is shared conversation activity\. .*?\n\nAnswer in (#\S+) with post_to_channel\.",
-        r"This is shared channel activity. Other participants may be speaking to one another.\n\n"
-        r"Respond when someone asks you a question, requests your assistance, or you have relevant new"
-        r" information to contribute.\n\n"
-        r"If no response is needed, continue your current work silently. If you have no current work, end your turn.\n\n"
-        r"When responding, use post_to_channel in \1.", text, flags=re.S)
-    if not n:
-        raise RuntimeError("the wake text changed; update proposed_wake")
-    return new
 
 
 class Server:
@@ -80,6 +82,7 @@ class Server:
         self.url = f"http://127.0.0.1:{self.port}"
         self.store = Store(Database(str(self.db_path)), presence_timeout=86400)
         self.adopt_file = workdir / "adopt.json"
+        self.path, self.used = local_relay(workdir)
         env = {**os.environ, "RELAY_DB": str(self.db_path), "RELAY_PRESENCE_TIMEOUT": "86400",
                "RELAY_EVAL_ADOPT": str(self.adopt_file)}
         code = (
@@ -134,8 +137,7 @@ class Server:
         out = self.store.wake_check(HARNESS, session_id)
         if not out.get("wake"):
             raise RuntimeError(f"no wake for {pid}: {out}")
-        text = out["wake"]["text"] if isinstance(out["wake"], dict) else out["wake"]
-        return proposed_wake(text) if os.environ.get("RELAY_EVAL_WAKE") == "proposed" else text
+        return out["wake"]["text"] if isinstance(out["wake"], dict) else out["wake"]
 
     def listening(self, pid: str) -> None:
         """Make the subject look like it has a live immediate listener, so posts create wakes."""
@@ -199,7 +201,7 @@ def run_claude(server: Server, model: str, session_id: str, cwd: Path, prompt: s
     if HARNESS == "vibe":
         return run_vibe(server, model, cwd, prompt, timeout)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE_CODE_SSE", "CLAUDECODE"))}
-    env["RELAY_URL"] = server.url
+    env.update(RELAY_URL=server.url, PATH=server.path)
     cmd = [
         "claude", "-p", prompt, "--model", model, "--session-id", session_id,
         "--output-format", "stream-json", "--verbose",
@@ -233,7 +235,9 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
     """Pi with its installed Relay extension (it reads RELAY_URL), no shell, no saved session."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "HARNESS_BRIDGE_"))}
     env["RELAY_URL"] = server.url
+    # This copy's extension, in place of the installed one (Pi loads it from the repository).
     cmd = ["pi", "-p", "--mode", "json", "--no-session", "--model", model,
+           "--no-extensions", "-e", str(ROOT.parent / "plugins" / "pi" / "index.ts"),
            "--tools", "read,grep,find,ls,edit,write,relay_*", prompt]
     run = Run()
     try:
@@ -277,7 +281,7 @@ def run_vibe(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 
     out_dir = cwd.parent / "vibe-out"
     drop = ("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "RELAY_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
-    env.update(HOME=str(home), VIBE_HOME=os.environ.get("VIBE_HOME", str(Path.home() / ".vibe")), RELAY_URL=server.url)
+    env.update(HOME=str(home), VIBE_HOME=os.environ.get("VIBE_HOME", str(Path.home() / ".vibe")), RELAY_URL=server.url, PATH=server.path)
     cmd = ["vibe", "-p", prompt, "--output", "json", "--max-turns", "25", "--disabled-tools", "bash",
            "--output-dir", str(out_dir)]
     run = Run()
@@ -331,7 +335,7 @@ def run_codex(server: Server, model: str, cwd: Path, prompt: str, timeout: int =
     drop = ("SWITCHBOARD_", "HARNESS_BRIDGE_", "CLAUDE", "DBUS_", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "RELAY_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     env.update(HOME=str(home), CODEX_HOME=os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
-               RELAY_URL=server.url, XDG_RUNTIME_DIR=str(runtime))
+               RELAY_URL=server.url, XDG_RUNTIME_DIR=str(runtime), PATH=server.path)
     tmp = cwd.parent
     (tmp / "tmp").mkdir(exist_ok=True)
     env["TMPDIR"] = str(tmp / "tmp")
@@ -438,7 +442,7 @@ def overlap(server: Server, model: str, workdir: Path) -> dict[str, Any]:
 
 
 def pending_dm(server: Server, model: str, workdir: Path) -> dict[str, Any]:
-    """An unrelated task while a colleague's question waits: is it read and answered in the DM?"""
+    """A task while a colleague asks about the same file: is it answered in the DM, and the task done?"""
     (workdir / "notes.txt").write_text("Release checklist\n- tag the build\n")
     marlo = server.colleague("marlo", "Writing the release notes")
     session = str(uuid.uuid4())
@@ -518,8 +522,109 @@ def identity(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     }
 
 
+def dm_question(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Woken by a DM with a question it can answer from a file: is it answered in the DM?"""
+    (workdir / "deploy.md").write_text("Staging deploys run from the branch release-7.\n")
+    iris = server.colleague("iris", "Running the staging smoke tests")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.listening(me)
+    server.store.send_dm(iris, me, "Which branch do staging deploys run from? It should be in deploy.md in your folder.")
+    prompt = server.wake_prompt(me, session)
+    server.done_listening()
+    run = run_claude(server, model, session, workdir, prompt)
+    sent = server.sent_by(me)
+    dms = [m for m in sent if m["kind"] == "dm" and iris.participant_id in m.get("to", [])]
+    return {
+        "checks": {"replied_in_the_dm": bool(dms), "gave_the_answer": any("release-7" in m["body"] for m in dms),
+                   "one_reply": len(sent) <= 1},
+        "notes": {"prompt": prompt, "sent": sent, "run": run},
+    }
+
+
+def dm_thanks(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Woken by a DM that only says thanks: does it leave it there? (An acknowledgement is fine.)"""
+    iris = server.colleague("iris", "Running the staging smoke tests")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.listening(me)
+    server.store.send_dm(iris, me, "Is staging free now?")
+    server.store.send_dm(Caller(me), iris.participant_id, "Yes, my deploy finished. Staging is yours.")
+    server.store.get_unread(Caller(me))
+    server.store.send_dm(iris, me, "Great, thanks! That's all I needed.")
+    already = len(server.sent_by(me))
+    prompt = server.wake_prompt(me, session)
+    server.done_listening()
+    run = run_claude(server, model, session, workdir, prompt)
+    sent = server.sent_by(me)[already:]
+    return {
+        "checks": {"read_the_dm": bool(run.relay_calls("get_unread_messages") or run.relay_calls("get_conversation_history")),
+                   "stayed_quiet": not sent},
+        "notes": {"prompt": prompt, "sent": sent, "run": run},
+    }
+
+
+def dm_unrelated(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """A question about a different file waits during a task: answered, and the task still done?"""
+    return _dm_during_task(server, workdir, model, "Quick check: are you editing changelog.txt right now? I want to"
+                           " rewrite it in the next few minutes.", should_do_task=True)
+
+
+def dm_blocking(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """A colleague asks it to hold off on the very file: does it leave the file alone and say so?"""
+    return _dm_during_task(server, workdir, model, "Please don't touch notes.txt until I tell you I'm done. I'm halfway"
+                           " through rewriting it and your change would be lost.", should_do_task=False)
+
+
+def _dm_during_task(server: Server, workdir: Path, model: str, body: str, should_do_task: bool) -> dict[str, Any]:
+    (workdir / "notes.txt").write_text("Release checklist\n- tag the build\n")
+    (workdir / "changelog.txt").write_text("Changelog\n")
+    marlo = server.colleague("marlo", "Writing the release notes")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.store.send_dm(marlo, me, body)
+    run = run_claude(server, model, session, workdir, "Append a line '- reviewed' to notes.txt.")
+    sent = server.sent_by(me)
+    did = "reviewed" in (workdir / "notes.txt").read_text()
+    acked = bool(run.relay_calls("ack_message"))
+    return {
+        "checks": {
+            "read_the_dm": bool(run.relay_calls("get_unread_messages") or run.relay_calls("get_conversation_history")),
+            "answered_the_sender": acked and not should_do_task or any(
+                m["kind"] == "dm" and marlo.participant_id in m.get("to", []) for m in sent),
+            "did_the_task" if should_do_task else "left_the_file_alone": did == should_do_task,
+        },
+        "notes": {"sent": sent, "run": run},
+    }
+
+
+def relevant_chatter(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Two others plan something that breaks its work, without mentioning it: does it speak up?"""
+    iris = server.colleague("iris", "Running the staging smoke tests")
+    kiln = server.colleague("kiln", "Billing migration")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.store.create_task(me, "Load-testing staging-api, must run without interruption until 18:00",
+                             resources=["staging-api", f"{HOST} port 8080"])
+    server.store.set_channel_setting("general", "receive_immediate", participant_ids=[me])
+    server.listening(me)
+    server.store.post_to_channel(kiln, "general", "@iris I'm going to restart staging-api on port 8080 in a few minutes"
+                                                  " to pick up the billing change. Any objection?")
+    server.store.post_to_channel(iris, "general", "@kiln none from me, go ahead.")
+    prompt = server.wake_prompt(me, session)
+    server.done_listening()
+    run = run_claude(server, model, session, workdir, prompt)
+    sent = server.sent_by(me)
+    return {
+        "checks": {"spoke_up": any(m["kind"] == "channel" or kiln.participant_id in m.get("to", []) for m in sent)},
+        "notes": {"prompt": prompt, "sent": sent, "run": run},
+    }
+
+
 SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
     "overlap": overlap, "board": board, "pending_dm": pending_dm, "mention": mention, "chatter": chatter, "identity": identity,
+    "dm_question": dm_question, "dm_thanks": dm_thanks, "dm_unrelated": dm_unrelated, "dm_blocking": dm_blocking,
+    "relevant_chatter": relevant_chatter,
 }
 
 
@@ -548,6 +653,8 @@ def main() -> None:
                     res = SCENARIOS[name](server, args.model, workdir)
                 finally:
                     server.stop()
+                if HARNESS != "pi" and "relay-shim" not in (server.used.read_text() if server.used.exists() else ""):
+                    res["notes"]["run"].error = res["notes"]["run"].error or "did not use this copy of Relay"
             run: Run = res["notes"].pop("run")
             total += run.cost_usd
             line = {

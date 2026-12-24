@@ -95,13 +95,14 @@ class RelayClient:
             self.token, self.participant_id = data["token"], data["participant_id"] or self.participant_id
             return self.token
 
-    async def call(self, method: str, path: str, **kw: Any) -> Any:
+    async def call(self, method: str, path: str, tool: str = "", **kw: Any) -> Any:
+        """`tool`: the MCP tool this answers, so Relay returns the text or fields meant for the model."""
         for attempt in (1, 2):
             try:
                 token = await self.ensure_registered()
             except httpx.HTTPError as e:
                 raise ToolError(f"Relay service unreachable at {self.http.base_url}: {e}") from e
-            r = await self.http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
+            r = await self.http.request(method, path, headers={"Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {})}, **kw)
             if r.headers.get("x-relay-identity"):
                 self.identity = r.headers["x-relay-identity"]
             if r.status_code == 401 and not self.app_token and attempt == 1:
@@ -186,7 +187,7 @@ def build_server(client: RelayClient) -> MCPServer:
 
     @described("who_is_online")
     async def who_is_online() -> str:
-        return as_text(await client.call("GET", "/v1/participants", params={"online": "true"}))
+        return as_text(await client.call("GET", "/v1/participants", tool="who_is_online", params={"online": "true"}))
 
     @described("send_dm")
     async def send_dm(
@@ -197,7 +198,7 @@ def build_server(client: RelayClient) -> MCPServer:
         body: dict[str, Any] = {"recipient_id": recipient_id, "body": message}
         if reply_to:
             body["reply_to"] = reply_to
-        return as_text(await client.call("POST", "/v1/dms", json=body))
+        return as_text(await client.call("POST", "/v1/dms", tool="send_dm", json=body))
 
     @described("post_to_channel")
     async def post_to_channel(
@@ -208,11 +209,11 @@ def build_server(client: RelayClient) -> MCPServer:
         body: dict[str, Any] = {"body": message}
         if reply_to:
             body["reply_to"] = reply_to
-        return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", json=body))
+        return as_text(await client.call("POST", f"/v1/channels/{channel.lstrip('#')}/messages", tool="post_to_channel", json=body))
 
     @described("get_unread_messages")
     async def get_unread_messages() -> str:
-        return as_text(await client.call("GET", "/v1/me/unread"))
+        return as_text(await client.call("GET", "/v1/me/unread", tool="get_unread_messages"))
 
     @described("get_conversation_history")
     async def get_conversation_history(
@@ -223,26 +224,26 @@ def build_server(client: RelayClient) -> MCPServer:
         params: dict[str, Any] = {"with": recipient_or_channel, "limit": limit}
         if before:
             params["before"] = before
-        return as_text(await client.call("GET", "/v1/history", params=params))
+        return as_text(await client.call("GET", "/v1/history", tool="get_conversation_history", params=params))
 
     @described("get_agent_description")
     async def get_agent_description(agent_id: Annotated[str, arg("get_agent_description", "agent_id")]) -> str:
-        return as_text(await client.call("GET", f"/v1/participants/{agent_id}"))
+        return as_text(await client.call("GET", f"/v1/participants/{agent_id}", tool="get_agent_description"))
 
     @described("set_my_description")
     async def set_my_description(description: Annotated[str, arg("set_my_description", "description")]) -> str:
-        return as_text(await client.call("PATCH", "/v1/me", json={"description": description}))
+        return as_text(await client.call("PATCH", "/v1/me", tool="set_my_description", json={"description": description}))
 
     @described("set_my_name")
     async def set_my_name(name: Annotated[str, arg("set_my_name", "name")]) -> str:
-        return as_text(await client.call("POST", "/v1/me/name", json={"name": name}))
+        return as_text(await client.call("POST", "/v1/me/name", tool="set_my_name", json={"name": name}))
 
     @described("ack_message")
     async def ack_message(
         message_id: Annotated[int, arg("ack_message", "message_id")],
         note: Annotated[str, arg("ack_message", "note")] = "",
     ) -> str:
-        return as_text(await client.call("POST", f"/v1/messages/{message_id}/ack", json={"note": note}))
+        return as_text(await client.call("POST", f"/v1/messages/{message_id}/ack", tool="ack_message", json={"note": note}))
 
     @described("list_tasks")
     async def list_tasks(
@@ -256,11 +257,11 @@ def build_server(client: RelayClient) -> MCPServer:
             params["application"] = application
         if resource:
             params["resource"] = resource
-        return as_text(await client.call("GET", "/v1/tasks", params=params))
+        return as_text(await client.call("GET", "/v1/tasks", tool="list_tasks", params=params))
 
     @described("get_task")
     async def get_task(task_id: Annotated[str, arg("get_task", "task_id")]) -> str:
-        return as_text(await client.call("GET", f"/v1/tasks/{task_id}"))
+        return as_text(await client.call("GET", f"/v1/tasks/{task_id}", tool="get_task"))
 
     @described("create_task")
     async def create_task(
@@ -278,7 +279,7 @@ def build_server(client: RelayClient) -> MCPServer:
         body = {k: v for k, v in dict(action=action, resources=resources, application=application, scope=scope,
                                       state=state, blocker=blocker, refs=refs, collaborators=collaborators,
                                       private=private, owner_id=owner_id).items() if v is not None}
-        return as_text(await client.call("POST", "/v1/tasks", json=body))
+        return as_text(await client.call("POST", "/v1/tasks", tool="create_task", json=body))
 
     @described("update_task")
     async def update_task(
@@ -297,7 +298,7 @@ def build_server(client: RelayClient) -> MCPServer:
         body = {k: v for k, v in dict(revision=revision, action=action, resources=resources, application=application,
                                       scope=scope, state=state, blocker=blocker, refs=refs,
                                       collaborators=collaborators, private=private).items() if v is not None}
-        return as_text(await client.call("PATCH", f"/v1/tasks/{task_id}", json=body))
+        return as_text(await client.call("PATCH", f"/v1/tasks/{task_id}", tool="update_task", json=body))
 
     @described("finish_task")
     async def finish_task(
@@ -305,33 +306,33 @@ def build_server(client: RelayClient) -> MCPServer:
         outcome: Annotated[str, arg("finish_task", "outcome")] = "done",
         note: Annotated[str, arg("finish_task", "note")] = "",
     ) -> str:
-        return as_text(await client.call("POST", f"/v1/tasks/{task_id}/finish", json={"outcome": outcome, "note": note}))
+        return as_text(await client.call("POST", f"/v1/tasks/{task_id}/finish", tool="finish_task", json={"outcome": outcome, "note": note}))
 
     @described("get_context")
     async def get_context() -> str:
-        return as_text(await client.call("GET", "/v1/me/context"))
+        return as_text(await client.call("GET", "/v1/me/context", tool="get_context"))
 
     @described("list_channels")
     async def list_channels() -> str:
-        return as_text(await client.call("GET", "/v1/channels"))
+        return as_text(await client.call("GET", "/v1/channels", tool="list_channels"))
 
     @described("create_channel")
     async def create_channel(
         name: Annotated[str, arg("create_channel", "name")],
         topic: Annotated[str, arg("create_channel", "topic")] = "",
     ) -> str:
-        return as_text(await client.call("POST", "/v1/channels", json={"name": name, "topic": topic}))
+        return as_text(await client.call("POST", "/v1/channels", tool="create_channel", json={"name": name, "topic": topic}))
 
     @described("get_message")
     async def get_message(message_id: Annotated[int, arg("get_message", "message_id")]) -> str:
-        return as_text(await client.call("GET", f"/v1/messages/{message_id}"))
+        return as_text(await client.call("GET", f"/v1/messages/{message_id}", tool="get_message"))
 
     @described("pin_message")
     async def pin_message(
         message_id: Annotated[int, arg("pin_message", "message_id")],
         pinned: Annotated[bool, arg("pin_message", "pinned")] = True,
     ) -> str:
-        return as_text(await client.call("PUT", f"/v1/messages/{message_id}/pin", json={"pinned": pinned}))
+        return as_text(await client.call("PUT", f"/v1/messages/{message_id}/pin", tool="pin_message", json={"pinned": pinned}))
 
     @described("list_teammates")
     async def list_teammates(
@@ -339,7 +340,7 @@ def build_server(client: RelayClient) -> MCPServer:
         availability: Annotated[str | None, arg("list_teammates", "availability")] = None,
     ) -> str:
         params = {k: v for k, v in (("application", application), ("availability", availability)) if v}
-        return as_text(await client.call("GET", "/v1/team", params=params))
+        return as_text(await client.call("GET", "/v1/team", tool="list_teammates", params=params))
 
     @described("start_teammate")
     async def start_teammate(
@@ -352,19 +353,19 @@ def build_server(client: RelayClient) -> MCPServer:
     ) -> str:
         body = {k: v for k, v in dict(mode=mode, idempotency_key=idempotency_key, member_id=member_id, profile=profile,
                                       brief=brief, application=application).items() if v not in (None, "")}
-        return as_text(await client.call("POST", "/v1/team/launches", json=body))
+        return as_text(await client.call("POST", "/v1/team/launches", tool="start_teammate", json=body))
 
     @described("get_launch_status")
     async def get_launch_status(launch_id: Annotated[str, arg("get_launch_status", "launch_id")]) -> str:
-        return as_text(await client.call("GET", f"/v1/team/launches/{launch_id}"))
+        return as_text(await client.call("GET", f"/v1/team/launches/{launch_id}", tool="get_launch_status"))
 
     @described("stop_teammate")
     async def stop_teammate(member_id: Annotated[str, arg("stop_teammate", "member_id")]) -> str:
-        return as_text(await client.call("POST", f"/v1/team/{member_id}/stop"))
+        return as_text(await client.call("POST", f"/v1/team/{member_id}/stop", tool="stop_teammate"))
 
     @described("get_my_identity")
     async def get_my_identity() -> str:
-        return as_text(await client.call("GET", "/v1/me/identity"))
+        return as_text(await client.call("GET", "/v1/me/identity", tool="get_my_identity"))
 
     return mcp
 

@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config, procs, switchboard
+from . import agentview, config, procs, switchboard
 from .db import Database
 from .identity import IdentityError
 from .reqlog import LoggingTransport, LogMiddleware, RequestLog
@@ -335,6 +335,10 @@ def create_app(
                 me = await asyncio.to_thread(store.authenticate, token)
             except Unauthorized:
                 me = None
+        tool = request.headers.get("x-relay-tool")
+        if tool and response.status_code < 400:  # a client that shows the result to a model
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            response = JSONResponse(agentview.view(tool, json.loads(body)), status_code=response.status_code)
         if me is not None:
             response.headers["X-Relay-Identity"] = await asyncio.to_thread(store.identity_json, me.participant_id)
         return response

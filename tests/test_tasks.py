@@ -63,7 +63,7 @@ def test_finishing_keeps_history_and_stops_nobody(store):
     a = agent(store, 1)
     t = store.create_task(a, "Fix flaky test", resources=["ci"])
     done = store.finish_task(a, t["ref"], "done", "fixed in 3f2a1c")
-    assert (done["state"], done["blocker"], done["permitted"]) == ("done", "fixed in 3f2a1c", ["update"])
+    assert (done["state"], done["blocker"], done["note"], done["permitted"]) == ("done", None, "fixed in 3f2a1c", ["update"])
     assert store.list_tasks(a) == [] and store.list_tasks(a, include_finished=True)[0]["ref"] == "T1"
     assert store.get_participant(a)["status"] == "online"
     with pytest.raises(Exception):

@@ -113,7 +113,7 @@ def test_swept_shim_can_reclaim_its_conversation(store):
 
 def test_unbound_shim_cannot_send(store):
     s = shim(store, [100])
-    with pytest.raises(RelayError, match="not bound"):
+    with pytest.raises(RelayError, match="isn't identified yet"):
         store.post_to_channel(caller(store, s["token"]), "general", "hi")
 
 
@@ -553,7 +553,7 @@ def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
     store.wake_check("claude-code", "sb")
     grants = [store.send_dm(ca, b, f"m{i}")["message"] for i in range(6)]
     assert [g["granted_delivery"] for g in grants] == ["immediate"] * 4 + ["normal"] * 2
-    assert "limit reached" in grants[-1]["downgrade_reason"]
+    assert "which is the limit" in grants[-1]["downgrade_reason"]
     boss = Caller(participant_id="thomas")
     assert all(
         store.send_dm(boss, b, "x")["message"]["granted_delivery"] == "immediate"
@@ -588,7 +588,7 @@ def test_mention_reaches_the_agent_and_is_read_once(store):
     assert "Previous context:" in w and "unmentioned chatter" in w
     new = w.split("--- New messages ---")[1]
     assert f"[{sent['id']} | " in new and "(mentions you): @relay-dev is this yours?" in new
-    assert "Respond if you have something to contribute or are being addressed." in w
+    assert "If no response is needed, continue your current work silently." in w
     # Shown in the wake, so read: no notice and nothing unread afterwards.
     assert store.inbox_notice("claude-code", "sb")["context"] is None
     assert store.get_unread(cb) == []

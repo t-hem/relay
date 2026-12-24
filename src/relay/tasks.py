@@ -71,14 +71,15 @@ class TasksMixin:
                     if _norm(r) in mine:
                         overlaps.append({"task": f"T{o['id']}", "owner_id": o["owner_id"],
                                          "owner": self._name_of(c, o["owner_id"]), "resource": mine[_norm(r)],
-                                         "suggestion": f"DM {o['owner_id']} before you both change it"})
+                                         "suggestion": f"check whether your work really conflicts; if it does, DM {o['owner_id']} first"})
         manage = viewer == HUMAN_ID or self._can_manage_task(c, viewer, row, collaborators)
         return {
             "id": row["id"], "ref": f"T{row['id']}", "application": row["application"] or None,
             "scope": row["scope"] or None, "action": row["action"],
             "owner_id": row["owner_id"], "owner": self._name_of(c, row["owner_id"]),
             "lead_id": row["lead_id"], "collaborators": collaborators, "resources": resources,
-            "state": row["state"], "blocker": row["blocker"] or None, "refs": json.loads(row["refs"]),
+            "state": row["state"], "blocker": (row["blocker"] or None) if row["state"] in OPEN else None,
+            "note": (row["blocker"] or None) if row["state"] in FINISHED else None, "refs": json.loads(row["refs"]),
             "private": bool(row["private"]), "revision": row["revision"],
             "created_by": row["created_by"], "created_at": row["created_at"], "updated_at": row["updated_at"],
             "finished_at": row["finished_at"], "stale": stale, "overlaps": overlaps,

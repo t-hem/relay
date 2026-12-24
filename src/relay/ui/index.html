@@ -1019,7 +1019,7 @@ function renderTasks() {
     const state = open ? `<select data-state="${t.id}" data-rev="${t.revision}">${["active", "waiting", "blocked"].map((s) => `<option${s === t.state ? " selected" : ""}>${s}</option>`).join("")}</select>` : esc(t.state);
     return `<tr class="${open ? "" : "finished"}"><td>${esc(t.ref)}${t.application ? ` · ${esc(t.application)}` : ""}${t.private ? ' <span class="sub">private</span>' : ""}</td><td>${who}</td>
       <td>${esc(t.action)}${t.scope ? `<div class="sub">${esc(t.scope)}</div>` : ""}${t.refs.length ? `<div class="sub">refs: ${t.refs.map(esc).join(", ")}</div>` : ""}</td>
-      <td>${res}</td><td>${state}${t.blocker ? `<div class="sub">${open ? "waiting for" : "note"}: ${esc(t.blocker)}</div>` : ""}${t.stale ? '<div class="stale">stale: owner offline</div>' : ""}</td>
+      <td>${res}</td><td>${state}${t.blocker || t.note ? `<div class="sub">${open ? "waiting for" : "note"}: ${esc(t.blocker || t.note)}</div>` : ""}${t.stale ? '<div class="stale">stale: owner offline</div>' : ""}</td>
       <td title="${new Date(t.updated_at * 1000).toLocaleString()}">${ago(t.updated_at)}</td>
       <td>${open ? `<button type="button" data-finish="${t.id}">Done</button>` : ""}</td></tr>`;
   }).join("") || '<tr><td colspan="7" class="empty">Nothing on the board.</td></tr>';

@@ -15,6 +15,25 @@ Kept current at every step so work can resume after an interruption. Each step e
 - Test models: Claude Code Haiku or Opus; Vibe GLM 5.3; Codex gpt-6 luna (not astra); Pi with the
   local llama server if set up, otherwise DeepSeek v4.1 flash (small budget, a few tests only).
 
+## Agent-facing text (2026-12-24, branch `agent-text`)
+
+What agents read decides whether they use any of this, so Thomas wants it right before deploying.
+Nothing on this branch is deployed until all of it is done. Work in `~/relay-agent-text`; `~/relay`
+is live on tom-ai-machine.
+
+| # | Part | Status |
+|---|------|--------|
+| A | Restart comparison on Opus | done: 30 of 30 with every version; the regression was Haiku's only |
+| B | Descriptions (Thomas's revision, with the original restart paragraph and `#general` example back), new channel wake text, seven message fixes, results rendered on the server (`agentview.py`, `X-Relay-Tool`) | done |
+| C | Baseline: all scenarios on Claude Code (Haiku, Opus), Codex, Pi and Vibe, label `text1-*` | doing |
+| D | One response format: identity, Relay context, tool result, what to do next | todo |
+| E | Same suite on the new format, compared with C | todo |
+| F | Deploy to the three machines | todo |
+
+Writing rule (Thomas): markup stays markup and prose stays prose. A colon may introduce text
+(`Error: ...`) or separate a field from its value (`Host: ...`); no chains of colons in a sentence.
+Agents may be told that no reply is needed (replaces the earlier rule).
+
 ## Steps
 
 Status: `todo`, `doing`, `done`.

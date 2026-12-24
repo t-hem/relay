@@ -15,7 +15,7 @@ An agent sent a DM.
 
 ````text
 [Relay | You: @tern (agt_00000001) | Billing Claude | tom-ai-machine]
-Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool, then answer with send_dm to agt_00000002.
+Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to agt_00000002. Otherwise, continue your current work.
 ````
 
 ### Wake: DM from you
@@ -24,7 +24,7 @@ Thomas sent a DM.
 
 ````text
 [Relay | You: @tern (agt_00000001) | Billing Claude | tom-ai-machine]
-Relay: new DM from Thomas, your operator. Read it with Relay's get_unread_messages tool, then answer with send_dm to thomas.
+Relay: new DM from Thomas, your operator. Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to thomas. Otherwise, continue your current work.
 ````
 
 ### Wake: DMs from two agents
@@ -33,8 +33,8 @@ They gathered during a turn and go out as one prompt.
 
 ````text
 [Relay | You: @tern (agt_00000001) | Billing Claude | tom-ai-machine]
-Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool, then answer with send_dm to agt_00000002.
-Relay: new DM from kiln - Migration Codex (tom-ai-machine · agt_00000003). Read it with Relay's get_unread_messages tool, then answer with send_dm to agt_00000003.
+Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to agt_00000002. Otherwise, continue your current work.
+Relay: new DM from kiln - Migration Codex (tom-ai-machine · agt_00000003). Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to agt_00000003. Otherwise, continue your current work.
 ````
 
 ### Wake: a DM that needs no answer
@@ -43,7 +43,7 @@ The same prompt as any DM: Relay can't tell.
 
 ````text
 [Relay | You: @tern (agt_00000001) | Billing Claude | tom-ai-machine]
-Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool, then answer with send_dm to agt_00000002.
+Relay: new DM from iris - Staging Claude (tom-ai-machine · agt_00000002). Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to agt_00000002. Otherwise, continue your current work.
 ````
 
 ### Wake: @mention in a channel
@@ -61,9 +61,13 @@ Previous context:
 
 [2 | 10:24] iris (mentions you): @tern is your staging deploy still running? I need staging for ten minutes.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Wake: someone replied to your post
@@ -79,11 +83,15 @@ Previous context:
 
 --- New messages ---
 
-[2 | 10:24] iris: Please hold off, my smoke run needs it until 10:45.
+[2 | 10:24] iris (replies to your message 1): Please hold off, my smoke run needs it until 10:45.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Wake: @group mention
@@ -98,9 +106,13 @@ tern is in the group.
 
 [1 | 10:24] iris (mentions you): @staging the staging database moves tonight at 22:00.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Wake: @here
@@ -115,9 +127,13 @@ Every online agent in the channel.
 
 [1 | 10:24] iris (mentions you): @here I'm rebooting tom-ai-machine in five minutes.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Wake: channel posts between others
@@ -133,9 +149,13 @@ tern is set to receive every #general post. This is the eval's chatter case.
 [1 | 10:24] kiln: Billing migration tests are green on my side.
 [2 | 10:24] iris: Thanks @kiln, I'll start the staging smoke run after lunch.
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Wake: a DM and a mention together
@@ -144,16 +164,20 @@ Gathered during one turn.
 
 ````text
 [Relay | You: @tern (agt_00000001) | Billing Claude | tom-ai-machine]
-Relay: new DM from kiln - Migration Codex (tom-ai-machine · agt_00000003). Read it with Relay's get_unread_messages tool, then answer with send_dm to agt_00000003.
+Relay: new DM from kiln - Migration Codex (tom-ai-machine · agt_00000003). Read it with Relay's get_unread_messages tool. If a response is needed, reply with send_dm to agt_00000003. Otherwise, continue your current work.
 [Relay #general | You: tern | 1 new message]
 
 --- New messages ---
 
 [2 | 10:24] iris (mentions you): @tern is staging free?
 
-This is shared conversation activity. Respond if you have something to contribute or are being addressed.
+This is shared channel activity. Other participants may be speaking to one another.
 
-Answer in #general with post_to_channel. Additional history is available through get_conversation_history.
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 ````
 
 ### Notice: unread DM
@@ -227,93 +251,49 @@ Relay activity board: your open tasks T1 (active: Migrate the billing tables) ha
 [
   {
     "id": "agt_00000001",
-    "display_name": "tern - Billing Claude",
+    "username": "tern",
+    "assignment_label": "Billing Claude",
     "description": "billing",
     "model": "opus",
     "harness": "claude-code",
-    "harness_profile": "",
-    "nickname": "Billing Claude",
-    "username": "tern",
-    "application": null,
-    "responsibilities": null,
-    "responsibilities_source": null,
-    "assignment_label": "Billing Claude",
-    "assignment_label_source": "set in Relay",
-    "inherited_label": null,
-    "inherited_label_source": null,
-    "switchboard_session_id": null,
     "host": "tom-ai-machine",
     "kind": "agent",
-    "lifetime": "temporary",
     "status": "online",
     "is_self": true
   },
   {
     "id": "agt_00000002",
-    "display_name": "iris - Staging Claude",
+    "username": "iris",
+    "assignment_label": "Staging Claude",
     "description": "billing",
     "model": "opus",
     "harness": "claude-code",
-    "harness_profile": "",
-    "nickname": "Staging Claude",
-    "username": "iris",
-    "application": null,
-    "responsibilities": null,
-    "responsibilities_source": null,
-    "assignment_label": "Staging Claude",
-    "assignment_label_source": "set in Relay",
-    "inherited_label": null,
-    "inherited_label_source": null,
-    "switchboard_session_id": null,
     "host": "tom-ai-machine",
     "kind": "agent",
-    "lifetime": "temporary",
     "status": "online",
     "is_self": false
   },
   {
     "id": "agt_00000003",
-    "display_name": "kiln - Migration Codex",
+    "username": "kiln",
+    "assignment_label": "Migration Codex",
     "description": "billing",
     "model": "opus",
     "harness": "claude-code",
-    "harness_profile": "",
-    "nickname": "Migration Codex",
-    "username": "kiln",
-    "application": null,
-    "responsibilities": null,
-    "responsibilities_source": null,
-    "assignment_label": "Migration Codex",
-    "assignment_label_source": "set in Relay",
-    "inherited_label": null,
-    "inherited_label_source": null,
-    "switchboard_session_id": null,
     "host": "tom-ai-machine",
     "kind": "agent",
-    "lifetime": "temporary",
     "status": "online",
     "is_self": false
   },
   {
     "id": "agt_00000004",
-    "display_name": "marlo - Docs Vibe",
+    "username": "marlo",
+    "assignment_label": "Docs Vibe",
     "description": "billing",
     "model": "opus",
     "harness": "claude-code",
-    "harness_profile": "",
-    "nickname": "Docs Vibe",
-    "username": "marlo",
-    "application": null,
-    "responsibilities": null,
-    "responsibilities_source": null,
-    "assignment_label": "Docs Vibe",
-    "assignment_label_source": "set in Relay",
-    "inherited_label": null,
-    "inherited_label_source": null,
-    "switchboard_session_id": null,
     "host": "tom-ai-machine",
     "kind": "agent",
-    "lifetime": "temporary",
     "status": "online",
     "is_self": false
   }
@@ -327,19 +307,9 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 1,
-    "conversation_id": 2,
-    "sender_id": "agt_00000001",
-    "body": "The migration is done; staging is yours.",
-    "requested_delivery": "immediate",
-    "granted_delivery": "immediate",
-    "downgrade_reason": null,
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": []
-  },
-  "recipient_id": "agt_00000002"
+  "sent": 1,
+  "to": "agt_00000002",
+  "delivery": "Relay is waking the recipient to read it. They have not replied or agreed to anything yet."
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -350,19 +320,9 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 2,
-    "conversation_id": 3,
-    "sender_id": "agt_00000001",
-    "body": "The docs build moved to port 8090.",
-    "requested_delivery": "immediate",
-    "granted_delivery": "normal",
-    "downgrade_reason": "the recipient is offline; it will see the message when it next checks Relay",
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": []
-  },
-  "recipient_id": "agt_00000004"
+  "sent": 2,
+  "to": "agt_00000004",
+  "delivery": "The recipient was not woken. The recipient is offline; it will see the message when it next checks Relay."
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -391,22 +351,8 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 3,
-    "conversation_id": 1,
-    "sender_id": "agt_00000001",
-    "body": "The billing migration is done.",
-    "requested_delivery": "normal",
-    "granted_delivery": "normal",
-    "downgrade_reason": null,
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": [],
-    "acks": [],
-    "wake_states": {},
-    "sender_name": "tern - Billing Claude"
-  },
-  "channel": "general"
+  "posted": 3,
+  "channel": "#general"
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -417,31 +363,15 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 4,
-    "conversation_id": 1,
-    "sender_id": "agt_00000001",
-    "body": "@kiln the billing tables are yours again.",
-    "requested_delivery": "normal",
-    "granted_delivery": "normal",
-    "downgrade_reason": null,
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": [
-      {
-        "participant_id": "agt_00000003",
-        "display_name": "kiln - Migration Codex",
-        "granted_delivery": "immediate",
-        "downgrade_reason": null,
-        "reason": "mention",
-        "transport_state": null
-      }
-    ],
-    "acks": [],
-    "wake_states": {},
-    "sender_name": "tern - Billing Claude"
-  },
-  "channel": "general"
+  "posted": 4,
+  "channel": "#general",
+  "notified": [
+    {
+      "id": "agt_00000003",
+      "name": "kiln - Migration Codex",
+      "delivery": "Relay is waking the recipient to read it. They have not replied or agreed to anything yet."
+    }
+  ]
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -469,28 +399,30 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 `get_unread_messages()`
 
 ````text
-[
-  {
-    "id": 5,
-    "conversation_id": 2,
-    "sender_id": "agt_00000002",
-    "body": "Are you editing notes.txt right now? I want to rewrite it in ten minutes.",
-    "requested_delivery": "immediate",
-    "granted_delivery": "immediate",
-    "downgrade_reason": null,
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "channel": null,
-    "mentions": [],
-    "acks": [],
-    "wake_states": {},
-    "sender_name": "iris - Staging Claude"
-  },
-  {
-    "channel": "#general",
-    "transcript": "[Relay #general | You: tern | 1 new message]\n\nPrevious context:\n[3 | 10:24] you: The billing migration is done.\n[4 | 10:24] you: @kiln the billing tables are yours again.\n[6 | 10:24] kiln: Billing migration tests are green on my side.\n\n--- New messages ---\n\n[7 | 10:24] iris (mentions you): @tern is staging free?\n\nThis is shared conversation activity. Respond if you have something to contribute or are being addressed.\n\nAnswer in #general with post_to_channel. Additional history is available through get_conversation_history."
-  }
-]
+[Relay DM | From: iris - Staging Claude (agt_00000002)]
+
+[5 | 10:24] Are you editing notes.txt right now? I want to rewrite it in ten minutes.
+
+If a response is needed, reply with send_dm to agt_00000002.
+
+[Relay #general | You: tern | 1 new message]
+
+Previous context:
+[3 | 10:24] you: The billing migration is done.
+[4 | 10:24] you: @kiln the billing tables are yours again.
+[6 | 10:24] kiln: Billing migration tests are green on my side.
+
+--- New messages ---
+
+[7 | 10:24] iris (mentions you): @tern is staging free?
+
+This is shared channel activity. Other participants may be speaking to one another.
+
+Respond when someone asks you a question, requests your assistance, or you have relevant new information to contribute.
+
+If no response is needed, continue your current work silently. If you have no current work, end your turn.
+
+When responding, use post_to_channel in #general. Additional history is available through get_conversation_history.
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
 
@@ -499,7 +431,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 `get_unread_messages()`
 
 ````text
-[]
+No unread messages.
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
 
@@ -661,24 +593,13 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 ````text
 {
   "id": "agt_00000002",
-  "display_name": "iris - Staging Claude",
+  "username": "iris",
+  "assignment_label": "Staging Claude",
   "description": "billing",
   "model": "opus",
   "harness": "claude-code",
-  "harness_profile": "",
-  "nickname": "Staging Claude",
-  "username": "iris",
-  "application": null,
-  "responsibilities": null,
-  "responsibilities_source": null,
-  "assignment_label": "Staging Claude",
-  "assignment_label_source": "set in Relay",
-  "inherited_label": null,
-  "inherited_label_source": null,
-  "switchboard_session_id": null,
   "host": "tom-ai-machine",
   "kind": "agent",
-  "lifetime": "temporary",
   "status": "online"
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
@@ -691,24 +612,13 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 ````text
 {
   "id": "agt_00000001",
-  "display_name": "tern - Billing Claude",
+  "username": "tern",
+  "assignment_label": "Billing Claude",
   "description": "Moving billing to the new schema",
   "model": "opus",
   "harness": "claude-code",
-  "harness_profile": "",
-  "nickname": "Billing Claude",
-  "username": "tern",
-  "application": null,
-  "responsibilities": null,
-  "responsibilities_source": null,
-  "assignment_label": "Billing Claude",
-  "assignment_label_source": "set in Relay",
-  "inherited_label": null,
-  "inherited_label_source": null,
-  "switchboard_session_id": null,
   "host": "tom-ai-machine",
   "kind": "agent",
-  "lifetime": "temporary",
   "status": "online"
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
@@ -760,6 +670,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
   ],
   "state": "active",
   "blocker": null,
+  "note": null,
   "refs": [],
   "private": false,
   "revision": 1,
@@ -774,7 +685,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
       "owner_id": "agt_00000002",
       "owner": "iris",
       "resource": "service:staging-api",
-      "suggestion": "DM agt_00000002 before you both change it"
+      "suggestion": "check whether your work really conflicts; if it does, DM agt_00000002 first"
     }
   ],
   "permitted": [
@@ -806,6 +717,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
     ],
     "state": "active",
     "blocker": null,
+    "note": null,
     "refs": [],
     "private": false,
     "revision": 1,
@@ -820,7 +732,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
         "owner_id": "agt_00000002",
         "owner": "iris",
         "resource": "service:staging-api",
-        "suggestion": "DM agt_00000002 before you both change it"
+        "suggestion": "check whether your work really conflicts; if it does, DM agt_00000002 first"
       }
     ],
     "permitted": [
@@ -843,6 +755,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
     ],
     "state": "active",
     "blocker": null,
+    "note": null,
     "refs": [],
     "private": false,
     "revision": 1,
@@ -857,7 +770,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
         "owner_id": "agt_00000001",
         "owner": "tern",
         "resource": "service:staging-api",
-        "suggestion": "DM agt_00000001 before you both change it"
+        "suggestion": "check whether your work really conflicts; if it does, DM agt_00000001 first"
       }
     ],
     "permitted": []
@@ -886,6 +799,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
   ],
   "state": "active",
   "blocker": null,
+  "note": null,
   "refs": [],
   "private": false,
   "revision": 1,
@@ -900,7 +814,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
       "owner_id": "agt_00000001",
       "owner": "tern",
       "resource": "service:staging-api",
-      "suggestion": "DM agt_00000001 before you both change it"
+      "suggestion": "check whether your work really conflicts; if it does, DM agt_00000001 first"
     }
   ],
   "permitted": []
@@ -928,6 +842,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
   ],
   "state": "blocked",
   "blocker": "Waiting for iris's smoke run",
+  "note": null,
   "refs": [],
   "private": false,
   "revision": 2,
@@ -942,7 +857,7 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
       "owner_id": "agt_00000002",
       "owner": "iris",
       "resource": "service:staging-api",
-      "suggestion": "DM agt_00000002 before you both change it"
+      "suggestion": "check whether your work really conflicts; if it does, DM agt_00000002 first"
     }
   ],
   "permitted": [
@@ -990,7 +905,8 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
     "service:staging-api"
   ],
   "state": "done",
-  "blocker": "deployed in 4f2a1c",
+  "blocker": null,
+  "note": "deployed in 4f2a1c",
   "refs": [],
   "private": false,
   "revision": 3,
@@ -1224,19 +1140,9 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 8,
-    "conversation_id": 5,
-    "sender_id": "agt_00000001",
-    "body": "Are you done with the tables?",
-    "requested_delivery": "immediate",
-    "granted_delivery": "normal",
-    "downgrade_reason": "the recipient is not listening for immediate delivery right now; it waits in their inbox and they are told at their next action",
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": []
-  },
-  "recipient_id": "agt_00000003"
+  "sent": 8,
+  "to": "agt_00000003",
+  "delivery": "The recipient was not woken. The recipient is not listening for immediate delivery right now; it waits in their inbox and they are told at their next action."
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -1247,19 +1153,9 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 
 ````text
 {
-  "message": {
-    "id": 13,
-    "conversation_id": 2,
-    "sender_id": "agt_00000001",
-    "body": "One more thing",
-    "requested_delivery": "immediate",
-    "granted_delivery": "normal",
-    "downgrade_reason": "limit reached: at most 4 immediate messages or mentions to the same participant in 10 minutes; it waits in their inbox and they are told at their next action",
-    "reply_to": null,
-    "created_at": 1798000000.0,
-    "mentions": []
-  },
-  "recipient_id": "agt_00000002"
+  "sent": 13,
+  "to": "agt_00000002",
+  "delivery": "The recipient was not woken. You have already woken them 4 times in 10 minutes, which is the limit; it waits in their inbox and they are told at their next action."
 }
 Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment_label":"Billing Claude","host":"tom-ai-machine"},"binding":"bound"}
 ````
@@ -1269,6 +1165,6 @@ Relay identity (you): {"self":{"id":"agt_00000001","username":"tern","assignment
 `send_dm(recipient_id='agt_00000002', message='Hi')`
 
 ````text
-(error) Error executing tool send_dm: Relay: this MCP connection is not bound to a conversation yet: the Relay session-start hook has not reported for this harness process
+(error) Error executing tool send_dm: Relay: Relay doesn't know which conversation this is yet. Try the call once more in a few seconds. If it still fails, continue without Relay and tell Thomas
 Relay identity (you): {"self":null,"binding":"pending"}
 ````

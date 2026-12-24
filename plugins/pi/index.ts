@@ -88,9 +88,10 @@ function identityText(): string {
     : 'Relay identity (you): {"self":null,"binding":"pending"} (Relay identity pending)';
 }
 
-async function request(method: string, route: string, body?: unknown, token?: string, timeoutMs = 10_000): Promise<any> {
+async function request(method: string, route: string, body?: unknown, token?: string, timeoutMs = 10_000, tool = ""): Promise<any> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
+  if (tool) headers["x-relay-tool"] = tool; // Relay answers with what the model should see
   const r = await fetch(URL_BASE + route, {
     method,
     headers,
@@ -139,11 +140,11 @@ export default function (pi: ExtensionAPI) {
   }
 
   /** Call the Relay API as this session, registering again if the registration was swept. */
-  async function call(method: string, route: string, body?: unknown): Promise<any> {
+  async function call(method: string, route: string, body?: unknown, tool = ""): Promise<any> {
     for (const attempt of [1, 2]) {
       const t = token ?? (await register());
       try {
-        return await request(method, route, body, t);
+        return await request(method, route, body, t, undefined, tool);
       } catch (e: any) {
         if (e?.status === 401 && attempt === 1) { token = undefined; continue; }
         throw e;
@@ -257,7 +258,8 @@ export default function (pi: ExtensionAPI) {
       param: (p: string) => renderRefs(t.parameters[p]),
     };
   };
-  const tool = (name: string, parameters: (param: (p: string) => string) => any, run: (p: any) => Promise<unknown>) => {
+  type Call = (method: string, route: string, body?: unknown) => Promise<any>;
+  const tool = (name: string, parameters: (param: (p: string) => string) => any, run: (p: any, call: Call) => Promise<unknown>) => {
     const text = prose(name);
     pi.registerTool({
       name: `relay_${name}`, label: text.label, description: text.description, parameters: parameters(text.param),
@@ -266,7 +268,7 @@ export default function (pi: ExtensionAPI) {
         // Every result, errors included, ends with the caller's identity; the payload is unchanged.
         let result;
         try {
-          result = json(await run(params));
+          result = json(await run(params, (method, route, body) => call(method, route, body, name)));
         } catch (e: any) {
           throw new Error(`${e?.message ?? e}\n${identityText()}`);
         }
@@ -276,46 +278,46 @@ export default function (pi: ExtensionAPI) {
     } as any);
   };
 
-  tool("who_is_online", () => Type.Object({}), () => call("GET", "/v1/participants?online=true"));
+  tool("who_is_online", () => Type.Object({}), (_p, call) => call("GET", "/v1/participants?online=true"));
 
   tool("send_dm", (d) => Type.Object({
       recipient_id: Type.String({ description: d("recipient_id") }),
       message: Type.String({ description: d("message") }),
       reply_to: Type.Optional(Type.Integer({ description: d("reply_to") })),
     }),
-    (p) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
+    (p, call) => call("POST", "/v1/dms", { recipient_id: p.recipient_id, body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
 
   tool("post_to_channel", (d) => Type.Object({
       channel: Type.String({ description: d("channel") }),
       message: Type.String({ description: d("message") }),
       reply_to: Type.Optional(Type.Integer({ description: d("reply_to") })),
     }),
-    (p) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
+    (p, call) => call("POST", `/v1/channels/${encodeURIComponent(p.channel.replace(/^#/, ""))}/messages`, { body: p.message, ...(p.reply_to ? { reply_to: p.reply_to } : {}) }));
 
-  tool("get_unread_messages", () => Type.Object({}), () => call("GET", "/v1/me/unread"));
+  tool("get_unread_messages", () => Type.Object({}), (_p, call) => call("GET", "/v1/me/unread"));
 
   tool("get_conversation_history", (d) => Type.Object({
       recipient_or_channel: Type.String({ description: d("recipient_or_channel") }),
       limit: Type.Optional(Type.Number({ description: d("limit") })),
       before: Type.Optional(Type.Number({ description: d("before") })),
     }),
-    (p) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}` +
+    (p, call) => call("GET", `/v1/history?with=${encodeURIComponent(p.recipient_or_channel)}&limit=${p.limit ?? 50}` +
       (p.before ? `&before=${p.before}` : "")));
 
   tool("get_agent_description", (d) => Type.Object({ agent_id: Type.String({ description: d("agent_id") }) }),
-    (p) => call("GET", `/v1/participants/${encodeURIComponent(p.agent_id)}`));
+    (p, call) => call("GET", `/v1/participants/${encodeURIComponent(p.agent_id)}`));
 
   tool("set_my_description", (d) => Type.Object({ description: Type.String({ description: d("description") }) }),
-    (p) => call("PATCH", "/v1/me", { description: p.description }));
+    (p, call) => call("PATCH", "/v1/me", { description: p.description }));
 
   tool("set_my_name", (d) => Type.Object({ name: Type.String({ description: d("name") }) }),
-    (p) => call("POST", "/v1/me/name", { name: p.name }));
+    (p, call) => call("POST", "/v1/me/name", { name: p.name }));
 
   tool("ack_message", (d) => Type.Object({
       message_id: Type.Integer({ description: d("message_id") }),
       note: Type.Optional(Type.String({ description: d("note") })),
     }),
-    (p) => call("POST", `/v1/messages/${p.message_id}/ack`, { note: p.note ?? "" }));
+    (p, call) => call("POST", `/v1/messages/${p.message_id}/ack`, { note: p.note ?? "" }));
 
   const optStr = (description: string) => Type.Optional(Type.String({ description }));
   const optStrs = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
@@ -326,17 +328,17 @@ export default function (pi: ExtensionAPI) {
   tool("list_tasks", (d) => Type.Object({
       mine: optBool(d("mine")), application: optStr(d("application")), resource: optStr(d("resource")), include_finished: optBool(d("include_finished")),
     }),
-    (p) => call("GET", `/v1/tasks?${query(p)}`));
+    (p, call) => call("GET", `/v1/tasks?${query(p)}`));
 
   tool("get_task", (d) => Type.Object({ task_id: Type.String({ description: d("task_id") }) }),
-    (p) => call("GET", `/v1/tasks/${encodeURIComponent(p.task_id)}`));
+    (p, call) => call("GET", `/v1/tasks/${encodeURIComponent(p.task_id)}`));
 
   tool("create_task", (d) => Type.Object({
       action: Type.String({ description: d("action") }), resources: optStrs(d("resources")), application: optStr(d("application")),
       scope: optStr(d("scope")), state: optStr(d("state")), blocker: optStr(d("blocker")), refs: optStrs(d("refs")),
       collaborators: optStrs(d("collaborators")), private: optBool(d("private")), owner_id: optStr(d("owner_id")),
     }),
-    (p) => call("POST", "/v1/tasks", defined(p)));
+    (p, call) => call("POST", "/v1/tasks", defined(p)));
 
   tool("update_task", (d) => Type.Object({
       task_id: Type.String({ description: d("task_id") }), revision: Type.Integer({ description: d("revision") }),
@@ -344,40 +346,40 @@ export default function (pi: ExtensionAPI) {
       state: optStr(d("state")), blocker: optStr(d("blocker")), refs: optStrs(d("refs")), collaborators: optStrs(d("collaborators")),
       private: optBool(d("private")),
     }),
-    (p) => { const { task_id, ...rest } = p; return call("PATCH", `/v1/tasks/${encodeURIComponent(task_id)}`, defined(rest)); });
+    (p, call) => { const { task_id, ...rest } = p; return call("PATCH", `/v1/tasks/${encodeURIComponent(task_id)}`, defined(rest)); });
 
   tool("finish_task", (d) => Type.Object({
       task_id: Type.String({ description: d("task_id") }), outcome: optStr(d("outcome")), note: optStr(d("note")),
     }),
-    (p) => call("POST", `/v1/tasks/${encodeURIComponent(p.task_id)}/finish`, { outcome: p.outcome ?? "done", note: p.note ?? "" }));
+    (p, call) => call("POST", `/v1/tasks/${encodeURIComponent(p.task_id)}/finish`, { outcome: p.outcome ?? "done", note: p.note ?? "" }));
 
-  tool("get_context", () => Type.Object({}), () => call("GET", "/v1/me/context"));
+  tool("get_context", () => Type.Object({}), (_p, call) => call("GET", "/v1/me/context"));
 
-  tool("list_channels", () => Type.Object({}), () => call("GET", "/v1/channels"));
+  tool("list_channels", () => Type.Object({}), (_p, call) => call("GET", "/v1/channels"));
 
   tool("create_channel", (d) => Type.Object({ name: Type.String({ description: d("name") }), topic: optStr(d("topic")) }),
-    (p) => call("POST", "/v1/channels", { name: p.name, topic: p.topic ?? "" }));
+    (p, call) => call("POST", "/v1/channels", { name: p.name, topic: p.topic ?? "" }));
 
   tool("get_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }) }),
-    (p) => call("GET", `/v1/messages/${p.message_id}`));
+    (p, call) => call("GET", `/v1/messages/${p.message_id}`));
 
   tool("pin_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }), pinned: optBool(d("pinned")) }),
-    (p) => call("PUT", `/v1/messages/${p.message_id}/pin`, { pinned: p.pinned ?? true }));
+    (p, call) => call("PUT", `/v1/messages/${p.message_id}/pin`, { pinned: p.pinned ?? true }));
 
   tool("list_teammates", (d) => Type.Object({ application: optStr(d("application")), availability: optStr(d("availability")) }),
-    (p) => call("GET", `/v1/team?${query(p)}`));
+    (p, call) => call("GET", `/v1/team?${query(p)}`));
 
   tool("start_teammate", (d) => Type.Object({
       mode: Type.String({ description: d("mode") }), idempotency_key: Type.String({ description: d("idempotency_key") }),
       member_id: optStr(d("member_id")), profile: optStr(d("profile")), brief: optStr(d("brief")), application: optStr(d("application")),
     }),
-    (p) => call("POST", "/v1/team/launches", defined(p)));
+    (p, call) => call("POST", "/v1/team/launches", defined(p)));
 
   tool("get_launch_status", (d) => Type.Object({ launch_id: Type.String({ description: d("launch_id") }) }),
-    (p) => call("GET", `/v1/team/launches/${encodeURIComponent(p.launch_id)}`));
+    (p, call) => call("GET", `/v1/team/launches/${encodeURIComponent(p.launch_id)}`));
 
   tool("stop_teammate", (d) => Type.Object({ member_id: Type.String({ description: d("member_id") }) }),
-    (p) => call("POST", `/v1/team/${encodeURIComponent(p.member_id)}/stop`));
+    (p, call) => call("POST", `/v1/team/${encodeURIComponent(p.member_id)}/stop`));
 
-  tool("get_my_identity", () => Type.Object({}), () => call("GET", "/v1/me/identity"));
+  tool("get_my_identity", () => Type.Object({}), (_p, call) => call("GET", "/v1/me/identity"));
 }

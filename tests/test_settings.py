@@ -226,7 +226,7 @@ def test_wakes_wait_while_the_agent_takes_a_turn_and_go_out_together(store):
     assert store.wake_check("claude-code", "c2")["wake"] is None
     store.turn_event("claude-code", "c2", "end")
     wake = store.wake_check("claude-code", "c2")["wake"]
-    assert "three" in wake.split("--- New messages ---")[1] and "one" not in wake.split("--- New messages ---")[1]
+    assert "three" in wake.split("--- New messages ---")[1] and ": one" not in wake.split("--- New messages ---")[1]
 
 
 def test_a_harness_that_never_reports_turn_ends_is_not_held(store):

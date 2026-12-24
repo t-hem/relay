@@ -52,12 +52,15 @@ IMMEDIATE_PER_SENDER = 12
 TURN_HOLD = 900.0
 # New channel posts shown in one transcript; older new ones are left to get_conversation_history.
 NEW_CAP = 40
-SHARED_ACTIVITY = ("This is shared conversation activity. Respond if you have something to contribute"
-                   " or are being addressed.")
+SHARED_ACTIVITY = (
+    "This is shared channel activity. Other participants may be speaking to one another.\n\n"
+    "Respond when someone asks you a question, requests your assistance, or you have relevant new information"
+    " to contribute.\n\n"
+    "If no response is needed, continue your current work silently. If you have no current work, end your turn.")
 # Harnesses whose plugin cannot start a turn on its own: only Switchboard can, through its
 # follow-up delivery, so their listener runs only inside a Switchboard terminal.
 NO_WAKE_HARNESSES = frozenset({"codex", "vibe"})
-INBOX_SUFFIX = "; it waits in their inbox and they are told at their next action"
+INBOX_SUFFIX = "; the message waits in their inbox and they are told at their next action"
 _WORD = re.compile(r"[\w-]")
 
 
@@ -361,8 +364,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
     def _require_bound(self, caller: Caller) -> str:
         if caller.participant_id is None:
             raise RelayError(
-                "this MCP connection is not bound to a conversation yet: the Relay session-start hook "
-                "has not reported for this harness process"
+                "this conversation isn't identified yet. Try the call once more in a few seconds."
+                " If it still fails, continue without Relay and tell Thomas"
             )
         return caller.participant_id
 
@@ -757,16 +760,14 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             minutes = int(IMMEDIATE_WINDOW // 60)
             if pair >= IMMEDIATE_PER_PAIR:
                 return "normal", (
-                    f"limit reached: at most {IMMEDIATE_PER_PAIR} immediate messages or mentions to the same"
-                    f" participant in {minutes} minutes{INBOX_SUFFIX}"
+                    f"you have already woken them {IMMEDIATE_PER_PAIR} times in {minutes} minutes, which is the limit{INBOX_SUFFIX}"
                 )
             total = c.execute(
                 "SELECT COUNT(*) FROM wakes WHERE sender_id = ? AND created_at > ?", (sender, since)
             ).fetchone()[0]
             if total >= IMMEDIATE_PER_SENDER and not configured:
                 return "normal", (
-                    f"limit reached: at most {IMMEDIATE_PER_SENDER} immediate messages or mentions in"
-                    f" {minutes} minutes{INBOX_SUFFIX}"
+                    f"you have already woken agents {IMMEDIATE_PER_SENDER} times in {minutes} minutes, which is the limit{INBOX_SUFFIX}"
                 )
         return "immediate", None
 
@@ -1271,7 +1272,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                     seen.add(w["sender_id"])
                     lines.append(
                         f"Relay: new DM from {self._who(senders.get(w['sender_id']))}. Read it with"
-                        f" Relay's get_unread_messages tool, then answer with send_dm to {w['sender_id']}."
+                        f" Relay's get_unread_messages tool. If a response is needed, reply with send_dm to"
+                        f" {w['sender_id']}. Otherwise, continue your current work."
                     )
             # Every channel with a live wake: the whole unread stretch, with earlier context.
             woken = {w["message_id"] for w in live if w["kind"] != "dm"}
@@ -1355,6 +1357,9 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             "SELECT message_id FROM mentions WHERE participant_id = ? AND reason IN ('mention', 'group', 'here')"
             " AND message_id >= ?",
             (me, first_id))}
+        parents = [m["reply_to"] for m in [*previous, *new] if m["reply_to"]]
+        answers_you = {r["id"] for r in c.execute(
+            f"SELECT id FROM messages WHERE sender_id = ? AND id IN ({','.join('?' * len(parents))})", (me, *parents))}
         ids = sorted({r["sender_id"] for r in [*previous, *new]})
         people = {p["id"]: p for p in c.execute(
             f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
@@ -1362,7 +1367,11 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])
             who = "you" if m["sender_id"] == me else (p["username"] or self.display_name(p)) if p else m["sender_id"]
-            tag = " (mentions you)" if m["id"] in addressed else ""
+            tags = ["mentions you"] if m["id"] in addressed else []
+            if m["reply_to"]:
+                tags.append(f"replies to your message {m['reply_to']}" if m["reply_to"] in answers_you
+                            else f"replies to message {m['reply_to']}")
+            tag = f" ({', '.join(tags)})" if tags else ""
             body = m["body"].replace("\n", "\n    ")
             return f"[{m['id']} | {self._clock(m['created_at'])}] {who}{tag}: {body}"
 
@@ -1375,7 +1384,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         if hidden:
             out += [f"({hidden} earlier new message{'s' if hidden != 1 else ''} not shown; get_conversation_history"
                     f" with before={new[0]['id']} returns them)"]
-        out += [*map(line, new), "", SHARED_ACTIVITY, "", f"Answer in #{name} with post_to_channel."
+        out += [*map(line, new), "", SHARED_ACTIVITY, "", f"When responding, use post_to_channel in #{name}."
                 f" Additional history is available through get_conversation_history."]
         c.execute("UPDATE mentions SET read_at = ? WHERE participant_id = ? AND read_at IS NULL AND message_id IN"
                   " (SELECT id FROM messages WHERE conversation_id = ? AND id >= ?)", (_now(), me, cid, first_id))
