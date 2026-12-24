@@ -35,7 +35,7 @@ Status: `todo`, `doing`, `done`.
 | 5 | Activity board (tasks) with revisions and resource overlap | done (deployed 2026-12-23) |
 | 6 | One wake pipeline with durable per-recipient intents and Bridge delivery | done (deployed 2026-12-23) |
 | 7 | Context tools (`get_context`, profiles, channels, groups, permissions) and Markdown context packet | done (deployed 2026-12-23) |
-| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | Relay side done, host by host; waiting for Switchboard S6 (only tom-ai-machine will answer at first) |
+| 8 | Keep active handover to Switchboard persistence; remove Relay's restore loop | tom-ai-machine handed over 2026-12-23; the other two hosts follow when their Switchboard enables it; then remove Relay's restore loop |
 | 9 | Teams: roster, lead tools (`list_teammates`, `start_teammate`, `get_launch_status`, `stop_teammate`), execution connector | done (deployed 2026-12-23; not yet used against a real Switchboard) |
 | 10 | Prompt-quality runs across harnesses and models | done for Claude Code, Pi and Codex; Vibe not run (see log) |
 
@@ -43,6 +43,11 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23 ~19:56: tom-ai-machine handed over live (Switchboard S6 deployed while Relay
+  restarted). Switchboard's list was empty, so Relay PUT its 8 enabled entries; all 8 now mirror
+  as running, nothing pending, no conversation open twice (no duplicate restores). The disabled
+  Relay Vibe entry wasn't sent. tom-llm-machine and the laptop still on Relay's restore loop
+  (their route is 404 until bridge.enabled is set there).
 - 2026-12-23: Step 8, Relay's side (`src/relay/persistence.py`), agreed with switchboard-dev
   (messages 63-65): each host's sync loop reads GET /bridge/persistence (host token). The first
   time a host answers, Relay hands it over for good: stops restoring there first
