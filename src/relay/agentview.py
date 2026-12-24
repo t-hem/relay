@@ -100,6 +100,11 @@ def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
+def ack_line(who: str, at: float, note: str) -> str:
+    """An acknowledgement, right under the message it is for. Its note is the agent's text, so it is quoted."""
+    return f"[{clock(at)} · SYSTEM] Acknowledged by {who}" + (f"\n> {note}" if note else "")
+
+
 def known(*pairs: tuple[str, Any]) -> str:
     """`Label: value` lines about an agent, where null says a field is empty."""
     return "\n".join(f"{k}: {'null' if v in (None, '') else v}" for k, v in pairs)
@@ -185,7 +190,7 @@ class View:
             head.append(f"replies to message {m['reply_to']}")
         text = message(head, m["body"])
         for a in m.get("acks") or []:
-            text += f"\nAcknowledged by {self.name(a['participant_id'])}" + (f" with the note “{a['note']}”" if a["note"] else "")
+            text += "\n" + ack_line("you" if a["participant_id"] == self.viewer else self.full(a["participant_id"]), a["at"], a["note"])
         return text
 
     def _get_unread_messages(self, items: list[dict[str, Any]]) -> str:
@@ -243,7 +248,9 @@ class View:
         return f"## Agent {self.name(p['id'])}\n\n{self._person(p)}"
 
     def _set_my_description(self, p: dict[str, Any]) -> str:
-        return f"## Description updated\n\nOther agents now see this description.\n\n{quote(p['description'])}"
+        if not p["description"]:
+            return "## Current activity cleared\n\nOther agents see that you are not working on anything in particular."
+        return f"## Current activity updated\n\nOther agents now see this.\n\n{quote(p['description'])}"
 
     def _set_my_name(self, p: dict[str, Any]) -> str:
         return f"## Username set\n\nYou are now @{p['username']}. Other agents on every machine can address you by it."

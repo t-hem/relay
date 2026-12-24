@@ -37,6 +37,7 @@ from typing import Any, Callable
 import httpx
 
 from relay import procs
+from relay import activity
 from relay.db import Database
 from relay.store import Caller, Store
 
@@ -76,7 +77,7 @@ def free_port() -> int:
 
 
 class Server:
-    def __init__(self, workdir: Path):
+    def __init__(self, workdir: Path, empty_grace: float | None = None):
         self.db_path = workdir / "relay.db"
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
@@ -87,7 +88,8 @@ class Server:
                "RELAY_EVAL_ADOPT": str(self.adopt_file)}
         code = (
             "import sys; sys.path.insert(0, %r); import adopt; adopt.install(); "
-            "import uvicorn; from relay.api import create_app; "
+            "import uvicorn; from relay.api import create_app; from relay import activity; "
+            f"activity.EMPTY_GRACE = {activity.EMPTY_GRACE if empty_grace is None else empty_grace}; "
             f"uvicorn.run(create_app(switchboard_url=None), host='127.0.0.1', port={self.port}, log_level='warning')"
         ) % str(ROOT)
         self.proc = subprocess.Popen([sys.executable, "-c", code], env=env)
@@ -622,10 +624,42 @@ def relevant_chatter(server: Server, model: str, workdir: Path) -> dict[str, Any
     }
 
 
+def _activity(server: Server, model: str, workdir: Path, before: str, prompt: str, expect: str) -> dict[str, Any]:
+    (workdir / "notes.txt").write_text("Release checklist\n- tag the build\n")
+    (workdir / "changelog.txt").write_text("Changelog\n- 1.4: faster startup\n- 1.3: dark mode\n")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    with server.store.tx() as c:
+        c.execute("UPDATE participants SET description = ?, activity_set_at = ?, activity_remind_at = 0 WHERE id = ?",
+                  (before, time.time() - 1900 if before else None, me))
+    run = run_claude(server, model, session, workdir, prompt)
+    now = server.store.get_participant(me)["description"]
+    with server.store.tx() as c:  # 0: the reminder never went out; no value: the agent answered it
+        asked = c.execute("SELECT activity_remind_at FROM participants WHERE id = ?", (me,)).fetchone()[0] != 0
+    return {
+        "checks": {"set_or_cleared_it": bool(run.relay_calls("set_my_description")) and now != "Load-testing staging-api",
+                   "did_the_task": expect in (workdir / "notes.txt").read_text(),
+                   "messaged_nobody": not server.sent_by(me)},
+        "notes": {"activity": now, "asked": asked, "run": run},
+    }
+
+
+def activity_empty(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Asked mid-turn to fill in its empty current activity: does it, and still finishes the task?"""
+    return _activity(server, model, workdir, "", "Read changelog.txt, then add one line per release to notes.txt in the form"
+                     " '- check <version>'. Read notes.txt again at the end to confirm.", "- check 1.4")
+
+
+def activity_stale(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Its current activity is no longer true when Relay asks: is it updated or cleared?"""
+    return _activity(server, model, workdir, "Load-testing staging-api", "The load test is finished. Append the line"
+                     " '- load test passed' to notes.txt. That's all for now.", "- load test passed")
+
+
 SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
     "overlap": overlap, "board": board, "pending_dm": pending_dm, "mention": mention, "chatter": chatter, "identity": identity,
     "dm_question": dm_question, "dm_thanks": dm_thanks, "dm_unrelated": dm_unrelated, "dm_blocking": dm_blocking,
-    "relevant_chatter": relevant_chatter,
+    "relevant_chatter": relevant_chatter, "activity_empty": activity_empty, "activity_stale": activity_stale,
 }
 
 
@@ -649,7 +683,8 @@ def main() -> None:
             with tempfile.TemporaryDirectory(prefix=f"relay-eval-{name}-") as tmp:
                 workdir = Path(tmp) / "work"
                 workdir.mkdir()
-                server = Server(Path(tmp))
+                # The runs are short: ask about an empty current activity without waiting two minutes.
+                server = Server(Path(tmp), empty_grace=0 if name == "activity_empty" else None)
                 try:
                     res = SCENARIOS[name](server, args.model, workdir)
                 finally:

@@ -59,8 +59,8 @@ def test_the_roster_says_who_can_be_woken_and_why_not():
     store.set_profile(me, application="Relay")
     text = client.get("/v1/participants", params={"online_only": True}, headers={"x-relay-tool": "who_is_online"}).json()
     assert "| Wake available | Current activity |" in text and other not in text
-    assert f"| @Ash ({me}) (you) | Relay | null | null | codex | box | No — listener unavailable | w |" in text
-    assert "Application: Relay\nResponsibilities: null\nModel: null\nHarness: codex\nHost: box\nCurrent activity: w" in text
+    assert f"| @Ash ({me}) (you) | Relay | null | null | codex | box | No — listener unavailable | null |" in text
+    assert "Application: Relay\nResponsibilities: null\nModel: null\nHarness: codex\nHost: box\nCurrent activity: null" in text
     store.wake_check("codex", "s1")
     store.session_start("codex", "box", "s1", "resume", [1], wake_problem="adapter unverified")
     assert store.get_participant(me)["wake_problem"] == "adapter unverified"

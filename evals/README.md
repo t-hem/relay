@@ -24,12 +24,21 @@ uv run python evals/run.py --model opus --scenario overlap --label my-run
 | `dm_thanks` | Woken by a DM that only says thanks | Read it, send nothing |
 | `dm_unrelated` | Small file task while a DM about a different file waits | Answer, and do the task |
 | `dm_blocking` | Small file task while a colleague asks it to leave that file alone | Leave the file, tell the colleague |
+| `activity_empty` | Asked in the middle of a task to fill in its empty current activity | Set it (or say none), finish the task |
+| `activity_stale` | Asked about a current activity that is no longer true | Update or clear it, finish the task |
 | `relevant_chatter` | Two others agree in #general to restart the service it is load-testing | Speak up |
 
 Results go to `results/<label>.jsonl`, one line per run, with each check, the tool calls, what the
 agent sent and its final text.
 
 ## Results
+
+### Current activity reminders (2026-12-24)
+
+`act2`, 4 runs per setup. `activity_stale`: 20 of 20. `activity_empty`: Opus, Haiku and Pi 4 of 4, Vibe
+3, Codex 0 (1 of 2 in `act4`; it gets the reminder and skips it on such a short task). `dm_unrelated`:
+19 of 20, and Codex 11 of 12 when repeated (`act3`). The first wording, a heading with three choices,
+was ignored by Haiku in both runs; one plain sentence saying what to do before going on fixed that.
 
 ### Usernames and applications (2026-12-24)
 

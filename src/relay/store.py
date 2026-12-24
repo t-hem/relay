@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from . import agentview
+from .activity import ActivityMixin
 from .db import Database
 from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
@@ -170,7 +171,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin):
+class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -231,6 +232,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 )
             self._move_general_settings(c)
             self._seed_roles(c)
+            self._clear_default_activities(c)
 
     # -- participants -------------------------------------------------------
 
@@ -290,7 +292,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         pid = self._require_bound(caller)
         with self.tx() as c:
             if description is not None:
-                c.execute("UPDATE participants SET description = ? WHERE id = ?", (description.strip(), pid))
+                self._set_activity(c, pid, description)
             if model is not None:
                 c.execute("UPDATE participants SET model = ? WHERE id = ?", (model.strip(), pid))
         return self.get_participant(pid)
@@ -449,11 +451,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             created = row is None
             if created:
                 pid = _new_id("agt")
-                default_desc = cwd.rstrip("/").rsplit("/", 1)[-1] if cwd else f"{harness} session"
                 c.execute(
-                    "INSERT INTO participants (id, kind, lifetime, description, model, harness, host, created_at)"
-                    " VALUES (?, 'agent', 'temporary', ?, ?, ?, ?, ?)",
-                    (pid, default_desc, model, harness, host, now),
+                    "INSERT INTO participants (id, kind, lifetime, model, harness, host, created_at, active_at, activity_remind_at)"
+                    " VALUES (?, 'agent', 'temporary', ?, ?, ?, ?, ?, 0)",
+                    (pid, model, harness, host, now, now),
                 )
                 c.execute(
                     "INSERT INTO harness_sessions (harness, session_id, participant_id, parent_session_id, cwd, created_at)"
@@ -658,6 +659,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 " AND participant_id NOT IN (SELECT id FROM participants WHERE last_seen >= ?)",
                 (cutoff, cutoff),
             )
+            dropped += self._expire_activities(c, _now())
         if dropped:
             self._emit("participants", {})
 
@@ -1095,7 +1097,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         starts with the recipient's identity line. `turn` (a prompt was submitted) is when
         an unnamed agent is asked to choose a username; `start` (session start, resume,
         clear, compaction) always gets the identity line, to refresh it. `split` gives failed wakes
-        as a text of their own: relay-bridge keeps one notice per kind until the agent sees it, and
+        and the reminder about its current activity as texts of their own: relay-bridge keeps one notice per kind until the agent sees it, and
         a newer unread notice must not replace a failure, which is told once.
         """
         with self.tx() as c:
@@ -1108,7 +1110,12 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 return {"context": None, "new": 0, "unread": 0}
             me = row["id"]
             if turn:  # a prompt was submitted: the agent is taking a turn
-                c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (_now(), me))
+                c.execute("UPDATE participants SET turn_busy_at = ?, active_at = ? WHERE id = ?", (_now(), _now(), me))
+            elif not split and not start:  # a hook runs at the agent's own actions; relay-bridge asks all the time
+                c.execute("UPDATE participants SET active_at = ? WHERE id = ?", (_now(), me))
+            reminder = None if start else self._activity_reminder(
+                c, row, acting=turn or not split or bool(row["turn_busy_at"]),
+                turn_since=None if turn else row["turn_busy_at"], harness=harness)
             ask = turn and self._wants_name(row)
             if ask:
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
@@ -1130,12 +1137,18 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             }
 
         more: dict[str, Any] = {}
+        identity = self.context_packet(me, identity_only=True) + "\n\n"
         if failed:
             text = agentview.failed_wakes(self, me, failed)
             if split:
-                more = {"failures": self.context_packet(me, identity_only=True) + "\n\n" + text}
+                more["failures"] = identity + text
             else:
                 extra.append(text)
+        if reminder:
+            if split:
+                more["activity"] = identity + reminder
+            else:
+                extra.append(reminder)
         # A session start gets the whole context; later notices only say who the agent is.
         if not (fresh or extra or start):
             return {"context": None, "new": 0, "unread": len(rows), **more}
@@ -1320,6 +1333,13 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
         people = {p["id"]: p for p in c.execute(
             f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
 
+        shown = [m["id"] for m in [*previous, *new]]
+        acks: dict[int, list[str]] = {}
+        for r in c.execute(f"SELECT a.*, a.at AS acked_at, p.* FROM message_acks a JOIN participants p ON p.id = a.participant_id"
+                           f" WHERE a.message_id IN ({','.join('?' * len(shown))}) ORDER BY a.at", shown):
+            acks.setdefault(r["message_id"], []).append("\n" + agentview.ack_line(
+                "you" if r["participant_id"] == me else self._who(r), r["acked_at"], r["note"]))
+
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])
             who = "you" if m["sender_id"] == me else agent_name(p) if p else m["sender_id"]
@@ -1329,7 +1349,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if m["reply_to"]:
                 head.append(f"replies to your message {m['reply_to']}" if m["reply_to"] in answers_you
                             else f"replies to message {m['reply_to']}")
-            return agentview.message(head, m["body"])
+            return agentview.message(head, m["body"]) + "".join(acks.get(m["id"], []))
 
         others = sum(1 for m in new if m["sender_id"] != me) + hidden
         out = [f"### #{name} · {others} new message{'s' if others != 1 else ''}"]
@@ -1356,10 +1376,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             if row is None:
                 return {"ok": False}
             if state == "start":
-                c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (_now(), row["participant_id"]))
+                c.execute("UPDATE participants SET turn_busy_at = ?, active_at = ? WHERE id = ?", (_now(), _now(), row["participant_id"]))
             else:
-                c.execute("UPDATE participants SET turn_busy_at = NULL, turn_events = 1 WHERE id = ?",
-                          (row["participant_id"],))
+                c.execute("UPDATE participants SET turn_busy_at = NULL, turn_events = 1, active_at = ? WHERE id = ?",
+                          (_now(), row["participant_id"]))
         return {"ok": True}
 
     def history(self, caller: Caller, with_: str, limit: int = 50, before: int | None = None) -> list[dict[str, Any]]:

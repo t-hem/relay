@@ -359,6 +359,11 @@ class Database:
             "username": "TEXT",                 # the handle the agent claimed (identity.py)
             "name_prompts": "INTEGER NOT NULL DEFAULT 0",  # real turns it was asked to choose one
             "tools_revision": "INTEGER NOT NULL DEFAULT 0",  # what its session start reported (config.TOOLS_REVISION)
+            # Current activity (activity.py): when `description` was set, when to ask about it next
+            # (NULL: not at all), and the agent's last turn start or end.
+            "activity_set_at": "REAL",
+            "activity_remind_at": "REAL",
+            "active_at": "REAL",
             "harness_profile": "TEXT NOT NULL DEFAULT ''",  # e.g. which Claude account
             "sb_session_id": "TEXT",            # Switchboard session, when launched by it
             "sb_agent": "TEXT",

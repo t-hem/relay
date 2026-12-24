@@ -47,10 +47,10 @@
       }
     },
     "set_my_description": {
-      "label": "set description",
-      "description": "Set the one line others see for you in {tool:who_is_online}: what you are working on now and anything shared you're using (a host, port, branch or service). Update it when your work changes. It doesn't change your username, application or responsibilities.",
+      "label": "set current activity",
+      "description": "Set your current activity, the one line others see for you in {tool:who_is_online}: what you are working on now and anything shared you're using (a host, port, branch or service). Update it when your work changes and set it to none when you are done. Relay clears it after an hour without activity. It doesn't change your username, application or responsibilities.",
       "parameters": {
-        "description": "One line."
+        "description": "One line, or none to clear it."
       }
     },
     "set_my_name": {

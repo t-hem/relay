@@ -46,7 +46,7 @@ class SessionLink:
         self.binding: BindingClient | None = None
         self.scope: str | None = None  # how the unread notice is injected, if at all
         self._unshown: tuple[str, str] | None = None  # (conversation, notice) not yet in its context
-        self._failures: list[tuple[str, str]] = []  # (conversation, failed-wake notice), likewise
+        self._extras: list[tuple[str, str, str]] = []  # (conversation, slot, text), likewise
         self._failure_n = 0
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
@@ -103,13 +103,16 @@ class SessionLink:
         if said.get("context"):
             self._unshown = (self.conversation, said["context"])
         if said.get("failures"):
-            self._failures.append((self.conversation, said["failures"]))
-        while self._failures:
-            conv, text = self._failures[0]
-            if conv == self.conversation:  # each in its own slot: they add up, unlike unread notices
-                await self.binding.inject_context(f"relay.wakes.{self._failure_n}", text, self.scope)
-                self._failure_n = (self._failure_n + 1) % 20
-            self._failures.pop(0)
+            # Each failure in its own slot: they add up, unlike unread notices.
+            self._extras.append((self.conversation, f"relay.wakes.{self._failure_n}", said["failures"]))
+            self._failure_n = (self._failure_n + 1) % 20
+        if said.get("activity"):
+            self._extras.append((self.conversation, "relay.reminder", said["activity"]))
+        while self._extras:
+            conv, slot, text = self._extras[0]
+            if conv == self.conversation:
+                await self.binding.inject_context(slot, text, self.scope)
+            self._extras.pop(0)
         if self._unshown is None:
             return
         conv, text = self._unshown

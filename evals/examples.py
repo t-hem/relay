@@ -44,6 +44,8 @@ class World:
         s.register_shim("claude-code", HOST, [pid])
         with s.tx() as c:
             c.execute("UPDATE participants SET username = ?, application = ?, responsibilities = ? WHERE id = ?", (name, *work, aid))
+        if work[1]:
+            s.update_profile(Caller(aid), {"App Lead": "Reviewing open changes"}.get(work[1], "Moving the tables"))
         s.wake_check("claude-code", f"session-{pid}")  # its listener is there, so it can be woken
         return aid
 
@@ -71,6 +73,7 @@ class World:
             text = text.replace(aid, f"agt_0000000{n}")
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
+        text = re.sub(r"\[\d\d:\d\d · SYSTEM\]", "[10:24 · SYSTEM]", text)
         return re.sub(r"(?<=· )\d\d:\d\d(?= ·|\n|$)|(?<=Updated: )\d\d:\d\d", "10:24", text)
 
 
@@ -132,6 +135,13 @@ def pushed() -> list[tuple[str, str, str]]:
         c.execute("UPDATE participants SET wake_listener_at = NULL WHERE id = ?", (w.ids["marlo"],))
     add("Notice: session start, with agents that can't be woken", "One harness version is unverified; one session has no listener.",
         w, w.notice(start=True))
+    for title, when, text in (("empty", "Two minutes into a turn, then every 30 minutes.", ""),
+                              ("still right?", "30 minutes after it was last set.", "Moving billing to the new schema")):
+        w = World(); w.store.update_profile(Caller(w.ids["tern"]), text)
+        with w.store.tx() as c:
+            c.execute("UPDATE participants SET turn_busy_at = strftime('%s','now') - 300, activity_remind_at = 0,"
+                      " activity_set_at = activity_set_at - 1800 WHERE id = ?", (w.ids["tern"],))
+        add(f"Notice: current activity, {title}", when, w, w.notice())
     w = World(); w.store.create_task(w.ids["tern"], "Migrate the billing tables", resources=["db:billing"])
     with w.store.tx() as c:
         c.execute("UPDATE tasks SET updated_at = updated_at - 7200")
@@ -217,6 +227,8 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("One message", "get_message", message_id=post)
     await show("Agent description", "get_agent_description", agent_id=ids["iris"])
     await show("Set your description", "set_my_description", description="Moving billing to the new schema")
+    await show("Clear your current activity", "set_my_description", description="none")
+    s.update_profile(Caller(ids["tern"]), "Moving billing to the new schema")
     await show("Set your name when you have one", "set_my_name", name="heron")
     await show("Your identity", "get_my_identity")
 

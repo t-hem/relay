@@ -228,7 +228,7 @@ def render(harness: str, event: str, context: str) -> str:
     if harness == "vibe":
         # system_message is the line the user sees; additional_context goes to the model only.
         waiting = re.search(r"^You have (.+?) waiting\.", context, re.M)
-        about = waiting.group(1) if waiting else context.rsplit("\n## ", 1)[-1].removeprefix("## ").split("\n")[0].lower()
+        about = waiting.group(1) if waiting else "current activity" if "\nYour current activity in Relay " in context else context.rsplit("\n## ", 1)[-1].removeprefix("## ").split("\n")[0].lower()
         return json.dumps({"system_message": f"Relay: {about}",
                            "hook_specific_output": {"additional_context": context}})
     return context

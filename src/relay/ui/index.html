@@ -175,7 +175,9 @@
   .msg .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
   .msg .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
   .msg .reached { font-size: 12px; color: var(--faint); }
-  .msg .reached.acked { color: #7fb98f; }
+  .msg .ack { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 13px; color: var(--muted); }
+  .msg .ack svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .msg .ack .done { color: var(--online); }
   .actnote { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
   .acttable td { vertical-align: top; font-size: 13px; white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; }
   table.acttable { table-layout: auto; }
@@ -482,6 +484,7 @@ function renderSidebar() {
 }
 
 let renderedConv = null, lastId = 0;
+let msgsStale = false;  // an acknowledgement or a wake changed a message already shown
 
 // Every name an @mention can use: usernames and IDs, longest first.
 function mentionNames() {
@@ -512,14 +515,13 @@ function bodyHtml(body) {
 
 function acksHtml(m) {
   if (!m.acks?.length) return "";
-  const parts = m.acks.map((a) => `${esc(nameOf(a.participant_id))}${a.note ? `: “${esc(a.note)}”` : ""}`);
-  return `<div class="reached acked">✓ Seen by ${parts.join(" · ")}</div>`;
+  return m.acks.map((a) => `<div class="ack"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v5a3 3 0 0 0 3 3h7M10 7l3 3-3 3"/></svg><span><span class="done">Acknowledged</span> by <span class="who">${esc(nameOf(a.participant_id))}</span>${a.note ? `: ${esc(a.note)}` : ""}</span></div>`).join("");
 }
 
 // A wake waiting to be picked up turns into "unconfirmed" after a minute (WAKE_CONFIRM_WAIT in
 // store.py) with no event to say so: look again then.
 let waitingTimer = null;
-const waiting = (text) => { waitingTimer ??= setTimeout(() => { waitingTimer = null; scheduleRefresh(); }, 61000); return text; };
+const waiting = (text) => { waitingTimer ??= setTimeout(() => { waitingTimer = null; msgsStale = true; scheduleRefresh(); }, 61000); return text; };
 
 function reachedHtml(m) {
   const all = (m.mentions || []).filter((x) => people.get(x.participant_id)?.kind !== "human");
@@ -599,7 +601,7 @@ async function renderMain() {
   const box = $("messages");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const changed = renderedConv !== conv.id || conv.last_message_id !== lastId;
-  if (changed) lastMsgs = await api(`/ui/conversations/${conv.id}/messages`);
+  if (changed || msgsStale) { msgsStale = false; lastMsgs = await api(`/ui/conversations/${conv.id}/messages`); }
   // Always redraw from the cache: sender names change when someone is renamed.
   const scrollTop = box.scrollTop, msgs = lastMsgs;
   box.innerHTML = msgs.length ? msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : '<div class="placeholder">No messages yet.</div>';
@@ -724,8 +726,7 @@ function connect() {
   es.addEventListener("hello", () => { $("conn").classList.add("live"); refresh(); });
   es.addEventListener("message", scheduleRefresh);
   es.addEventListener("participants", scheduleRefresh);
-  es.addEventListener("ack", scheduleRefresh);
-  es.addEventListener("delivery", scheduleRefresh);
+  for (const kind of ["ack", "delivery"]) es.addEventListener(kind, () => { msgsStale = true; scheduleRefresh(); });
   es.addEventListener("tasks", () => { if (!$("modal").hidden && modalTab === "activity") loadTasks(); });
   es.onerror = () => { $("conn").classList.remove("live"); };  // EventSource reconnects on its own
 }
