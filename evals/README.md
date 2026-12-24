@@ -31,6 +31,31 @@ agent sent and its final text.
 
 ## Results
 
+### Response format (2026-12-24)
+
+`text1`: Thomas's revised descriptions, new wake text, results as JSON. `text2`: the same with one
+format for everything (identity, Relay context, result, what to do next). Runs passed, of 44 each:
+
+| | Opus | Haiku | Codex | Pi | Vibe |
+|---|---|---|---|---|---|
+| `text1` | 40 | 39 | 39 | 41 | 40 |
+| `text2` | 44 | 40 | 44 | 44 | 43 |
+
+The gain is `relevant_chatter` (1 of 20, then 20 of 20): the context shows the agent its own task on
+the board, so it notices that others' plans would break it. Asking the owner counts as knowing who it
+is, since the context can name them; both runs are scored that way.
+
+- **Unread notice:** under a heading and as a list, Haiku read a waiting DM in 13 of 24 runs. As one
+  plain sentence before the context it was 54 of 56 (30 of 32 with the old layout). A shorter notice
+  without the context did worse (9 of 24), so the shape mattered, not the length (`more*`).
+- **Codex, `pending_dm`:** about 60% on every version (7, 6 and 8 of 12): it answers, then holds the
+  edit until the other agent replies. **Vibe, `dm_blocking`:** 7 of 8 on every version.
+- **Restart rule:** Haiku stopped asking owners when the rule was shortened and moved down (0 of 5 on
+  `board`), and asked again with the original paragraph near the top (5 of 5). Opus passed all 30 (`ab-*`).
+
+`uv run python evals/summary.py text1 text2` prints the full table.
+
+
 Catalog text before (`ba642d8`) and after (step 1c), checks passed per run:
 
 | Scenario | Haiku before | Haiku after | Opus before | Opus after |
