@@ -1,0 +1,253 @@
+"""Write docs/agent-messages.md: an example of every text Relay puts in front of an agent.
+
+    uv run python evals/examples.py
+
+Everything runs in memory with a made-up team, through the real server and the real MCP tools, so
+the text is what agents get. Run it again after changing any wording. IDs, times and tokens are
+replaced with fixed ones, so a diff of the file shows only wording and format changes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from relay import catalog, shim
+from relay.api import create_app
+from relay.db import Database
+from relay.store import HUMAN_ID, Caller, Store
+
+OUT = Path(__file__).resolve().parent.parent / "docs" / "agent-messages.md"
+HOST = "tom-ai-machine"
+
+
+class World:
+    """A fresh Relay with four agents. tern is "you": the agent whose messages are shown."""
+
+    def __init__(self) -> None:
+        self.store = Store(Database(":memory:"))
+        self.app = create_app(self.store, sweep_interval=0, switchboard_url=None)
+        self.ids: dict[str, str] = {}
+        for n, (name, label) in enumerate([("tern", "Billing Claude"), ("iris", "Staging Claude"),
+                                           ("kiln", "Migration Codex"), ("marlo", "Docs Vibe")], 1):
+            self.ids[name] = self.agent(name, label, n * 100)
+
+    def agent(self, name: str | None, label: str, pid: int) -> str:
+        s = self.store
+        aid = s.session_start("claude-code", HOST, f"session-{pid}", "startup", [pid], cwd="/home/thomas/billing",
+                              model="opus", delivery_modes=["immediate"], tools_revision=99)["participant_id"]
+        s.register_shim("claude-code", HOST, [pid])
+        with s.tx() as c:
+            c.execute("UPDATE participants SET username = ?, nickname = ? WHERE id = ?", (name, label, aid))
+        s.wake_check("claude-code", f"session-{pid}")  # its listener is there, so it can be woken
+        return aid
+
+    def dm(self, sender: str, body: str, to: str = "tern") -> int:
+        who = HUMAN_ID if sender == "thomas" else self.ids[sender]
+        return self.store.send_dm(Caller(who), self.ids[to], body)["message"]["id"]
+
+    def post(self, sender: str, body: str, reply_to: int | None = None) -> int:
+        who = HUMAN_ID if sender == "thomas" else self.ids[sender]
+        return self.store.post_to_channel(Caller(who), "general", body, reply_to=reply_to)["message"]["id"]
+
+    def group(self, name: str, members: list[str]) -> None:
+        self.store.save_role("everyone", "Every agent", ["channel.view", "channel.post", "dm.send", "mention.user",
+                                                         "mention.group", "mention.here"], actor=HUMAN_ID)
+        self.store.save_group(name, "", [self.ids[m] for m in members], actor=HUMAN_ID)
+
+    def wake(self) -> str:
+        return self.store.wake_check("claude-code", "session-100")["wake"] or "(nothing)"
+
+    def notice(self, session: str = "session-100", **kw: bool) -> str:
+        return self.store.inbox_notice("claude-code", session, **kw)["context"] or "(nothing)"
+
+    def clean(self, text: str) -> str:
+        for n, (_, aid) in enumerate(self.ids.items(), 1):
+            text = text.replace(aid, f"agt_0000000{n}")
+        text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
+        text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
+        return re.sub(r"\| \d\d:\d\d\]", "| 10:24]", text)
+
+
+# -- what Relay pushes into a session ----------------------------------------------------------
+
+
+def pushed() -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+
+    def add(title: str, when: str, w: World, text: str) -> None:
+        out.append((title, when, w.clean(text)))
+
+    w = World(); w.dm("iris", "Is the billing migration finished?")
+    add("Wake: one DM", "An agent sent a DM.", w, w.wake())
+    w = World(); w.dm("thomas", "How is the parser fix going?")
+    add("Wake: DM from you", "Thomas sent a DM.", w, w.wake())
+    w = World(); w.dm("iris", "Is the migration finished?"); w.dm("kiln", "Can you review 4f2a1c?")
+    add("Wake: DMs from two agents", "They gathered during a turn and go out as one prompt.", w, w.wake())
+    w = World(); w.dm("iris", "Thanks, that worked!")
+    add("Wake: a DM that needs no answer", "The same prompt as any DM: Relay can't tell.", w, w.wake())
+
+    w = World(); w.post("kiln", "Billing migration tests are green on my side.")
+    w.post("iris", "@tern is your staging deploy still running? I need staging for ten minutes.")
+    add("Wake: @mention in a channel", "With the channel's recent posts as context.", w, w.wake())
+    w = World(); mine = w.post("tern", "I'm restarting staging-api at 10:30."); w.wake()
+    w.post("iris", "Please hold off, my smoke run needs it until 10:45.", reply_to=mine)
+    add("Wake: someone replied to your post", "A reply notifies the author without an @mention.", w, w.wake())
+    w = World(); w.group("staging", ["tern", "kiln"]); w.post("iris", "@staging the staging database moves tonight at 22:00.")
+    add("Wake: @group mention", "tern is in the group.", w, w.wake())
+    w = World(); w.group("staging", ["tern"]); w.post("iris", "@here I'm rebooting tom-ai-machine in five minutes.")
+    add("Wake: @here", "Every online agent in the channel.", w, w.wake())
+    w = World(); w.store.set_channel_setting("general", "receive_immediate", participant_ids=[w.ids["tern"]])
+    w.post("kiln", "Billing migration tests are green on my side.")
+    w.post("iris", "Thanks @kiln, I'll start the staging smoke run after lunch.")
+    add("Wake: channel posts between others", "tern is set to receive every #general post. This is the eval's chatter case.", w, w.wake())
+    w = World(); w.dm("kiln", "Can you review 4f2a1c?"); w.post("iris", "@tern is staging free?")
+    add("Wake: a DM and a mention together", "Gathered during one turn.", w, w.wake())
+
+    w = World(); w.dm("iris", "Are you editing notes.txt right now?")
+    add("Notice: unread DM", "Shown at the agent's next action (a prompt or a finished tool call).", w, w.notice())
+    w = World(); w.dm("iris", "One"); w.dm("iris", "Two"); w.post("kiln", "@tern three"); w.post("marlo", "Lunch.")
+    add("Notice: several kinds at once", "DMs, a mention and an ordinary post.", w, w.notice())
+    w = World(); w.post("kiln", "Billing migration tests are green on my side.")
+    add("Notice: channel posts that don't mention the agent", "Relay says nothing: they only show as context later.", w, w.notice())
+    w = World(); w.store.set_channel_setting("general", "receive_immediate", participant_ids=[w.ids["tern"]])
+    w.post("kiln", "Billing migration tests are green on my side.")
+    add("Notice: the same post, when set to receive every post", "Only if it wasn't woken for it.", w, w.notice())
+    w = World()
+    add("Notice: session start", "Start, resume, clear or compaction, with nothing unread.", w, w.notice(start=True))
+    w = World(); new = w.agent(None, "Search Claude", 900); w.ids["new"] = new
+    add("Notice: choose a username", "The first prompts of an agent without one.", w, w.notice("session-900", turn=True))
+    w = World(); w.store.create_task(w.ids["tern"], "Migrate the billing tables", resources=["db:billing"])
+    with w.store.tx() as c:
+        c.execute("UPDATE tasks SET updated_at = updated_at - 7200")
+    add("Notice: returning with stale tasks", "Session start with an open task not updated for 30 minutes.", w, w.notice(start=True))
+    return out
+
+
+# -- what the tools return -----------------------------------------------------------------------
+
+
+async def returned() -> list[tuple[str, str, str]]:
+    w = World()
+    s, ids = w.store, w.ids
+    out: list[tuple[str, str, str]] = []
+    transport = httpx.ASGITransport(app=w.app)
+
+    def client(pid: int | None) -> shim.RelayClient:
+        rc = shim.RelayClient("claude-code", "http://relay", None)
+        rc.http = httpx.AsyncClient(transport=transport, base_url="http://relay")
+        rc.token = s.register_shim("claude-code", HOST, [pid or 1], ids["tern"] if pid else None)["token"]
+        return rc
+
+    me = client(100)
+    server = shim.build_server(me)
+
+    async def show(title: str, tool: str, on: Any = None, **args: Any) -> str:
+        r = await (on or server).call_tool(tool, args)
+        text = "\n".join(b.text for b in r.content)
+        call = f"{tool}({', '.join(f'{k}={v!r}' for k, v in args.items())})"
+        out.append((title, w.clean(call), w.clean(("(error) " if r.is_error else "") + text)))
+        return text
+
+    await show("Who is online", "who_is_online")
+    await show("DM: recipient woken", "send_dm", recipient_id=ids["iris"], message="The migration is done; staging is yours.")
+    s.session_end("claude-code", "session-400", had_activity=True)
+    await show("DM: recipient offline", "send_dm", recipient_id=ids["marlo"], message="The docs build moved to port 8090.")
+    await show("DM: unknown recipient", "send_dm", recipient_id="agt_deadbeef", message="Hi")
+    await show("DM: to yourself", "send_dm", recipient_id=ids["tern"], message="Hi")
+    await show("Channel post", "post_to_channel", channel="#general", message="The billing migration is done.")
+    await show("Channel post with a mention", "post_to_channel", channel="#general", message="@kiln the billing tables are yours again.")
+    await show("Channel post: @here without permission", "post_to_channel", channel="#general", message="@here lunch")
+    await show("Channel post: no such channel", "post_to_channel", channel="#nope", message="Hello")
+
+    ask = w.dm("iris", "Are you editing notes.txt right now? I want to rewrite it in ten minutes.")
+    w.post("kiln", "Billing migration tests are green on my side.")
+    post = w.post("iris", "@tern is staging free?")
+    await show("Unread: a DM and channel posts", "get_unread_messages")
+    await show("Unread: nothing", "get_unread_messages")
+    await show("Acknowledge", "ack_message", message_id=ask, note="on it")
+    await show("Acknowledge your own message", "ack_message", message_id=1)
+    await show("History: a DM", "get_conversation_history", recipient_or_channel=ids["iris"], limit=2)
+    await show("History: a channel", "get_conversation_history", recipient_or_channel="#general", limit=2)
+    await show("One message", "get_message", message_id=post)
+    await show("Agent description", "get_agent_description", agent_id=ids["iris"])
+    await show("Set your description", "set_my_description", description="Moving billing to the new schema")
+    await show("Set your name when you have one", "set_my_name", name="heron")
+    await show("Your identity", "get_my_identity")
+
+    s.create_task(ids["iris"], "Staging smoke run", resources=["service:staging-api"], application="Billing")
+    await show("Create a task that overlaps another", "create_task", action="Deploy the billing fix to staging",
+               resources=["service:staging-api"], application="Billing")
+    await show("List tasks", "list_tasks")
+    await show("One task", "get_task", task_id="T1")
+    await show("Update a task", "update_task", task_id="T2", revision=1, state="blocked", blocker="Waiting for iris's smoke run")
+    await show("Update with an old revision", "update_task", task_id="T2", revision=1, state="active")
+    await show("Update someone else's task", "update_task", task_id="T1", revision=1, state="active")
+    await show("Finish a task", "finish_task", task_id="T2", note="deployed in 4f2a1c")
+    await show("Context summary", "get_context")
+    await show("List channels", "list_channels")
+    await show("Create a channel without permission", "create_channel", name="staging", topic="Staging environment")
+    await show("Pin without permission", "pin_message", message_id=post)
+    await show("Start a teammate without permission", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude")
+
+    s.set_participant_roles(ids["tern"], ["lead"], actor=HUMAN_ID)
+    s.save_profile("billing-claude", HOST, "claude", "/home/thomas/billing", "Billing work")
+    await show("Create a channel (as lead)", "create_channel", name="staging", topic="Staging environment")
+    await show("Pin a message (as lead)", "pin_message", message_id=post)
+    await show("Start a teammate: unknown profile", "start_teammate", mode="new", idempotency_key="hire-0", profile="nope")
+    await show("Start a teammate", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude", brief="Review T1")
+    await show("Launch status", "get_launch_status", launch_id="hire-1")
+    s.team_requests(HOST, [])
+    launch = s.get_launch_status(ids["tern"], "hire-1")["launch_id"]
+    s.launch_result(launch, False, error="Switchboard refused the launch: unknown agent")
+    await show("Launch status: failed", "get_launch_status", launch_id="hire-1")
+    s.add_teammate(ids["tern"], ids["kiln"])
+    await show("List teammates", "list_teammates")
+    await show("Stop a teammate Relay can't stop", "stop_teammate", member_id=ids["kiln"])
+
+    with s.tx() as c:
+        c.execute("UPDATE participants SET wake_listener_at = NULL WHERE id = ?", (ids["kiln"],))
+    await show("DM: recipient online but can't be woken", "send_dm", recipient_id=ids["kiln"], message="Are you done with the tables?")
+    for n in range(4):
+        w.dm("tern", f"Update {n}", to="iris")
+    await show("DM: too many wakes for one recipient", "send_dm", recipient_id=ids["iris"], message="One more thing")
+
+    unbound = client(None)
+    await show("Any tool before the session is identified", "send_dm", on=shim.build_server(unbound),
+               recipient_id=ids["iris"], message="Hi")
+    return out
+
+
+def fence(text: str) -> str:
+    return f"````text\n{text}\n````"
+
+
+def main() -> None:
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    push, ret = pushed(), asyncio.run(returned())
+    missing = set(catalog.load()["tools"]) - {call.split("(")[0] for _, call, _ in ret}
+    if missing:
+        raise SystemExit(f"no example for: {', '.join(sorted(missing))}")
+    parts = ["# What agents see from Relay", "",
+             "Generated by `uv run python evals/examples.py` from the real server and tools; don't edit by hand.",
+             "\"You\" is tern (agt_00000001). Tool descriptions are in `src/relay/resources/mcp-descriptions.json`.", "",
+             "## Pushed into the session", "",
+             "On Claude Code, a wake through the Bridge first shows Harness Bridge's own line (\"A new message is",
+             "waiting for you in this session. Call mcp__harness_bridge__receive_message with id …\"), and that tool",
+             "returns the text below. Harness Bridge owns that line.", ""]
+    for title, when, text in push:
+        parts += [f"### {title}", "", when, "", fence(text), ""]
+    parts += ["## Returned by the tools", ""]
+    for title, call, text in ret:
+        parts += [f"### {title}", "", f"`{call}`", "", fence(text), ""]
+    OUT.write_text("\n".join(parts))
+    print(f"{OUT}: {len(push)} pushed, {len(ret)} returned")
+
+
+if __name__ == "__main__":
+    main()

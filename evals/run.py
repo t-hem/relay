@@ -59,6 +59,20 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def proposed_wake(text: str) -> str:
+    """Trial wording for the end of a channel wake (RELAY_EVAL_WAKE=proposed), before it goes in store.py."""
+    new, n = re.subn(
+        r"This is shared conversation activity\. .*?\n\nAnswer in (#\S+) with post_to_channel\.",
+        r"This is shared channel activity. Other participants may be speaking to one another.\n\n"
+        r"Respond when someone asks you a question, requests your assistance, or you have relevant new"
+        r" information to contribute.\n\n"
+        r"If no response is needed, continue your current work silently. If you have no current work, end your turn.\n\n"
+        r"When responding, use post_to_channel in \1.", text, flags=re.S)
+    if not n:
+        raise RuntimeError("the wake text changed; update proposed_wake")
+    return new
+
+
 class Server:
     def __init__(self, workdir: Path):
         self.db_path = workdir / "relay.db"
@@ -120,7 +134,8 @@ class Server:
         out = self.store.wake_check(HARNESS, session_id)
         if not out.get("wake"):
             raise RuntimeError(f"no wake for {pid}: {out}")
-        return out["wake"]["text"] if isinstance(out["wake"], dict) else out["wake"]
+        text = out["wake"]["text"] if isinstance(out["wake"], dict) else out["wake"]
+        return proposed_wake(text) if os.environ.get("RELAY_EVAL_WAKE") == "proposed" else text
 
     def listening(self, pid: str) -> None:
         """Make the subject look like it has a live immediate listener, so posts create wakes."""
