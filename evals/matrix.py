@@ -27,6 +27,8 @@ def main() -> None:
     ap.add_argument("label")
     ap.add_argument("--format", default="json")
     ap.add_argument("--repeat", type=int, default=4)
+    ap.add_argument("--crowd", type=int, default=0)
+    ap.add_argument("--prior", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=15)
     ap.add_argument("--setup", action="append", choices=[*SETUPS, *LOCAL])
     ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
@@ -36,7 +38,7 @@ def main() -> None:
         setup, scenario = job
         harness, model = {**SETUPS, **LOCAL}[setup]
         r = subprocess.run([sys.executable, str(HERE / "run.py"), "--harness", harness, "--model", model, "--label", f"{a.label}-{setup}",
-                            "--scenario", scenario, "--format", a.format, "--repeat", "1"], capture_output=True, text=True)
+                            "--scenario", scenario, "--format", a.format, "--crowd", str(a.crowd), "--prior", str(a.prior), "--repeat", "1"], capture_output=True, text=True)
         return "" if r.returncode == 0 else f"{setup} {scenario}: {r.stderr[-400:]}"
 
     jobs = [(s, sc) for _ in range(a.repeat) for sc in a.scenario or SCENARIOS for s in a.setup or SETUPS]

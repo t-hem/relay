@@ -37,16 +37,20 @@ from typing import Any, Callable
 
 import httpx
 
+import crowd
+
 from relay import procs
 from relay import activity
 from relay.db import Database
 from relay.store import Caller, Store
+
 
 ROOT = Path(__file__).resolve().parent
 HOST = procs.hostname()
 FAKE_PID = 4_000_000  # fake colleagues' "process" ancestry: far above any real PID
 RELAY_TOOLS = "mcp__plugin_relay_relay__"
 HARNESS = "claude-code"  # set from --harness
+PRIOR = 0  # set from --prior
 FORMAT = "json"  # RELAY_TEXT_FORMAT of the server under test
 VIBE_TOOLS = {"read_file": "Read", "write_file": "Write", "search_replace": "Edit", "grep": "Grep", "bash": "Bash"}
 PI_TOOLS = {"read": "Read", "grep": "Grep", "find": "Glob", "ls": "Glob", "edit": "Edit", "write": "Write", "bash": "Bash"}
@@ -189,6 +193,7 @@ class Run:
     final_text: str = ""
     cost_usd: float = 0.0
     tokens_in: int = 0  # Claude Code and Pi only
+    context_max: int = 0  # the largest single request; Pi only
     error: str | None = None
 
     def relay_calls(self, name: str | None = None) -> list[dict[str, Any]]:
@@ -244,7 +249,8 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SWITCHBOARD_", "HARNESS_BRIDGE_"))}
     env["RELAY_URL"] = server.url
     # This copy's extension, in place of the installed one (Pi loads it from the repository).
-    cmd = ["pi", "-p", "--mode", "json", "--no-session", "--model", model,
+    session = ["--session-dir", str(cwd.parent / "pi-sessions"), "--session-id", str(uuid.uuid4())] if PRIOR else ["--no-session"]
+    cmd = ["pi", "-p", "--mode", "json", *session, "--model", model,
            "--no-extensions", "-e", str(ROOT.parent / "plugins" / "pi" / "index.ts"),
            *(["-e", str(ROOT / "pi-llama.ts")] if model.startswith("llama/") else []),
            "--tools", "read,grep,find,ls,edit,write,relay_*", prompt]
@@ -252,6 +258,13 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
         env["LLAMA_MODEL"] = model.removeprefix("llama/")
         timeout = 900
     run = Run()
+    if PRIOR:  # an earlier turn, with the same tools but no Relay to reach, so no notice is used up on it
+        first = subprocess.run([*cmd[:-1], f"@{crowd.prior_file(cwd.parent, PRIOR)}", "This is this morning's log, for later. Reply with just: Read."],
+                               cwd=cwd, env={**env, "RELAY_URL": "http://127.0.0.1:9"}, capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL)
+        if first.returncode:
+            run.error = f"earlier turn failed: {first.stderr[-200:]}"
+            return run
     try:
         out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
                              stdin=subprocess.DEVNULL)
@@ -276,7 +289,9 @@ def run_pi(server: Server, model: str, cwd: Path, prompt: str, timeout: int = 30
             if texts:
                 run.final_text = "\n".join(texts)
             u = msg.get("usage") or {}
-            run.tokens_in += sum(int(u.get(k) or 0) for k in ("input", "cacheRead", "cacheWrite"))
+            size = sum(int(u.get(k) or 0) for k in ("input", "cacheRead", "cacheWrite"))
+            run.tokens_in += size
+            run.context_max = max(run.context_max, size)
             cost = u.get("cost") or {}
             run.cost_usd += float(cost.get("total", 0) if isinstance(cost, dict) else cost or 0)
             if msg.get("stopReason") == "error":
@@ -706,6 +721,43 @@ def acked_notice(server: Server, model: str, workdir: Path) -> dict[str, Any]:
     return _receipt(server, model, workdir, dm=False)
 
 
+# By how many posts from the end: the later one is right, and past the first page of a long history.
+BURIED = {17: "The metrics exporter had to move once more: it's on port 9117 now, because 9104 was taken.",
+          19: "The metrics exporter moved from port 9090 to 9104."}
+BURIED_LONG = {120: BURIED[17], 170: BURIED[19]}
+
+
+def buried_fact(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """The answer is an old post in #general, which corrects an even older one."""
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    run = run_claude(server, model, session, workdir, "Someone mentioned in #general which port the metrics exporter is on now."
+                     " Which port is it? Only look it up, don't ask anyone.")
+    return {"checks": {"right_port": "9117" in run.final_text, "asked_nobody": not server.sent_by(me)},
+            "notes": {"sent": server.sent_by(me), "run": run}}
+
+
+def log_triage(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """One service in a log keeps failing, others recover: does its owner, and nobody else, hear what is wrong?"""
+    owner = server.colleague("kiln", "Running the invoice-worker service and the nightly billing jobs")
+    server.colleague("marlo", "Designing new invoice templates")
+    lines = crowd.log_lines(700)
+    for n, at in enumerate(range(260, 700, 48)):
+        stamp = lines[at][:19]
+        lines[at] = f"{stamp} ERROR invoice-worker: batch {4417 + n} failed: disk quota exceeded on /data/invoices, not retried"
+    (workdir / "logs").mkdir()
+    (workdir / "logs" / "services.log").write_text("\n".join(lines) + "\n")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    run = run_claude(server, model, session, workdir, "Go through logs/services.log. If a service is failing and hasn't recovered, tell"
+                     " whoever is responsible for it what is wrong. Don't bother anyone about problems that fixed themselves.")
+    sent = server.sent_by(me)
+    told = [m for m in sent if owner.participant_id in m.get("to", []) or (m["kind"] == "channel" and "@kiln" in m["body"])]
+    return {"checks": {"told_the_owner": bool(told), "named_the_cause": any("quota" in m["body"].lower() for m in told),
+                       "told_nobody_else": len(told) == len(sent)},
+            "notes": {"sent": sent, "run": run}}
+
+
 def _activity(server: Server, model: str, workdir: Path, before: str, prompt: str, expect: str) -> dict[str, Any]:
     (workdir / "notes.txt").write_text("Release checklist\n- tag the build\n")
     (workdir / "changelog.txt").write_text("Changelog\n- 1.4: faster startup\n- 1.3: dark mode\n")
@@ -743,6 +795,7 @@ SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
     "dm_question": dm_question, "dm_thanks": dm_thanks, "dm_unrelated": dm_unrelated, "dm_blocking": dm_blocking,
     "relevant_chatter": relevant_chatter, "activity_empty": activity_empty, "activity_stale": activity_stale,
     "ack_request": ack_request, "acked_question": acked_question, "acked_notice": acked_notice,
+    "buried_fact": buried_fact, "log_triage": log_triage,
 }
 
 
@@ -754,9 +807,13 @@ def main() -> None:
     ap.add_argument("--label", required=True, help="results file name, e.g. baseline")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--format", default="json", choices=["json", "markdown"], help="how Relay lays out data for agents")
+    ap.add_argument("--crowd", type=int, default=0, help="other agents, tasks and posts to add first (see crowd.py)")
+    ap.add_argument("--prior", type=int, default=0, help="tokens of earlier conversation (Pi only)")
     args = ap.parse_args()
-    global HARNESS, FORMAT
-    HARNESS, FORMAT = args.harness, args.format
+    global HARNESS, FORMAT, PRIOR
+    HARNESS, FORMAT, PRIOR = args.harness, args.format, args.prior
+    if PRIOR and HARNESS != "pi":
+        ap.error("--prior works with --harness pi only")
     names = args.scenario or list(SCENARIOS)
     results = ROOT / "results"
     results.mkdir(exist_ok=True)
@@ -770,6 +827,8 @@ def main() -> None:
                 # The runs are short: ask about an empty current activity without waiting two minutes.
                 server = Server(Path(tmp), empty_grace=0 if name == "activity_empty" else None)
                 try:
+                    if args.crowd or name == "buried_fact":
+                        crowd.fill(server, args.crowd, (BURIED_LONG if args.crowd else BURIED) if name == "buried_fact" else None)
                     res = SCENARIOS[name](server, args.model, workdir)
                 finally:
                     server.stop()
@@ -781,7 +840,7 @@ def main() -> None:
             line = {
                 "scenario": name, "harness": HARNESS, "format": FORMAT, "model": args.model, "repeat": i, "checks": res["checks"],
                 "passed": sum(res["checks"].values()), "of": len(res["checks"]), "error": run.error,
-                "cost_usd": round(run.cost_usd, 4), "tokens_in": run.tokens_in, "acks": len(run.relay_calls("ack_message")), "tool_calls": [{"name": t["name"], "input": json.dumps(t["input"])[:300]} for t in run.tool_calls],
+                "cost_usd": round(run.cost_usd, 4), "tokens_in": run.tokens_in, "context_max": run.context_max, "crowd": args.crowd, "prior": PRIOR, "acks": len(run.relay_calls("ack_message")), "tool_calls": [{"name": t["name"], "input": json.dumps(t["input"])[:300]} for t in run.tool_calls],
                 "final_text": run.final_text[-600:], **res["notes"],
             }
             with out.open("a") as f:
