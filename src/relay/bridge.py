@@ -29,6 +29,7 @@ SCAN_EVERY = 3.0      # seconds between registry scans
 UNCERTAIN_CODES = {"timeout", "unknown_outcome"}
 NOTICE_EVERY = 5.0    # seconds between unread-notice checks
 WAIT_TIMEOUT = 25.0   # the server's wake long-poll
+KEEPALIVE = 2.0       # drop idle connections well before the server does (uvicorn: 5 s), so none is reused as it closes
 # Bridge conversation.changed reasons -> Relay session-start sources.
 SOURCES = {"start": "startup", "resume": "resume", "clear": "clear", "fork": "startup", "switch": "resume"}
 
@@ -44,6 +45,7 @@ class SessionLink:
         self.conversation: str | None = None
         self.binding: BindingClient | None = None
         self.scope: str | None = None  # how the unread notice is injected, if at all
+        self._unshown: tuple[str, str] | None = None  # (conversation, notice) not yet in its context
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
 
@@ -88,9 +90,17 @@ class SessionLink:
             return
         said = await self._post("/v1/sessions/inbox", {"harness": self.harness, "session_id": self.conversation,
                                                        "turn": turn, "start": start})
+        # Relay gives each notice once, so keep it until the binding has taken it. A newer one
+        # counts every unread message, so it replaces the one kept.
         if said.get("context"):
-            await self.binding.inject_context("relay.inbox", said["context"], self.scope)
-            log.debug("notice for %s (%s): %s", self.conversation, self.scope, said["context"][:120])
+            self._unshown = (self.conversation, said["context"])
+        if self._unshown is None:
+            return
+        conv, text = self._unshown
+        if conv == self.conversation:
+            await self.binding.inject_context("relay.inbox", text, self.scope)
+            log.debug("notice for %s (%s): %s", conv, self.scope, text[:120])
+        self._unshown = None
 
     # -- the binding ----------------------------------------------------------------------------
 
@@ -223,7 +233,8 @@ class SessionLink:
 async def run(url: str, once: bool = False) -> None:
     host = procs.hostname()
     links: dict[str, asyncio.Task[None]] = {}
-    async with httpx.AsyncClient(base_url=url, timeout=WAIT_TIMEOUT + 10) as http:
+    limits = httpx.Limits(keepalive_expiry=KEEPALIVE)
+    async with httpx.AsyncClient(base_url=url, timeout=WAIT_TIMEOUT + 10, limits=limits) as http:
         while True:
             records = list_bindings()
             interactive: set[str] | None = None

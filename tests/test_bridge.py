@@ -207,3 +207,34 @@ def test_switchboard_task_sessions_are_never_linked():
     assert linkable(own, None)
     assert linkable(launched, {"sb-7"}) and not linkable(task, {"sb-7"})
     assert not linkable(launched, None)  # the list couldn't be read: wait
+
+
+async def test_a_notice_the_binding_did_not_take_is_shown_later(store, monkeypatch):
+    """Relay gives each notice once; a failed injectContext must not lose it, nor show it elsewhere."""
+    shown, fail = [], True
+
+    class Binding:
+        async def inject_context(self, key, text, scope):
+            if fail:
+                raise bridge.BridgeError("timeout", "no answer")
+            shown.append(text)
+
+    link = bridge.SessionLink({"adapterId": "claude-code"}, None, "h")
+    link.binding, link.scope, link.conversation = Binding(), "nextAction", "c1"
+    answers = [{"context": "1 unread"}, {"context": None}, {"context": None}]
+
+    async def post(path, body):
+        return answers.pop(0)
+
+    monkeypatch.setattr(link, "_post", post)
+    with pytest.raises(bridge.BridgeError):
+        await link._notice()
+    fail = False
+    await link._notice()
+    await link._notice()
+    assert shown == ["1 unread"]
+
+    link._unshown = ("c1", "old conversation's")
+    link.conversation, answers[:] = "c2", [{"context": None}]
+    await link._notice()
+    assert shown == ["1 unread"] and link._unshown is None
