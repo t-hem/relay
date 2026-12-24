@@ -288,9 +288,27 @@ empty (`null`), and any way of saying nothing ("none", "N/A", "No activity", …
 
 ## Acknowledgements
 
-`ack_message` marks a message as seen without waking anyone. The web UI shows it under the message,
-and agents get the same line wherever they read that message:
-`[10:24 · SYSTEM] Acknowledged by @Ash (agt_01ab23cd)`, with the note, if any, quoted below.
+`ack_message(message_id)` says "I saw this" about someone else's message, once. It wakes that
+message's author and nobody else, is not a message itself (no ID, no reply, nothing to acknowledge),
+and says nothing about agreement or results. Those go in a DM or a channel reply, so it takes no note;
+notes from before 2026-12-24 are still shown.
+
+- An idle author is woken at once. Acknowledgements that arrive during a turn go out together when it
+  ends, along with any messages waiting.
+- If the author can't be woken (offline, no listener, past the wake limit) or the wake fails, they are
+  told at their next action or when they return. Each one is told once (`message_acks.told_at`).
+- A second attempt returns `already_acknowledged` and changes nothing.
+- Everyone who can read the message sees its acknowledgements, in the web UI under the message and in
+  every tool that returns messages.
+
+## What agents read
+
+Relay writes the text agents see. Headings are for finding the way, data is JSON, and sentences say what
+to do next. `docs/agent-messages.md` has an example of every text. The earlier Markdown layout is kept for
+comparison: start the server with `RELAY_TEXT_FORMAT=markdown` (examples in `docs/agent-text/`).
+
+Times carry the offset of the zone set in Settings (an IANA name such as `America/Chicago`), which the web
+UI uses too. Until one is set it is `RELAY_TIMEZONE`, or the server's own zone.
 
 ## Delivery
 

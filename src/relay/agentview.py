@@ -17,16 +17,36 @@ from datetime import datetime
 from typing import Any
 
 from . import catalog
-from .identity import agent_name
+from .identity import agent_name, one_line
 
-DM_GUIDE = ("If a response is needed, reply privately using {tool:send_dm} to %s."
-            " Otherwise, continue your current work.")
-CHANNEL_GUIDE = (
-    "This is shared channel activity. Other participants may be speaking to one another. Respond when someone"
-    " asks you a question, requests your assistance, or you have relevant new information to contribute."
-    " When responding, use {tool:post_to_channel} in %s.\n\n"
-    "If no response is needed, continue your current work silently. If you have no current work, end your turn."
-)
+EXCERPT = 300  # of a message, when its author is told about an acknowledgement
+
+
+
+def dm_guide(dms: dict[str, list[int]]) -> str:
+    """`dms`: the waiting message IDs by sender."""
+    ids = [i for mids in dms.values() for i in mids]
+    one = len(ids) == 1
+    return (f"If {'it needs' if one else 'one needs'} an answer, reply privately using {{tool:send_dm}} to {' or '.join(dms)}. If the sender"
+            f" only needs to know you saw it, {{tool:ack_message}} with {f'message_id {ids[0]}' if one else 'its message_id'} wakes them with a receipt.")
+
+
+def channel_guide(names: list[str]) -> str:
+    return ("Respond in the original channel when someone asks you a question, requests assistance or needs information you have,"
+            f" including a conflict with your work. Use {{tool:post_to_channel}} in {' or '.join(names)} with reply_to for a direct answer."
+            " Use {tool:ack_message} when you want the author to know you saw their post. It wakes the author.")
+
+
+def receipt_guide(store: Any, viewer: str, rows: list[Any]) -> str:
+    """For an author whose messages were acknowledged."""
+    names = list(dict.fromkeys(View(store, viewer).name(r["participant_id"]) for r in rows))
+    one = len(names) == 1
+    who = names[0] if one else ", ".join(names[:-1]) + " and " + names[-1]
+    return (f"{who} saw your message{'s' if len({r['message_id'] for r in rows}) > 1 else ''}. If you only needed a receipt, continue your work"
+            " or end your turn. If you still need a result, check for an answer first. If necessary, ask"
+            f" {who if one else 'them'} directly for the missing result.")
+
+
 # Context sections a result already shows in full.
 OWN_SECTION = {"who_is_online": {"agents"}, "list_tasks": {"tasks"}, "list_channels": {"channels", "pins"}}
 
@@ -112,6 +132,18 @@ def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
 def ack_line(who: str, at: float, note: str) -> str:
     """An acknowledgement, right under the message it is for. Its note is the agent's text, so it is quoted."""
     return f"[{clock(at)} · SYSTEM] Acknowledged by {who}" + (f"\n> {note}" if note else "")
+
+
+def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
+    """For an author: who acknowledged which of its messages."""
+    view = View(store, viewer)
+    out = [f"## Message{'s' if len(rows) > 1 else ''} acknowledged"]
+    for r in rows:
+        where = f"#{r['name']}" if r["kind"] == "channel" else "a direct message"
+        out.append(message([str(r["message_id"]), clock(r["created_at"]), "you", where], one_line(r["body"])[:EXCERPT]) + "\n"
+                   + ack_line(view.full(r["participant_id"]), r["at"], "")
+                   + (f"\nTheir replies to it: {', '.join(map(str, r['replies']))}" if r["replies"] else ""))
+    return "\n\n".join(out)
 
 
 def known(*pairs: tuple[str, Any]) -> str:
@@ -215,11 +247,11 @@ class View:
         for sender, msgs in dms.items():
             out.append(self._dm_section(sender, msgs))
         if dms:
-            guides.append(self.t(DM_GUIDE % " or ".join(dms)))
+            guides.append(self.t(dm_guide({k: [m["id"] for m in v] for k, v in dms.items()})))
         channels = [m for m in items if "transcript" in m]
         out += [m["transcript"] for m in channels]
         if channels:
-            guides.append(self.t(CHANNEL_GUIDE % " or ".join(m["channel"] for m in channels)))
+            guides.append(self.t(channel_guide([m["channel"] for m in channels])))
         return "\n\n".join([*out, "### What to do next", *guides])
 
     def _dm_section(self, sender: str, msgs: list[dict[str, Any]]) -> str:
@@ -241,8 +273,16 @@ class View:
                     f"- {self.full(r['recipient_id'])} · {wake_status(r)} · {wake_said(r)}" for r in reports)] if reports else []))
 
     def _ack_message(self, out: dict[str, Any]) -> str:
-        return (f"## Message {out['acknowledged']} acknowledged\n\n" + (f"Note: {out['note']}\n\n" if out["note"] else "")
-                + "The sender can see this on the message. They were not woken.")
+        head = fields(("Author", self.full(out["author_id"])), ("Wake", wake_status(out["wake"]) if out["wake"] else ""))
+        return f"## Message {out['acknowledged']} {out['status'].replace('_', ' ')}\n\n{head}\n\n{self._ack_how(out)}"
+
+    def _ack_how(self, out: dict[str, Any]) -> str:
+        who = "Thomas" if out["author_id"] == "thomas" else self.name(out["author_id"])
+        if out["status"] == "already_acknowledged":
+            return f"You had done this before, so nothing was sent. {who} was told the first time."
+        later = f" {sentence(out['wake']['error'])} They are told when they next use Relay." if out["wake"] and out["wake"]["error"] else ""
+        return (f"This tells {who} that you saw the message, and nothing more.{later} If they need an answer or a result from you,"
+                " send that too.")
 
     def _pin_message(self, out: dict[str, Any]) -> str:
         return f"## Message {out['message_id']} {'pinned' if out['pinned'] else 'unpinned'} in #{out['channel']}"

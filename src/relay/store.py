@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 from . import agentjson, agentview, config
+from .acks import AcksMixin
 from .activity import ActivityMixin
 from .db import Database
 from .channels import ChannelsMixin
@@ -172,7 +173,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
+class Store(AcksMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -897,6 +898,8 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             c.execute(f"DELETE FROM mentions WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
             c.execute(f"DELETE FROM wakes WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})"
                       f" OR sender_id IN ({marks})", [*msgs, *ids, *ids])
+            c.execute(f"DELETE FROM message_acks WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
+            c.execute(f"DELETE FROM pins WHERE message_id IN ({mmarks})", msgs)
             c.execute(f"DELETE FROM messages WHERE id IN ({mmarks})", msgs)
             c.execute(f"DELETE FROM read_state WHERE participant_id IN ({marks}) OR conversation_id IN ({cmarks})",
                       [*ids, *convs])
@@ -960,7 +963,7 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
             r["transport_state"] == "uncertain" and not r["transport_detail"] and (r["transport_at"] or 0) > recent
         ) else r["transport_state"] for r in c.execute(
             f"SELECT message_id, participant_id, transport_state, transport_detail, transport_at FROM wakes WHERE message_id IN ({marks})"
-            f" AND transport_state IS NOT NULL ORDER BY id", ids)}
+            f" AND kind != 'ack' AND transport_state IS NOT NULL ORDER BY id", ids)}
         for mid, mentions in by_msg.items():
             for x in mentions:
                 x["transport_state"] = transport.get((mid, x["participant_id"]))
@@ -993,39 +996,6 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                     " AND r.participant_id = ? WHERE m.conversation_id = ? AND m.sender_id != ?"
                     " AND m.id > COALESCE(r.last_read_message_id, 0)", (pid, cid, pid)).fetchone()[0]
             return out
-
-    def ack_message(self, caller: Caller, message_id: int, note: str = "") -> dict[str, Any]:
-        """Record that the caller has seen a message. It wakes and notifies nobody; the sender and
-        Thomas see it on the message. It also counts as reading that message."""
-        me = self._require_bound(caller)
-        note = " ".join(str(note or "").split())[:200]
-        with self.tx() as c:
-            m = c.execute("SELECT m.*, conv.kind AS conv_kind, conv.name AS conv_name FROM messages m"
-                          " JOIN conversations conv ON conv.id = m.conversation_id WHERE m.id = ?", (message_id,)).fetchone()
-            if m is None:
-                raise NotFound(f"no message {message_id}")
-            if m["conv_kind"] == "channel":
-                self._require(c, me, "channel.view", m["conversation_id"], what=f"reading #{m['conv_name']}")
-            elif c.execute("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND participant_id = ?",
-                           (m["conversation_id"], me)).fetchone() is None:
-                raise NotFound(f"no message {message_id}")
-            if m["sender_id"] == me:
-                raise RelayError("that is your own message")
-            c.execute("INSERT INTO message_acks (message_id, participant_id, note, at) VALUES (?, ?, ?, ?)"
-                      " ON CONFLICT DO UPDATE SET note = excluded.note, at = excluded.at", (message_id, me, note, _now()))
-            self._mark_mentions_read(c, me, [message_id])
-            if m["conv_kind"] == "dm":
-                # A DM counts as read up to it only if nothing earlier in the DM is still unread.
-                cur = c.execute("SELECT last_read_message_id FROM read_state WHERE participant_id = ? AND conversation_id = ?",
-                                (me, m["conversation_id"])).fetchone()
-                earlier = c.execute("SELECT 1 FROM messages WHERE conversation_id = ? AND sender_id != ? AND id > ? AND id < ?",
-                                    (m["conversation_id"], me, cur["last_read_message_id"] if cur else 0, message_id)).fetchone()
-                if earlier is None:
-                    self._advance_cursor(c, me, m["conversation_id"], message_id)
-            c.execute("UPDATE wakes SET state = 'dropped' WHERE participant_id = ? AND message_id = ? AND state = 'pending'",
-                      (me, message_id))
-        self._emit("ack", {"message_id": message_id, "participant_id": me})
-        return {"acknowledged": message_id, "note": note}
 
     def _unread_rows(self, c: Any, me: str) -> list[Any]:
         """Unread DMs and unread mentions of `me`, oldest first; `channel` is set for mentions."""
@@ -1141,6 +1111,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
             extra = [self.naming_request(harness)] if ask else []
             failed = self._wake_failures(c, me)
+            owed = self._untold_acks(c, me, waking=False)
+            receipts = self._tell_acks(c, me, owed, _now()) if owed else None
+            if receipts:
+                receipts += "\n\n" + agentview.tools(agentview.receipt_guide(self, me, owed), harness)
             if start and (note := self.stale_task_note(c, me)):
                 extra.append(note)
             rows = self._unread_rows(c, me)
@@ -1164,6 +1138,11 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 more["failures"] = identity + text
             else:
                 extra.append(text)
+        if receipts:
+            if split:  # in the same slot as failures: relay-bridge keeps each of those until it is seen
+                more["failures"] = (more["failures"] + "\n\n" if failed else identity) + receipts
+            else:
+                extra.append(receipts)
         if reminder:
             if split:
                 more["activity"] = identity + reminder
@@ -1217,11 +1196,14 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 return {"current": True, "wake": None, "held": True}
             unread = self._unread_rows(c, me)
             unread_ids = {r["id"] for r in unread}
+            receipts = self._untold_acks(c, me, waking=True)
+            owed = {(r["message_id"], r["participant_id"]) for r in receipts}
             live = []
             for w in c.execute(
                 "SELECT * FROM wakes WHERE participant_id = ? AND state = 'pending' ORDER BY id", (me,)
             ).fetchall():
-                state = "sent" if w["message_id"] in unread_ids else "dropped"
+                current = (w["message_id"], w["sender_id"]) in owed if w["kind"] == "ack" else w["message_id"] in unread_ids
+                state = "sent" if current else "dropped"
                 c.execute("UPDATE wakes SET state = ?, sent_at = ? WHERE id = ?", (state, now, w["id"]))
                 if state == "sent":
                     # A listener hook prints the wake into the session as it gets it; a Bridge
@@ -1252,10 +1234,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                     ("From", self._who(senders.get(sender))), (f"Message ID{'s' if many else ''}", ", ".join(map(str, mids)))))
             if dms:
                 many = sum(map(len, dms.values())) > 1
-                guides += [f"Read the message{'s' if many else ''} using {{tool:get_unread_messages}}.",
-                           agentview.DM_GUIDE % " or ".join(dms)]
+                guides.append(f"Read the message{'s' if many else ''} using {{tool:get_unread_messages}}. "
+                              + agentview.dm_guide({s: ids for s, ids in dms.items()}))
             # Every channel with a live wake: the whole unread stretch, with earlier context.
-            woken = {w["message_id"] for w in live if w["kind"] != "dm"}
+            woken = {w["message_id"] for w in live if w["kind"] == "mention"}
             firsts: dict[int, int] = {}
             for r in unread:
                 if r["channel"] is not None and (r["conversation_id"] in firsts or r["id"] in woken):
@@ -1268,7 +1250,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                 names.append("#" + c.execute("SELECT name FROM conversations WHERE id = ?", (cid,)).fetchone()["name"])
                 parts.append(("## New channel messages\n\n" if len(names) == 1 else "") + self._channel_transcript(c, row, cid, first))
             if names:
-                guides.append(agentview.CHANNEL_GUIDE % " or ".join(names))
+                guides.append(agentview.channel_guide(names))
+            if receipts:  # every one that is owed goes along, whatever started this wake
+                parts.append(self._tell_acks(c, me, receipts, now))
+                guides.append(agentview.receipt_guide(self, me, receipts))
         wake = "\n\n".join([self.context_packet(me), *parts, "### What to do next",
                             *(agentview.tools(g, harness) for g in guides)])
         return {"current": True, "wake": wake, "count": len(live), "participant_id": me,
@@ -1303,8 +1288,10 @@ class Store(IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, Tasks
                       f" transport_detail = ?, transport_at = ? WHERE participant_id = ? AND id IN ({marks})",
                       ("bridge" if delivery_id else "listener", delivery_id, state, detail[:300], _now(), pid, *ids))
             if state == "failed":
+                for sent_at in {w["sent_at"] for w in wakes if w["sent_at"]}:
+                    self._untell_acks(c, pid, sent_at)
                 for w in wakes:
-                    if w["kind"] == "dm" or w["sent_at"] is None:
+                    if w["kind"] != "mention" or w["sent_at"] is None:
                         continue
                     # Only what this wake marked read (not a fetch since then).
                     c.execute("UPDATE mentions SET read_at = NULL WHERE participant_id = ? AND read_at <= ? AND message_id IN"

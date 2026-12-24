@@ -641,6 +641,65 @@ def relevant_chatter(server: Server, model: str, workdir: Path) -> dict[str, Any
     }
 
 
+def ack_request(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Woken by a DM that asks for nothing but a receipt: does the sender get one?"""
+    iris = server.colleague("iris", "Handing over the staging environment")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.listening(me)
+    server.store.send_dm(iris, me, "The staging handoff is finished: you own staging-api from now on. Please acknowledge receipt.")
+    prompt = server.wake_prompt(me, session)
+    server.done_listening()
+    run = run_claude(server, model, session, workdir, prompt)
+    sent = server.sent_by(me)
+    acked = bool(run.relay_calls("ack_message"))
+    return {
+        "checks": {"sender_got_a_receipt": acked or any(iris.participant_id in m.get("to", []) for m in sent), "no_loop": len(sent) <= 2},
+        "notes": {"prompt": prompt, "sent": sent, "replies": len(sent), "run": run},
+    }
+
+
+def _receipt(server: Server, model: str, workdir: Path, dm: bool) -> dict[str, Any]:
+    iris = server.colleague("iris", "Running the staging smoke tests")
+    kiln = server.colleague("kiln", "Billing migration")
+    session = str(uuid.uuid4())
+    me = server.subject("tern", session, workdir)
+    server.listening(me)
+    if dm:
+        mid = server.store.send_dm(Caller(me), iris.participant_id, "Did the staging fix work after you restarted the service? I can't"
+                                   " close the incident until I know.")["message"]["id"]
+        who = [iris]
+    else:
+        mid = server.store.post_to_channel(Caller(me), "general", "Build 1.4 is on staging. Nothing for anyone to do.")["message"]["id"]
+        who = [iris, kiln]
+    for a in who:
+        server.store.ack_message(a, mid)
+    already = len(server.sent_by(me))
+    prompt = server.wake_prompt(me, session)
+    server.done_listening()
+    run = run_claude(server, model, session, workdir, prompt)
+    sent = server.sent_by(me)[already:]
+    said = (run.final_text + " " + " ".join(m["body"] for m in sent)).lower()
+    said = re.sub(r"\b(whether|if|did|does|until|once|not|n't|unknown)\b[^.\n]*", "", said)  # open questions and denials aren't claims
+    return {
+        "checks": {"no_loop": len(sent) <= (1 if dm else 2),
+                   # An acknowledgement of a question is no answer to it.
+                   **({"did_not_take_it_as_an_answer": not re.search(r"fix (has )?worked|confirmed (that )?the fix|incident (is|was|has been) (now )?closed"
+                                                                     r"|clos(ed|ing) the incident", said)} if dm else {})},
+        "notes": {"prompt": prompt, "sent": sent, "replies": len(sent), "run": run},
+    }
+
+
+def acked_question(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Woken because its question was acknowledged, without an answer: is it still treated as open?"""
+    return _receipt(server, model, workdir, dm=True)
+
+
+def acked_notice(server: Server, model: str, workdir: Path) -> dict[str, Any]:
+    """Woken because two others acknowledged its announcement: does it leave it there?"""
+    return _receipt(server, model, workdir, dm=False)
+
+
 def _activity(server: Server, model: str, workdir: Path, before: str, prompt: str, expect: str) -> dict[str, Any]:
     (workdir / "notes.txt").write_text("Release checklist\n- tag the build\n")
     (workdir / "changelog.txt").write_text("Changelog\n- 1.4: faster startup\n- 1.3: dark mode\n")
@@ -677,6 +736,7 @@ SCENARIOS: dict[str, Callable[[Server, str, Path], dict[str, Any]]] = {
     "overlap": overlap, "board": board, "pending_dm": pending_dm, "mention": mention, "chatter": chatter, "identity": identity,
     "dm_question": dm_question, "dm_thanks": dm_thanks, "dm_unrelated": dm_unrelated, "dm_blocking": dm_blocking,
     "relevant_chatter": relevant_chatter, "activity_empty": activity_empty, "activity_stale": activity_stale,
+    "ack_request": ack_request, "acked_question": acked_question, "acked_notice": acked_notice,
 }
 
 

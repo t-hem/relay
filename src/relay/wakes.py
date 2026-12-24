@@ -89,9 +89,6 @@ class WakesMixin:
     # -- what became of a wake ------------------------------------------------------------------
 
     def _wake_report(self, c: Any, message_id: int, pid: str, granted: str, reason: str | None, now: float) -> dict[str, Any]:
-        from .store import TURN_HOLD, WAKE_CONFIRM_WAIT
-
-        p = c.execute("SELECT * FROM participants WHERE id = ?", (pid,)).fetchone()
         m = c.execute("SELECT m.conversation_id, conv.kind FROM messages m JOIN conversations conv ON conv.id = m.conversation_id"
                       " WHERE m.id = ?", (message_id,)).fetchone()
         if m["kind"] == "dm":
@@ -102,13 +99,23 @@ class WakesMixin:
             r = c.execute("SELECT read_at FROM mentions WHERE participant_id = ? AND message_id = ?", (pid, message_id)).fetchone()
             read = r is not None and r["read_at"] is not None
         out: dict[str, Any] = {"recipient_id": pid, "status": "not_requested", "turn_started": None, "read": read, "error": reason}
-        w = c.execute("SELECT * FROM wakes WHERE message_id = ? AND participant_id = ? ORDER BY id DESC LIMIT 1",
+        w = c.execute("SELECT * FROM wakes WHERE message_id = ? AND participant_id = ? AND kind != 'ack' ORDER BY id DESC LIMIT 1",
                       (message_id, pid)).fetchone()
         if granted != "immediate" or w is None:
             return out
-        out["error"] = None
-        if w["turn_started_at"]:
-            out["turn_started"] = True
+        out |= self._wake_state(c, w, now)
+        # A channel wake carries the posts and marks them read as it goes out, so that proves nothing
+        # until the harness has it.
+        if m["kind"] != "dm" and out["status"] in ("pending", "queued", "failed", "uncertain"):
+            out["read"] = False
+        return out
+
+    def _wake_state(self, c: Any, w: Any, now: float) -> dict[str, Any]:
+        """How far one wake got: status, turn_started and error."""
+        from .store import TURN_HOLD, WAKE_CONFIRM_WAIT
+
+        p = c.execute("SELECT * FROM participants WHERE id = ?", (w["participant_id"],)).fetchone()
+        out: dict[str, Any] = {"status": "pending", "turn_started": True if w["turn_started_at"] else None, "error": None}
         if w["state"] == "dropped":
             out["status"] = "not_needed"  # read some other way before the wake went out
         elif w["state"] == "pending":
@@ -123,10 +130,6 @@ class WakesMixin:
             out["status"] = state
             if state in ("failed", "uncertain"):
                 out["error"] = w["transport_detail"] or None
-        # A channel wake carries the posts and marks them read as it goes out, so that proves nothing
-        # until the harness has it.
-        if m["kind"] != "dm" and out["status"] in ("pending", "queued", "failed", "uncertain"):
-            out["read"] = False
         return out
 
     def wake_reports(self, message_id: int) -> list[dict[str, Any]]:
@@ -149,7 +152,7 @@ class WakesMixin:
     def wake_sender_told(self, message_id: int) -> None:
         """The sender has just been shown how this message's wakes went, failures included."""
         with self.tx() as c:
-            c.execute("UPDATE wakes SET sender_told = 1 WHERE message_id = ? AND (transport_state = 'failed'"
+            c.execute("UPDATE wakes SET sender_told = 1 WHERE message_id = ? AND kind != 'ack' AND (transport_state = 'failed'"
                       " OR (transport_state = 'uncertain' AND transport_detail != ''))", (message_id,))
 
     def _wake_failures(self, c: Any, sender: str) -> list[dict[str, Any]]:
@@ -160,7 +163,7 @@ class WakesMixin:
         now = _now()
         rows = c.execute(
             "SELECT w.*, m.granted_delivery FROM wakes w JOIN messages m ON m.id = w.message_id"
-            " JOIN participants p ON p.id = w.participant_id WHERE w.sender_id = ? AND w.sender_told = 0 AND w.created_at > ?"
+            " JOIN participants p ON p.id = w.participant_id WHERE w.sender_id = ? AND w.kind != 'ack' AND w.sender_told = 0 AND w.created_at > ?"
             " AND (w.transport_state = 'failed' OR (w.transport_state = 'uncertain' AND w.transport_at < ?)"
             " OR (w.state = 'pending' AND w.created_at < ? AND (p.last_seen IS NULL OR p.last_seen < ?))) ORDER BY w.id",
             (sender, now - 86400, now - WAKE_CONFIRM_WAIT, now - WAKE_CONFIRM_WAIT, now - self.presence_timeout)).fetchall()

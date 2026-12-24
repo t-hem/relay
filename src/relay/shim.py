@@ -241,11 +241,8 @@ def build_server(client: RelayClient) -> MCPServer:
         return as_text(await client.call("POST", "/v1/me/name", tool="set_my_name", json={"name": name}))
 
     @described("ack_message")
-    async def ack_message(
-        message_id: Annotated[int, arg("ack_message", "message_id")],
-        note: Annotated[str, arg("ack_message", "note")] = "",
-    ) -> str:
-        return as_text(await client.call("POST", f"/v1/messages/{message_id}/ack", tool="ack_message", json={"note": note}))
+    async def ack_message(message_id: Annotated[int, arg("ack_message", "message_id")]) -> str:
+        return as_text(await client.call("POST", f"/v1/messages/{message_id}/ack", tool="ack_message", json={}))
 
     @described("list_tasks")
     async def list_tasks(

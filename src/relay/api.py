@@ -95,7 +95,7 @@ class GroupBody(BaseModel):
 
 
 class AckBody(BaseModel):
-    note: str = ""
+    note: str = ""  # refused if set: only clients from before 2026-12-24 have it
 
 
 class ProfileBody(BaseModel):
@@ -164,6 +164,7 @@ class TeamMemberBody(BaseModel):
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
+    text: str | None = None                   # the time zone
 
 
 class NameClaim(BaseModel):
@@ -600,10 +601,13 @@ def create_app(
             "participants": store.list_participants(),
             "conversations": store.list_conversations(),
             "wake_limits": store.wake_limits(),
+            "timezone": str(store.timezone()),
         }
 
     @app.put("/ui/settings/{key}")
-    def ui_set_setting(key: str, body: SettingValue) -> dict[str, int]:
+    def ui_set_setting(key: str, body: SettingValue) -> dict[str, Any]:
+        if key == "timezone":
+            return {"timezone": store.set_timezone(body.text)}
         return store.set_wake_limit(key, body.value)
 
     @app.get("/ui/conversations/{conversation_id}/messages")

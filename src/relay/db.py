@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS wakes (
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     message_id      INTEGER NOT NULL REFERENCES messages(id),
     sender_id       TEXT NOT NULL REFERENCES participants(id),
-    kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention')),
+    kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention', 'ack')),  -- ack: tells the author it was seen
     state           TEXT NOT NULL DEFAULT 'pending',  -- pending, sent, dropped
     created_at      REAL NOT NULL,
     sent_at         REAL
@@ -394,6 +394,10 @@ class Database:
             # end and can hold wakes; harnesses that never report keep the old behaviour.
             "turn_events": "INTEGER NOT NULL DEFAULT 0",
         },
+        "message_acks": {
+            # When the message's author was shown this acknowledgement. NULL: still to be told.
+            "told_at": "REAL",
+        },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves
         },
@@ -418,6 +422,10 @@ class Database:
             for name, decl in columns.items():
                 if name not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                    if (table, name) == ("message_acks", "told_at"):
+                        # From before acknowledgements told anyone: old news, not to be announced now.
+                        self.conn.execute("UPDATE message_acks SET told_at = at")
+        self._allow_ack_wakes()
         # Delivery used to be passive/active/immediate; both of the first two are now "normal".
         for col in ("requested_delivery", "granted_delivery"):
             self.conn.execute(f"UPDATE messages SET {col} = 'normal' WHERE {col} IN ('passive', 'active')")
@@ -426,6 +434,27 @@ class Database:
         for table in ("role_grants", "channel_overrides"):
             if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
                 self.conn.execute(f"DELETE FROM {table} WHERE permission = 'dm.immediate'")
+
+    def _allow_ack_wakes(self) -> None:
+        """`wakes.kind` got a third value. SQLite can't change a CHECK, so the table is copied once."""
+        sql = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'wakes'").fetchone()["sql"]
+        if "'ack'" in sql:
+            return
+        new = sql.replace("kind IN ('dm', 'mention')", "kind IN ('dm', 'mention', 'ack')")
+        if new == sql:
+            raise RuntimeError("the wakes table isn't in a form this version of Relay knows")
+        cols = ", ".join(r["name"] for r in self.conn.execute("PRAGMA table_info(wakes)"))
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("ALTER TABLE wakes RENAME TO wakes_before_acks")
+            self.conn.execute(new)
+            self.conn.execute(f"INSERT INTO wakes ({cols}) SELECT {cols} FROM wakes_before_acks")
+            self.conn.execute("DROP TABLE wakes_before_acks")
+            self.conn.execute("CREATE INDEX IF NOT EXISTS wakes_pending ON wakes (participant_id, state)")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        self.conn.execute("COMMIT")
 
     def close(self) -> None:
         self.conn.close()

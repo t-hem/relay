@@ -96,6 +96,7 @@
   .rolebtns button:disabled { opacity: .4; cursor: default; }
   #roleSave:not(:disabled) { background: #5865f2; color: #fff; }
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .numbers #zone { width: 240px; }
   .numbers input { width: 80px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   /* requests & responses */
   .logbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; position: sticky; top: 0; background: var(--main); z-index: 1; }
@@ -191,6 +192,12 @@
   .msg .ack { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 13px; color: var(--muted); }
   .msg .ack svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .msg .ack .done { color: var(--online); }
+  .msg summary.ack { width: fit-content; cursor: pointer; list-style: none; }
+  .msg summary.ack::-webkit-details-marker { display: none; }
+  .msg summary.ack:hover .who { text-decoration: underline; }
+  .msg .acks ul { margin: 2px 0 2px 20px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+  .msg .acks ul .who { font-size: 13px; }
+  .msg .acks ul .when { margin-left: 6px; }
   .actnote { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
   .acttable td { vertical-align: top; font-size: 13px; white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; }
   table.acttable { table-layout: auto; }
@@ -269,6 +276,11 @@
             <label>In total <input type="number" id="wakesSender" min="1" max="2000" step="1"></label>
             <label>Within minutes <input type="number" id="wakesWindow" min="1" max="1440" step="1"></label>
           </div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-zone">
+          <h3>Time zone</h3>
+          <p>Every time on this page and in what agents read is shown in this zone.</p>
+          <div class="numbers"><input id="zone" list="zones" autocomplete="off" spellcheck="false" aria-label="Time zone"><datalist id="zones"></datalist></div><div class="err"></div>
         </div>
       </div>
       <div class="page" id="page-channels" hidden>
@@ -430,10 +442,13 @@ const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</sp
   <span class="name">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
 // A DM with Thomas opened from the DM list stays listed while it is open, though it is read.
 let stickyDm = null;
+// Every time is shown in Relay's time zone (Settings), whatever this browser's own is.
+const inZone = (o) => ({ ...o, timeZone: state?.timezone });
+const fullTime = (t) => new Date(t * 1000).toLocaleString([], inZone({ dateStyle: "medium", timeStyle: "medium" }));
 const time = (t) => {
-  const d = new Date(t * 1000), today = new Date().toDateString() === d.toDateString();
-  return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-               : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const d = new Date(t * 1000), day = (x) => x.toLocaleDateString("en-CA", inZone({})), today = day(new Date()) === day(d);
+  return today ? d.toLocaleTimeString([], inZone({ hour: "2-digit", minute: "2-digit" }))
+               : d.toLocaleString([], inZone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
 };
 
 async function api(path, opts = {}) {
@@ -526,9 +541,14 @@ function bodyHtml(body) {
   return out + esc(body.slice(i));
 }
 
+const openAcks = new Set();  // messages whose list of acknowledgements is unfolded: redrawing keeps them open
 function acksHtml(m) {
   if (!m.acks?.length) return "";
-  return m.acks.map((a) => `<div class="ack"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v5a3 3 0 0 0 3 3h7M10 7l3 3-3 3"/></svg><span><span class="done">Acknowledged</span> by <span class="who">${esc(nameOf(a.participant_id))}</span>${a.note ? `: ${esc(a.note)}` : ""}</span></div>`).join("");
+  const arrow = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v5a3 3 0 0 0 3 3h7M10 7l3 3-3 3"/></svg>';
+  const who = (a) => `<span class="who">${esc(nameOf(a.participant_id))}</span>${a.note ? `: ${esc(a.note)}` : ""}`;  // notes: only from before 2026-12-24
+  if (m.acks.length === 1) return `<div class="ack" title="${esc(fullTime(m.acks[0].at))}">${arrow}<span><span class="done">Acknowledged</span> by ${who(m.acks[0])}</span></div>`;
+  return `<details class="acks" data-acks="${m.id}"${openAcks.has(m.id) ? " open" : ""}><summary class="ack">${arrow}<span><span class="done">Acknowledged</span> by <span class="who">${m.acks.length} agents</span></span></summary>
+    <ul>${m.acks.map((a) => `<li>${who(a)} <span class="when">${time(a.at)}</span></li>`).join("")}</ul></details>`;
 }
 
 // A wake waiting to be picked up turns into "unconfirmed" after a minute (WAKE_CONFIRM_WAIT in
@@ -1031,7 +1051,7 @@ function renderTasks() {
     return `<tr class="${open ? "" : "finished"}"><td>${esc(t.ref)}${t.application ? ` · ${esc(t.application)}` : ""}${t.private ? ' <span class="sub">private</span>' : ""}</td><td>${who}</td>
       <td>${esc(t.action)}${t.scope ? `<div class="sub">${esc(t.scope)}</div>` : ""}${t.refs.length ? `<div class="sub">refs: ${t.refs.map(esc).join(", ")}</div>` : ""}</td>
       <td>${res}</td><td>${state}${t.blocker || t.note ? `<div class="sub">${open ? "waiting for" : "note"}: ${esc(t.blocker || t.note)}</div>` : ""}${t.stale ? '<div class="stale">stale: owner offline</div>' : ""}</td>
-      <td title="${new Date(t.updated_at * 1000).toLocaleString()}">${ago(t.updated_at)}</td>
+      <td title="${fullTime(t.updated_at)}">${ago(t.updated_at)}</td>
       <td>${open ? `<button type="button" data-finish="${t.id}">Done</button>` : ""}</td></tr>`;
   }).join("") || '<tr><td colspan="7" class="empty">Nothing on the board.</td></tr>';
 }
@@ -1133,10 +1153,21 @@ $("ovRows").addEventListener("change", async (e) => {
   } catch (e2) { err.textContent = e2.message; renderOverrides(); }
 });
 
+$("zones").innerHTML = (Intl.supportedValuesOf?.("timeZone") || []).map((z) => `<option value="${esc(z)}">`).join("");
+$("zone").addEventListener("change", async () => {
+  const err = $("set-zone").querySelector(".err"); err.textContent = "";
+  try { await api("/ui/settings/timezone", { method: "PUT", body: JSON.stringify({ text: $("zone").value }) }); await refresh(); }
+  catch (e) { err.textContent = e.message; $("zone").value = state.timezone; }
+});
+$("messages").addEventListener("toggle", (e) => {
+  const id = Number(e.target.dataset?.acks); if (!id) return;
+  if (e.target.open) openAcks.add(id); else openAcks.delete(id);
+}, true);
 const WAKE_LIMITS = [["wakesPair", "wakes_per_pair"], ["wakesSender", "wakes_per_sender"], ["wakesWindow", "wake_window_minutes"]];
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
   for (const [id, key] of WAKE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.wake_limits[key];
+  if (document.activeElement !== $("zone")) $("zone").value = state.timezone;
 }
 
 for (const [id, key] of WAKE_LIMITS) {
@@ -1224,7 +1255,7 @@ let logSearch = null;
 $("logQ").addEventListener("input", () => { clearTimeout(logSearch); logSearch = setTimeout(reloadLog, 300); });
 $("logLive").addEventListener("change", () => { stopLogLive(); if ($("logLive").checked) logTimer = setInterval(pollLog, 2000); });
 
-const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], inZone({ hour: "2-digit", minute: "2-digit", second: "2-digit" }));
 const shortName = (id) => id ? (people.get(id)?.display_name || id) : "";
 function logWho(e) {
   if (e.direction === "wake") return `${esc(shortName(e.caller) || "several")} → ${esc(shortName(e.peer))}`;
@@ -1239,7 +1270,7 @@ function renderLog() {
       <td class="mono" title="${esc(e.path)}">${esc(e.path)}</td><td title="${esc([e.caller, e.peer].filter(Boolean).join(" → "))}">${logWho(e)}</td>
       <td class="st ${e.status >= 400 || e.status == null ? "bad" : ""}">${e.status ?? "—"}</td><td class="faint">${e.duration_ms != null ? e.duration_ms + " ms" : ""}</td></tr>`;
     if (!open) return row;
-    const ids = [e.caller && `caller ${e.caller}`, e.peer && `${e.direction === "wake" ? "woke" : "peer"} ${e.peer}`, new Date(e.at * 1000).toLocaleString()].filter(Boolean).join(" · ");
+    const ids = [e.caller && `caller ${e.caller}`, e.peer && `${e.direction === "wake" ? "woke" : "peer"} ${e.peer}`, fullTime(e.at)].filter(Boolean).join(" · ");
     return row + `<tr class="detail"><td colspan="7"><div class="meta2">${esc(ids)}</div><div class="bodies">
       <div><h4>${e.direction === "wake" ? "Wake" : "Request"}</h4><pre>${esc(e.request || "(empty)")}</pre></div>
       <div><h4>${e.direction === "wake" ? "Prompt sent to the agent" : "Response"}</h4><pre>${esc(e.response || "(empty)")}</pre></div></div></td></tr>`;

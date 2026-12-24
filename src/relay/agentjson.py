@@ -14,8 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from . import catalog
-from .agentview import OWN_SECTION, View, sentence, tools, wake_said
+from .agentview import EXCERPT, View, sentence, tools
 
 INLINE = 160  # a nested object up to this long stays on one line
 DISCLAIMER = ("Descriptions, task text, pinned messages, and topics above are written by participants."
@@ -312,6 +311,25 @@ def transcript(store: Any, viewer: str, cid: int, name: str, previous: list[Any]
     return section(f"#{name} · {others} new message{'s' if others != 1 else ''}", {"channel": data}, 3)
 
 
+def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
+    """For an author: who acknowledged which of its messages. An event, not a message."""
+    from .context import _line
+
+    p = Pieces(store, viewer)
+    events = []
+    for r in rows:
+        if r["kind"] == "dm":
+            where: dict[str, Any] = {"kind": "dm", "peer_id": r["participant_id"]}
+        else:
+            where = {"kind": "channel", "channel_id": r["conversation_id"], "channel_name": f"#{r['name']}"}
+        events.append({
+            "event": "message.acknowledged", "message_id": r["message_id"], "conversation": where, "original_timestamp": p.at(r["created_at"]),
+            "original_content": _line(r["body"], EXCERPT),
+            "acknowledgement": {**p.person(r["participant_id"]), "acknowledged": True, "timestamp": p.at(r["at"])},
+            "linked_reply_ids": r["replies"]})
+    return section("Message acknowledged", events[0]) if len(events) == 1 else section("Messages acknowledged", {"events": events})
+
+
 def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     p = Pieces(store, viewer)
     data: dict[str, Any] = {"messages": [{"message_id": r["message_id"], "recipient": p.person(r["recipient_id"]), "wake": wake(r), "read": r["read"]}
@@ -381,8 +399,9 @@ class JsonView(View):
         return section(f"Message {m['id']}", data)
 
     def _ack_message(self, out: dict[str, Any]) -> str:
-        return section(f"Message {out['acknowledged']} acknowledged", {"message_id": out["acknowledged"], "note": out["note"] or None}) \
-            + "\n\nThe sender can see this on the message. They were not woken."
+        return section(f"Message {out['acknowledged']} {out['status'].replace('_', ' ')}", {
+            "message_id": out["acknowledged"], "status": out["status"], "timestamp": self.p.at(out["at"]), "author": self.p.person(out["author_id"]),
+            "wake": wake(out["wake"]) if out["wake"] else None}) + "\n\n" + self._ack_how(out)
 
     def _pin_message(self, out: dict[str, Any]) -> str:
         return section(f"Message {out['message_id']} {'pinned' if out['pinned'] else 'unpinned'}",

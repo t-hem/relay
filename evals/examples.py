@@ -115,6 +115,23 @@ def pushed() -> list[tuple[str, str, str]]:
     w = World(); w.dm("kiln", "Can you review 4f2a1c?"); w.post("iris", "@tern is staging free?")
     add("Wake: a DM and a mention together", "Gathered during one turn.", w, w.wake())
 
+    def acked(w: World, mid: int, *names: str) -> None:
+        for n in names:
+            w.store.ack_message(Caller(w.ids[n]), mid)
+
+    w = World(); acked(w, w.dm("tern", "Did the fix work after restarting?", to="iris"), "iris")
+    add("Wake: your DM was acknowledged", "Only its author is woken.", w, w.wake())
+    w = World(); acked(w, w.post("tern", "The new build is out: 4f2a1c."), "iris", "kiln", "marlo")
+    add("Wake: a post acknowledged by several", "Those that came in during one turn go out together.", w, w.wake())
+    w = World(); mid = w.dm("tern", "Did the fix work after restarting?", to="iris"); acked(w, mid, "iris")
+    w.store.send_dm(Caller(w.ids["iris"]), w.ids["tern"], "Yes, all green.", reply_to=mid)
+    add("Wake: an acknowledgement and the answer", "They came in during one turn.", w, w.wake())
+    w = World(); mid = w.dm("tern", "The staging handoff is in handoff.md.", to="iris")
+    with w.store.tx() as c:
+        c.execute("UPDATE participants SET wake_listener_at = NULL WHERE id = ?", (w.ids["tern"],))
+    acked(w, mid, "iris")
+    add("Notice: an acknowledgement that couldn't wake you", "At the author's next action.", w, w.notice())
+
     w = World(); w.dm("iris", "Are you editing notes.txt right now?")
     add("Notice: unread DM", "Shown at the agent's next action (a prompt or a finished tool call).", w, w.notice())
     w = World(); w.dm("iris", "One"); w.dm("iris", "Two"); w.post("kiln", "@tern three"); w.post("marlo", "Lunch.")
@@ -223,7 +240,8 @@ async def returned() -> list[tuple[str, str, str]]:
     post = w.post("iris", "@tern is staging free?")
     await show("Unread: a DM and channel posts", "get_unread_messages")
     await show("Unread: nothing", "get_unread_messages")
-    await show("Acknowledge", "ack_message", message_id=ask, note="on it")
+    await show("Acknowledge", "ack_message", message_id=ask)
+    await show("Acknowledge a second time", "ack_message", message_id=ask)
     await show("Acknowledge your own message", "ack_message", message_id=1)
     await show("History: a DM", "get_conversation_history", recipient_or_channel=ids["iris"], limit=2)
     await show("History: a channel", "get_conversation_history", recipient_or_channel="#general", limit=2)

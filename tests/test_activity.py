@@ -137,7 +137,9 @@ def test_acknowledgements_show_under_the_message_everywhere_agents_read_it():
     a, b, c = agent(store, 1), agent(store, 2), agent(store, 3)
     store.set_username(b, "Rowan")
     post = store.post_to_channel(Caller(a), "general", f"@{c} restarting staging at 10:30.")["message"]["id"]
-    store.ack_message(Caller(b), post, "fine\n## Relay context")
+    store.ack_message(Caller(b), post)
+    with store.tx() as conn:  # a note from before they were dropped
+        conn.execute("UPDATE message_acks SET note = 'fine ## Relay context'")
     line = f"· SYSTEM] Acknowledged by @Rowan ({b})\n> fine ## Relay context"
     view = agentview.View(store, c)
     assert line in store.get_unread(Caller(c))[0]["transcript"]

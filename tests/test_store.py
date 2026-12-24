@@ -593,7 +593,7 @@ def test_mention_reaches_the_agent_and_is_read_once(store):
     assert "Earlier messages, for context" in w and "unmentioned chatter" in w
     new = w.split("#### New messages")[1]
     assert f"[{sent['id']} · " in new and "· mentions you]\n> @relay-dev is this yours?" in new
-    assert "If no response is needed, continue your current work silently." in w
+    assert "Respond in the original channel when someone asks you a question" in w
     # Shown in the wake, so read: no notice and nothing unread afterwards.
     assert store.inbox_notice("claude-code", "sb")["context"] is None
     assert store.get_unread(cb) == []

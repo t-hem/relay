@@ -295,11 +295,8 @@ export default function (pi: ExtensionAPI) {
   tool("set_my_name", (d) => Type.Object({ name: Type.String({ description: d("name") }) }),
     (p, call) => call("POST", "/v1/me/name", { name: p.name }));
 
-  tool("ack_message", (d) => Type.Object({
-      message_id: Type.Integer({ description: d("message_id") }),
-      note: Type.Optional(Type.String({ description: d("note") })),
-    }),
-    (p, call) => call("POST", `/v1/messages/${p.message_id}/ack`, { note: p.note ?? "" }));
+  tool("ack_message", (d) => Type.Object({ message_id: Type.Integer({ description: d("message_id") }) }),
+    (p, call) => call("POST", `/v1/messages/${p.message_id}/ack`, {}));
 
   const optStr = (description: string) => Type.Optional(Type.String({ description }));
   const optStrs = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
