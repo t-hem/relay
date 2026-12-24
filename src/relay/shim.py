@@ -34,6 +34,27 @@ log = logging.getLogger("relay.shim")
 INSTRUCTIONS = catalog.instructions()
 
 
+async def bridge_whoami() -> dict[str, Any]:
+    """In a Harness Bridge session, the binding says which conversation this process serves
+    (checked by peer credentials, so it can't be borrowed). {} outside one, or if it can't say."""
+    socket = os.environ.get("HARNESS_BRIDGE_SOCKET")
+    if not socket:
+        return {}
+    try:
+        from harness_bridge.client import BindingClient
+
+        async with asyncio.timeout(2):
+            client = await BindingClient.connect(socket)
+            try:
+                await client.hello("relay-shim", role="subscriber")
+                return await client.whoami()
+            finally:
+                await client.close()
+    except Exception as e:  # never let the Bridge stop Relay's tools from starting
+        procs.debug_log("shim", event="bridge_whoami_failed", error=str(e))
+        return {}
+
+
 class RelayClient:
     def __init__(self, harness: str, url: str, app_token: str | None):
         self.harness = harness
@@ -48,6 +69,7 @@ class RelayClient:
         async with self._lock:
             if self.token:
                 return self.token
+            bridge = await bridge_whoami()
             r = await self.http.post(
                 "/v1/shims",
                 json={
@@ -55,6 +77,8 @@ class RelayClient:
                     "host": procs.hostname(),
                     "ancestors": procs.ancestors(self.harness),
                     "resume_participant_id": self.participant_id,
+                    "bridge_conversation": bridge.get("conversationId"),
+                    "bridge_harness_pid": bridge.get("harnessPid"),
                 },
             )
             r.raise_for_status()

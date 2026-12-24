@@ -43,6 +43,13 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Step 2c: relay-shim asks the Bridge first. With HARNESS_BRIDGE_SOCKET set (wrapper
+  launches, e.g. through Switchboard; the self-hosted plugin can't export env), it calls whoami
+  (2 s budget; any failure falls back silently) and registers with `bridge_conversation` and
+  `bridge_harness_pid`; Relay binds it straight to the agent that has that conversation on that
+  host, else uses the usual ancestry matching. Trust level is unchanged: like ancestry, it is what
+  a local shim reports; the Bridge's peer-credential check is what keeps other processes from
+  learning it.
 - 2026-12-23: Step 2c end-to-end check (throwaway Relay on 7796, relay-bridge, Haiku via
   `claude --plugin-dir <generated harness-bridge plugin>`, interactive in a private tmux server;
   Relay's own plugin switched off for the session with `--setting-sources project,local`, so the

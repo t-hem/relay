@@ -371,7 +371,8 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
 
     @_changes_presence
     def register_shim(
-        self, harness: str, host: str, ancestors: list[int], resume_participant_id: str | None = None
+        self, harness: str, host: str, ancestors: list[int], resume_participant_id: str | None = None,
+        bridge_conversation: str | None = None, bridge_harness_pid: int | None = None,
     ) -> dict[str, Any]:
         """Register a shim. `resume_participant_id` lets a shim whose registration was
         swept (laptop asleep, service restarted) reclaim the conversation it was bound to."""
@@ -390,6 +391,16 @@ class Store(RestoreMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, Mentio
                 if row is not None:
                     self._attach(c, token, row["id"], now, None)
                     return {"token": token, "participant_id": row["id"]}
+            if bridge_conversation:
+                # The session's Bridge binding vouched for the conversation (peer credentials).
+                row = c.execute(
+                    "SELECT hs.participant_id FROM harness_sessions hs JOIN participants p ON p.id = hs.participant_id"
+                    " WHERE hs.session_id = ? AND p.harness = ? AND p.host = ? ORDER BY hs.created_at DESC LIMIT 1",
+                    (bridge_conversation, harness, host),
+                ).fetchone()
+                if row is not None:
+                    self._attach(c, token, row["participant_id"], now, [bridge_harness_pid] if bridge_harness_pid else None)
+                    return {"token": token, "participant_id": row["participant_id"]}
             # A hook may have reported before this shim started.
             pending = c.execute(
                 "SELECT * FROM pending_bindings WHERE harness = ? AND host = ? ORDER BY id DESC",

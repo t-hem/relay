@@ -23,6 +23,8 @@ class ShimRegistration(BaseModel):
     host: str
     ancestors: list[int]
     resume_participant_id: str | None = None
+    bridge_conversation: str | None = None
+    bridge_harness_pid: int | None = None
 
 
 class SessionStart(BaseModel):

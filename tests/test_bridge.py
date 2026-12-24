@@ -182,3 +182,17 @@ def test_a_listener_wake_counts_as_delivered(store):
     assert store.wake_check("claude-code", "sb")["wake"]
     w = store._one("SELECT * FROM wakes WHERE participant_id = ?", (b,))
     assert (w["transport"], w["transport_state"]) == ("listener", "delivered")
+
+
+def test_a_shim_vouched_for_by_the_bridge_binds_to_that_conversation():
+    from relay.db import Database
+    from relay.store import Store
+
+    store = Store(Database(":memory:"))
+    a = store.session_start("claude-code", "h", "conv-a", "startup", [500], cwd="/x")["participant_id"]
+    store.session_start("claude-code", "h", "conv-b", "startup", [600], cwd="/x")
+    # Its process chain alone matches nothing; the binding's word is enough.
+    reg = store.register_shim("claude-code", "h", [999, 1], bridge_conversation="conv-a", bridge_harness_pid=999)
+    assert reg["participant_id"] == a
+    # An unknown conversation falls back to the usual matching (nothing here).
+    assert store.register_shim("claude-code", "h", [777, 1], bridge_conversation="nope")["participant_id"] is None
