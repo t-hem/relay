@@ -31,6 +31,12 @@ agent sent and its final text.
 
 ## Results
 
+### Usernames and applications (2026-12-24)
+
+`names`: labels gone, the full profile at the top, `null` for empty fields, unnamed agents left out.
+`overlap`, `board`, `identity` and `dm_unrelated`, 3 runs each on all five setups: 59 of 60 passed.
+The miss is Vibe stopping at a shell-permission question once in `board`, before any Relay call.
+
 ### Wake results and availability (2026-12-24)
 
 `text4`: `send_dm` says what became of the wake, and the agents table says who can be woken. The four
