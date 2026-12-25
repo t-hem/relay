@@ -1,6 +1,7 @@
 """relay-bridge against a scripted binding on a real Unix socket and an in-process Relay server."""
 
 import asyncio
+import contextlib
 import json
 
 import httpx
@@ -43,6 +44,10 @@ class FakeBinding:
             w.write((json.dumps(frame) + "\n").encode())
 
     async def handle(self, reader, writer):
+        with contextlib.suppress(ConnectionError):  # the link may hang up first
+            await self.serve(reader, writer)
+
+    async def serve(self, reader, writer):
         self.writers.append(writer)
         while line := await reader.readline():
             f = json.loads(line)
@@ -271,6 +276,28 @@ async def test_news_of_a_delivery_that_beats_its_receipt_is_not_lost(store, tmp_
         binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True})
         await asyncio.wait_for(task, 5)
     binding.server.close()
+
+
+async def test_the_log_says_how_each_wake_ended(caplog, monkeypatch):
+    caplog.set_level("INFO", logger="relay.bridge")
+    link = bridge.SessionLink({"session": SESSION, "adapterId": "claude-code", "socket": "", "harnessPid": 1}, None, "h")
+
+    async def report(*args, **kw):
+        pass
+
+    monkeypatch.setattr(link, "_report", report)
+    for did in ("d1", "d2", "d3"):
+        link._deliveries[did], link._unconfirmed[did] = "c", ("c", 0.0 if did == "d3" else 1e12)
+    await link._news("d1", "uncertain", "")  # handed over, nothing to say yet
+    await link._news("d1", "delivered", "", turn_started=True)
+    await link._news("d2", "failed", "session ended")
+    link._log_unconfirmed()
+    link._log_unconfirmed()  # said once
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("INFO", "wake for c: delivered, turn started [d1]"),
+        ("WARNING", "wake for c: failed (session ended) [d2]"),
+        ("WARNING", "wake for c: not confirmed after 60 s, may not have been read [d3]"),
+    ]
 
 
 async def test_a_binding_that_cannot_deliver_is_reported_as_unverified(store, tmp_path):

@@ -12,10 +12,11 @@ See docs/overhaul/PROGRESS.md, "Design: Relay on the Bridge".
 from __future__ import annotations
 
 import argparse
-import os
 import asyncio
 import hashlib
 import logging
+import os
+import time
 from typing import Any
 
 import httpx
@@ -26,6 +27,7 @@ from . import config, procs, switchboard
 log = logging.getLogger("relay.bridge")
 
 SCAN_EVERY = 3.0      # seconds between registry scans
+CONFIRM_WAIT = 60.0   # a wake the harness has not confirmed by then is logged
 UNCERTAIN_CODES = {"timeout", "unknown_outcome"}
 NOTICE_EVERY = 5.0    # seconds between unread-notice checks
 WAIT_TIMEOUT = 25.0   # the server's wake long-poll
@@ -52,6 +54,7 @@ class SessionLink:
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
         # News of a delivery that came before Relay had its receipt: (state, detail, turn started).
         self._early: dict[str, tuple[str, str, bool]] = {}
+        self._unconfirmed: dict[str, tuple[str, float]] = {}  # delivery -> its conversation and when to log it
 
     # -- Relay's server -------------------------------------------------------------------------
 
@@ -211,7 +214,23 @@ class SessionLink:
             return
         if turn_started or state == "failed":
             del self._deliveries[did]
+        if state != "uncertain" or detail:  # without a reason, it only means the harness has it now
+            self._log_wake(conv, did, state, detail, turn_started)
+        if state in ("delivered", "failed"):
+            self._unconfirmed.pop(did, None)
         await self._report(conv, [], did, state, detail, turn_started=turn_started)
+
+    @staticmethod
+    def _log_wake(conv: str, did: Any, state: str, detail: str, turn_started: bool = False) -> None:
+        log.log(logging.WARNING if state in ("failed", "uncertain") else logging.INFO, "wake for %s: %s%s%s%s", conv, state,
+                ", turn started" if turn_started else "", f" ({detail})" if detail else "", f" [{did}]" if did else "")
+
+    def _log_unconfirmed(self) -> None:
+        now = time.monotonic()
+        for did, (conv, due) in list(self._unconfirmed.items()):
+            if now >= due:
+                del self._unconfirmed[did]
+                log.warning("wake for %s: not confirmed after %d s, may not have been read [%s]", conv, CONFIRM_WAIT, did)
 
     async def _notices(self) -> None:
         """While the binding lives, the session is alive: keep it online in Relay, and keep its
@@ -220,6 +239,7 @@ class SessionLink:
             try:
                 if self.conversation is not None:
                     await self._post("/v1/sessions/heartbeat", {"harness": self.harness, "session_id": self.conversation})
+                self._log_unconfirmed()
                 await self._notice()
             except (httpx.HTTPError, BridgeError) as e:
                 log.warning("notice for %s failed: %r", self.conversation, e)
@@ -257,9 +277,10 @@ class SessionLink:
             started = False
             if did and state != "failed" and (early := self._early.pop(str(did), None)):
                 state, detail, started = early
-            log.info("wake for %s: %s %s", conv, state, detail)
+            self._log_wake(conv, did, state, detail, started)
             await self._report(conv, wake_ids, did, state, detail, turn_started=started)
             if did and state != "failed" and not started:
+                self._unconfirmed[str(did)] = (conv, time.monotonic() + CONFIRM_WAIT)
                 self._deliveries[str(did)] = conv  # only now does Relay know this delivery's ID
                 for old in list(self._deliveries)[:-50]:  # delivered, but never tied to a turn
                     del self._deliveries[old]
@@ -322,4 +343,5 @@ def main() -> None:
     ap.add_argument("--url", default=None, help="Relay server URL (default: the configured one)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if os.environ.get("RELAY_DEBUG") else logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request; failed ones are logged here
     asyncio.run(run(args.url or config.service_url()))
