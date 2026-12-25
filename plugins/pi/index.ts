@@ -334,6 +334,9 @@ export default function (pi: ExtensionAPI) {
 
   tool("get_context", () => Type.Object({}), (_p, call) => call("GET", "/v1/me/context"));
 
+  tool("get_application_contact", (d) => Type.Object({ application: Type.String({ description: d("application") }), channel: optStr(d("channel")) }),
+    (p, call) => call("GET", `/v1/application-contact?${query(p)}`));
+
   tool("list_channels", () => Type.Object({}), (_p, call) => call("GET", "/v1/channels"));
 
   tool("create_channel", (d) => Type.Object({ name: Type.String({ description: d("name") }), topic: optStr(d("topic")) }),

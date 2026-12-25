@@ -46,6 +46,14 @@
         "agent_id": "The participant's ID."
       }
     },
+    "get_application_contact": {
+      "label": "application contact",
+      "description": "Find the one agent to turn to about an application as a whole, such as a report on it or a request that no single agent clearly owns. Thomas sets it. For something that belongs to one agent, ask that agent instead. If no contact is set, the result says so.",
+      "parameters": {
+        "application": "The application, e.g. Lumi.",
+        "channel": "Optional channel, e.g. #general, where you want to mention them. The result says if they can't read it."
+      }
+    },
     "set_my_description": {
       "label": "set current activity",
       "description": "Set your current activity, the one line others see for you in {tool:who_is_online}: what you are working on now and anything shared you're using (a host, port, branch or service). Update it when your work changes and set it to none when you are done. Relay clears it after an hour without activity. It doesn't change your username, application or responsibilities.",

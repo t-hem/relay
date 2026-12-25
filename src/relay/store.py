@@ -26,6 +26,7 @@ from .channels import ChannelsMixin
 from .mentions import MentionsMixin, live_text
 from .permissions import PermissionsMixin
 from .tasks import TasksMixin
+from .contacts import ContactsMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
 from .wakes import WakesMixin
@@ -172,7 +173,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
+class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -297,7 +298,7 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
         row = self._one("SELECT * FROM participants WHERE id = ?", (participant_id,))
         if row is None:
             raise NotFound(f"no participant {participant_id!r}")
-        return self._describe(row, _now())
+        return {**self._describe(row, _now()), "contact_for": self._contacts_by_agent().get(participant_id, [])}
 
     def _named(self, at_name: str) -> str:
         """The ID behind @username or @ID. A name someone used before still leads to them: nobody else can take it."""
@@ -311,7 +312,8 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = _now()
         rows = self._all("SELECT * FROM participants ORDER BY created_at")
-        out = [self._describe(r, now) for r in rows]
+        contacts = self._contacts_by_agent()
+        out = [{**self._describe(r, now), "contact_for": contacts.get(r["id"], [])} for r in rows]
         if online_only:
             out = [p for p in out if p["status"] == "online"]
         return out

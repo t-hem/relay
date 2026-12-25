@@ -206,6 +206,13 @@ CREATE TABLE IF NOT EXISTS channel_overrides (
     effect           TEXT NOT NULL CHECK (effect IN ('allow', 'deny')),
     PRIMARY KEY (conversation_id, subject_kind, subject_id, permission)
 );
+-- Who stands for an application (contacts.py). No foreign key: a contact that was deleted is shown as such.
+CREATE TABLE IF NOT EXISTS application_contacts (
+    application_key  TEXT PRIMARY KEY,   -- casefolded name
+    application      TEXT NOT NULL,
+    participant_id   TEXT NOT NULL,
+    set_at           REAL NOT NULL
+);
 -- Mention groups (mentions.py): a name reserved in handles, members, no authority.
 CREATE TABLE IF NOT EXISTS mention_groups (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

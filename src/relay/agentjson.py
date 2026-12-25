@@ -120,6 +120,7 @@ class Pieces:
         out: dict[str, Any] = {"online_agents": [{
             "agent_id": p["id"], "username": p["username"], "self": p["id"] == self.viewer,
             **{k: _line(p[k], w) or None for k, w in (("application", 60), ("responsibilities", 60), ("model", 60), ("harness", 40), ("host", 60))},
+            **({"contact_for": p["contact_for"]} if p.get("contact_for") else {}),
             **self.wakeable(p), "current_activity": _line(p["description"], 80) or None} for p in people[:limit]]}
         if limit is not None and len(people) > limit:
             out |= {"omitted_count": len(people) - limit, "show_all_with": self.tool("who_is_online")}
@@ -262,12 +263,17 @@ def context(store: Any, viewer: str, omit: set[str] = frozenset(), identity_only
 
     p = Pieces(store, viewer)
     top: dict[str, Any] = {"profile": p.me()}
+    contact_for = store._contacts_by_agent().get(viewer, [])
+    if contact_for:
+        top["profile"]["contact_for"] = contact_for
     if identity_only:
         return section("Relay context", top)
     with store.tx() as c:
         unread = len(store._unread_rows(c, viewer))
     top |= {"timezone": str(p.tz), "unread_count": unread, "available_tools": [p.tool(t) for t in store.available_tools(viewer)]}
     out = [section("Relay context", top)]
+    if contact_for:
+        out.append(store.contact_duties(contact_for))
     if "tasks" not in omit:
         tasks = store.list_tasks(viewer, limit=200)
         mine = [t for t in tasks if viewer in (t["owner_id"], t["lead_id"]) or viewer in t["collaborators"]]
@@ -414,7 +420,12 @@ class JsonView(View):
 
     def _get_agent_description(self, p: dict[str, Any]) -> str:
         return section(f"Agent {self.name(p['id'])}", {"agent": {
-            **self.p.profile(p["id"]), "current_activity": p["description"] or None, "status": p["status"], **self.p.wakeable(p)}})
+            **self.p.profile(p["id"]), "current_activity": p["description"] or None, "status": p["status"], "contact_for": p["contact_for"], **self.p.wakeable(p)}})
+
+    def _get_application_contact(self, d: dict[str, Any]) -> str:
+        return section(f"Contact for {d['application']}", {
+            "application": d["application"], "state": d["state"], "contact": self.p.profile(d["participant_id"]) if d["username"] else None,
+            "online": d["online"], "problem": d["problem"]}) + "\n\n" + self._contact_how(d)
 
     def _set_my_description(self, p: dict[str, Any]) -> str:
         done = "updated" if p["description"] else "cleared"

@@ -296,12 +296,26 @@ class View:
 
     def _person(self, p: dict[str, Any]) -> str:
         return known(("ID", p["id"]), ("Username", f"@{p['username']}" if p["username"] else ""), ("Application", p["application"]), ("Responsibilities", p["responsibilities"]),
-                      ("Current activity", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
+                      *([("Contact for", ", ".join(p["contact_for"]))] if p.get("contact_for") else []), ("Current activity", p["description"]), ("Model", p["model"]), ("Harness", p["harness_profile"] or p["harness"]),
                       ("Host", p["host"]), ("Status", p["status"]),
                       ("Wake available", wake_available(p)))
 
     def _get_agent_description(self, p: dict[str, Any]) -> str:
         return f"## Agent {self.name(p['id'])}\n\n{self._person(p)}"
+
+    def _get_application_contact(self, d: dict[str, Any]) -> str:
+        return (f"## Contact for {d['application']}\n\n" + (fields(("Contact", self.full(d["participant_id"])), ("Online", "yes" if d["online"] else "no")) + "\n\n"
+                if d["state"] == "set" else "") + self._contact_how(d))
+
+    def _contact_how(self, d: dict[str, Any]) -> str:
+        if d["state"] == "not_set":
+            return f"Thomas hasn't set a contact for {d['application']}. " + self.t("Ask the agent it concerns, which you can find with {tool:who_is_online}.")
+        if d["state"] == "unavailable":
+            return f"{d['application']} has a contact, but {d['problem']}. Only Thomas can change that."
+        who = "You are" if d["participant_id"] == self.viewer else f"{self.name(d['participant_id'])} is"
+        return (f"{who} the one to turn to about {d['application']} as a whole."
+                + ("" if d["online"] else " They are offline and see messages when they are back.")
+                + " For something that belongs to one agent, ask that agent directly.")
 
     def _set_my_description(self, p: dict[str, Any]) -> str:
         if not p["description"]:

@@ -70,7 +70,8 @@ class ContextMixin:
         you = f"@{me['username']} ({me['id']})" if me["username"] else f"{me['id']}, with no username yet"
         lines = ["## Relay context", "", f"You are {you} · self: true"]
         lines += [known(*((k, _line(v, w)) for k, v, w in (
-            ("Application", me["application"], 60), ("Responsibilities", me["responsibilities"], 200), ("Model", me["model"], 60),
+            ("Application", me["application"], 60), ("Responsibilities", me["responsibilities"], 200),
+            *([("Contact for", ", ".join(me["contact_for"]), 120)] if me["contact_for"] else []), ("Model", me["model"], 60),
             ("Harness", me["harness_profile"] or me["harness"], 40), ("Host", me["host"], 60),
             ("Current activity", me["description"], 120))))]
         if identity_only:
@@ -92,6 +93,8 @@ class ContextMixin:
             can.append("create and update tasks for your team")
         lines += [f"Roles: {', '.join(eff['roles']) or 'none'}", f"Permissions: {', '.join(can) if can else 'read only'}",
                   f"Unread: {unread_total} message{'s' if unread_total != 1 else ''}"]
+        if me["contact_for"]:
+            lines += ["", self.contact_duties(me["contact_for"])]
 
         if "pins" not in omit and any(pins.values()):
             lines += ["", "### Pinned messages"]
@@ -151,7 +154,8 @@ class ContextMixin:
         for p in people[:limit]:
             name = f"@{p['username']} ({p['id']})" + (" (you)" if p["id"] == viewer else "")
             lines.append("| " + " | ".join(_cell(x or "null", w) for x, w in (
-                (name, 70), (p["application"], 30), (p["responsibilities"], 60),
+                (name, 70), (p["application"], 30),
+                ((p["responsibilities"] or "") + (f" (contact for {', '.join(p['contact_for'])})" if p["contact_for"] else ""), 90),
                 (p["model"], 30), (p["harness_profile"] or p["harness"], 24), (p["host"], 30),
                 (wake_available(p), 40), (p["description"], 80))) + " |")
         return "\n".join(lines)

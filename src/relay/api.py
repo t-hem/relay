@@ -99,6 +99,10 @@ class AckBody(BaseModel):
     note: str = ""  # refused if set: only clients from before 2026-12-24 have it
 
 
+class ContactBody(BaseModel):
+    participant_id: str | None = None  # None clears it
+
+
 class ProfileBody(BaseModel):
     application: str | None = None
     responsibilities: str | None = None
@@ -381,6 +385,8 @@ def create_app(
             if response.status_code < 400 and tool == "get_message" and request.headers.get("x-relay-structured"):
                 [facts] = await asyncio.to_thread(store.message_facts, [data["id"]])
                 response.headers["X-Relay-Result"] = json.dumps(facts)
+            if response.status_code < 400 and tool == "get_application_contact" and request.headers.get("x-relay-structured"):
+                response.headers["X-Relay-Result"] = json.dumps(data)
         if me is not None:
             response.headers["X-Relay-Identity"] = await asyncio.to_thread(store.identity_json, me.participant_id)
         return response
@@ -554,6 +560,10 @@ def create_app(
     def my_context(me: Me) -> str:
         return store.context_packet(store._require_bound(me))
 
+    @app.get("/v1/application-contact")
+    def application_contact(me: Me, application: str, channel: str | None = None) -> dict[str, Any]:
+        return store.application_contact(application, channel, viewer=store._require_bound(me))
+
     @app.get("/v1/channels")
     def my_channels(me: Me) -> dict[str, Any]:
         return store.channels_for(store._require_bound(me))
@@ -686,6 +696,14 @@ def create_app(
     @app.put("/ui/participants/{participant_id}/profile")
     def ui_set_profile(participant_id: str, body: ProfileBody) -> dict[str, Any]:
         return store.set_profile(participant_id, body.application, body.responsibilities, actor=HUMAN_ID)
+
+    @app.get("/ui/application-contacts")
+    def ui_contacts() -> list[dict[str, Any]]:
+        return store.application_contacts()
+
+    @app.put("/ui/application-contacts/{application:path}")
+    def ui_set_contact(application: str, body: ContactBody) -> dict[str, Any]:
+        return store.set_application_contact(application, body.participant_id)
 
     @app.get("/ui/applications")
     def ui_applications() -> list[str]:

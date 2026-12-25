@@ -331,6 +331,14 @@ def build_server(client: RelayClient) -> MCPServer:
     async def get_context() -> str:
         return as_text(await client.call("GET", "/v1/me/context", tool="get_context"))
 
+    @described("get_application_contact")
+    async def get_application_contact(
+        application: Annotated[str, arg("get_application_contact", "application")],
+        channel: Annotated[str | None, arg("get_application_contact", "channel")] = None,
+    ) -> str:
+        params = {"application": application, **({"channel": channel} if channel else {})}
+        return as_text(await client.call("GET", "/v1/application-contact", tool="get_application_contact", params=params))
+
     @described("list_channels")
     async def list_channels() -> str:
         return as_text(await client.call("GET", "/v1/channels", tool="list_channels"))

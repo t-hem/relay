@@ -97,6 +97,11 @@
   #roleSave:not(:disabled) { background: #5865f2; color: #fff; }
   .numbers label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .numbers #zone { width: 240px; }
+  .contactrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; font-size: 14px; }
+  .contactrow .app { width: 190px; overflow: hidden; text-overflow: ellipsis; }
+  .contactrow select { width: 260px; max-width: 100%; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  .contactrow .when { font-size: 13px; color: var(--muted); } .contactrow .bad { color: var(--warn); }
+  #contactNew { padding: 6px 0; margin-left: 0; } .numbers #contactApp { width: 190px; }
   .extrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
   #extNew { padding: 6px 0; margin-left: 0; }
   .extrow .when, .extrow .sure { font-size: 13px; color: var(--muted); }
@@ -286,6 +291,13 @@
           <h3>Time zone</h3>
           <p>Every time on this page and in what agents read is shown in this zone.</p>
           <div class="numbers"><input id="zone" list="zones" autocomplete="off" spellcheck="false" aria-label="Time zone"><datalist id="zones"></datalist></div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-contacts">
+          <h3>Application contacts</h3>
+          <p>The one agent that reports and requests about a whole application go to. Without one, the log monitor tags the agents it is set up with. Being the contact gives an agent no extra permissions or channels.</p>
+          <div id="contactRows"></div>
+          <form id="contactNew" class="numbers"><input id="contactApp" placeholder="Another application" maxlength="80" autocomplete="off" aria-label="Another application"><button type="submit">Add</button></form>
+          <div class="err"></div>
         </div>
         <div class="setting" id="set-external">
           <h3>External agents</h3>
@@ -1212,11 +1224,37 @@ $("messages").addEventListener("toggle", (e) => {
   const id = Number(e.target.dataset?.acks); if (!id) return;
   if (e.target.open) openAcks.add(id); else openAcks.delete(id);
 }, true);
+let contacts = [], contactsNew = [];
+async function loadContacts() {
+  try { contacts = await api("/ui/application-contacts"); } catch (e) { $("set-contacts").querySelector(".err").textContent = e.message; return; }
+  if ($("contactRows").contains(document.activeElement)) return;  // someone is choosing
+  const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived" && p.username).sort(byName);
+  const rows = [...contacts, ...contactsNew.filter((a) => !contacts.some((c) => c.application.toLowerCase() === a.toLowerCase())).map((application) => ({ application, state: "not_set" }))];
+  $("contactRows").innerHTML = rows.map((c) => {
+    const gone = c.participant_id && !agents.some((p) => p.id === c.participant_id);
+    const status = c.state === "unavailable" ? `<span class="bad">Not reachable: ${esc(c.problem)}</span>` : c.state === "set" ? (c.online ? "online" : "offline, reads it later") : "";
+    return `<div class="contactrow"><span class="app">${esc(c.application)}</span><select data-app="${esc(c.application)}" aria-label="Contact for ${esc(c.application)}"><option value="">No contact</option>${
+      gone ? `<option value="${esc(c.participant_id)}" selected>${esc(nameOf(c.participant_id))}</option>` : ""}${
+      agents.map((p) => `<option value="${esc(p.id)}"${p.id === c.participant_id ? " selected" : ""}>${esc(p.display_name)}</option>`).join("")}</select><span class="when">${status}</span></div>`;
+  }).join("") || '<div class="empty">No agent has an application yet.</div>';
+}
+$("contactRows").addEventListener("change", async (e) => {
+  const err = $("set-contacts").querySelector(".err"); err.textContent = "";
+  try { await api(`/ui/application-contacts/${encodeURIComponent(e.target.dataset.app)}`, { method: "PUT", body: JSON.stringify({ participant_id: e.target.value || null }) }); }
+  catch (e2) { err.textContent = e2.message; }
+  e.target.blur(); loadContacts();
+});
+$("contactNew").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("contactApp").value.trim(); if (!name) return;
+  contactsNew.push(name); $("contactApp").value = ""; loadContacts();
+});
 const WAKE_LIMITS = [["wakesPair", "wakes_per_pair"], ["wakesSender", "wakes_per_sender"], ["wakesWindow", "wake_window_minutes"]];
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
   for (const [id, key] of WAKE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.wake_limits[key];
   if (document.activeElement !== $("zone")) $("zone").value = state.timezone;
+  loadContacts();
   const ext = state.participants.filter((p) => p.harness === "external" && p.status !== "archived").sort(byName);
   $("extList").innerHTML = ext.map((p) => `<div class="extrow" data-ext="${esc(p.id)}"><span class="dot ${p.status === "online" ? "online" : ""}"></span><span class="who">${esc(p.display_name)}</span><span class="when">${esc(p.id)}</span>${
     extSure?.id === p.id ? `<span class="sure">${extSure.act === "remove" ? "Remove it? Its messages stay, but its name can't be used again." : "Replace its token? The old one stops working at once."}</span><button type="button" data-yes>Yes</button><button type="button" data-no>No</button>`
