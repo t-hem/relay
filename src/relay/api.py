@@ -96,6 +96,8 @@ class GroupBody(BaseModel):
 
 
 class AckBody(BaseModel):
+    status: str | None = None      # acks.STATUSES; "ack" if left out
+    request_id: str | None = None  # the same one on a retry, which then changes nothing
     note: str = ""  # refused if set: only clients from before 2026-12-24 have it
 
 
@@ -143,6 +145,7 @@ class LaunchOutcome(BaseModel):
     ok: bool
     session_id: str | None = None
     error: str | None = None
+    uncertain: bool = False
 
 
 class StartTeammate(BaseModel):
@@ -159,6 +162,9 @@ class ProfileDef(BaseModel):
     agent: str
     cwd: str
     description: str = ""
+    allowed_leads: list[str] = []         # with allowed_applications: both empty means every lead
+    allowed_applications: list[str] = []
+    is_default: bool = False
 
 
 class TeamMemberBody(BaseModel):
@@ -287,7 +293,7 @@ def create_app(
                         result = await asyncio.to_thread(store.switchboard_inventory, host, switchboard.slim(sessions))
                         async def report(launch_id: str, outcome: dict[str, Any]) -> None:
                             await asyncio.to_thread(store.launch_result, launch_id, outcome["ok"],
-                                                    outcome.get("session_id"), outcome.get("error"))
+                                                    outcome.get("session_id"), outcome.get("error"), outcome.get("uncertain", False))
                         await switchboard.carry_out(sb, result, report)
                     await asyncio.sleep(10)
 
@@ -385,6 +391,9 @@ def create_app(
             if response.status_code < 400 and tool == "get_message" and request.headers.get("x-relay-structured"):
                 [facts] = await asyncio.to_thread(store.message_facts, [data["id"]])
                 response.headers["X-Relay-Result"] = json.dumps(facts)
+            if response.status_code < 400 and tool == "ack_message" and request.headers.get("x-relay-structured"):
+                response.headers["X-Relay-Result"] = json.dumps({"message_id": data["acknowledged"], "changed": data["status"] == "acknowledged",
+                                                                 **{k: data[k] for k in ("ack_status", "previous_status")}})
             if response.status_code < 400 and tool == "get_application_contact" and request.headers.get("x-relay-structured"):
                 response.headers["X-Relay-Result"] = json.dumps(data)
         if me is not None:
@@ -463,7 +472,7 @@ def create_app(
 
     @app.post("/v1/switchboard/launches/{launch_id}")
     def switchboard_launch_result(launch_id: str, body: LaunchOutcome) -> dict[str, Any]:
-        return store.launch_result(launch_id, body.ok, body.session_id, body.error)
+        return store.launch_result(launch_id, body.ok, body.session_id, body.error, body.uncertain)
 
     @app.post("/v1/heartbeat")
     def heartbeat(me: Me) -> dict[str, Any]:
@@ -537,11 +546,11 @@ def create_app(
 
     @app.post("/v1/messages/{message_id}/ack")
     def ack_message(message_id: int, body: AckBody, me: Me) -> dict[str, Any]:
-        return store.ack_message(me, message_id, body.note)
+        return store.ack_message(me, message_id, body.note, body.status, body.request_id)
 
     @app.get("/v1/team")
-    def team(me: Me, application: str | None = None, availability: str | None = None) -> list[dict[str, Any]]:
-        return store.list_teammates(store._require_bound(me), application, availability)
+    def team(me: Me, application: str | None = None, availability: str | None = None) -> dict[str, Any]:
+        return store.roster_of(store._require_bound(me), application, availability)
 
     @app.post("/v1/team/launches")
     def start_teammate(body: StartTeammate, me: Me) -> dict[str, Any]:
@@ -627,6 +636,8 @@ def create_app(
 
     @app.put("/ui/settings/{key}")
     def ui_set_setting(key: str, body: SettingValue) -> dict[str, Any]:
+        if key == "team_size":
+            return {"team_size": store.set_team_size(body.value)}
         if key == "timezone":
             return {"timezone": store.set_timezone(body.text)}
         return store.set_wake_limit(key, body.value)
@@ -732,7 +743,7 @@ def create_app(
 
     @app.get("/ui/teams")
     def ui_teams() -> dict[str, Any]:
-        return {"members": store.list_teammates(HUMAN_ID), "profiles": store.list_profiles()}
+        return {"members": store.list_teammates(HUMAN_ID), "profiles": store.list_profiles(), "rosters": store.rosters()}
 
     @app.put("/ui/teams/members/{member_id}")
     def ui_add_teammate(member_id: str, body: TeamMemberBody) -> dict[str, Any]:
@@ -749,7 +760,7 @@ def create_app(
 
     @app.put("/ui/profiles/{name}")
     def ui_save_profile(name: str, body: ProfileDef) -> dict[str, Any]:
-        return store.save_profile(name, body.host, body.agent, body.cwd, body.description)
+        return store.save_profile(name, **body.model_dump())
 
     @app.delete("/ui/profiles/{name}")
     def ui_delete_profile(name: str) -> dict[str, Any]:

@@ -113,8 +113,10 @@ class SwitchboardClient:
             body["resume"] = {"conversationId": req["conversation_id"]}
         try:
             r = await self.http.post("/sessions", json=body, headers=headers, timeout=30)
-        except httpx.HTTPError as e:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             return {"ok": False, "error": f"Switchboard unreachable: {e}"}
+        except httpx.HTTPError as e:  # it may have started all the same
+            return {"ok": False, "uncertain": True, "error": f"Switchboard didn't answer: {e or type(e).__name__}"}
         if r.is_success:
             return {"ok": True, "session_id": r.json().get("id")}
         try:

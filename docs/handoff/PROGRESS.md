@@ -21,8 +21,8 @@ If a session is cut off, continue at the first step that isn't done.
 |---|---|
 | 1. Application contact | done, `tests/test_contacts.py` |
 | 2. Replies, jumping to a message and pins in the web page | done, `tests/test_page_messages.py`, tried in Chrome at desktop and phone size |
-| 3. Acknowledgement statuses | |
-| 4. Teammate rosters of three, `auto`, launch configurations | |
+| 3. Acknowledgement statuses | done, `tests/test_ack_status.py` |
+| 4. Teammate rosters of three, `auto`, launch configurations | done, `tests/test_rosters.py` |
 | 5. Files | |
 | Docs, examples, full test run, browser check | |
 

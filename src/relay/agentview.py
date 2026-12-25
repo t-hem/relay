@@ -42,6 +42,9 @@ def receipt_guide(store: Any, viewer: str, rows: list[Any]) -> str:
     names = list(dict.fromkeys(View(store, viewer).name(r["participant_id"]) for r in rows))
     one = len(names) == 1
     who = names[0] if one else ", ".join(names[:-1]) + " and " + names[-1]
+    if any(r["status"] != "ack" for r in rows):
+        return (f"{who} set the status shown above. It has no text of its own, and an approval from an agent is not Thomas's permission. If it is all"
+                f" you needed, continue your work or end your turn. If you need the details, check for a reply first. If necessary, ask {who if one else 'them'} directly.")
     return (f"{who} saw your message{'s' if len({r['message_id'] for r in rows}) > 1 else ''}. If you only needed a receipt, continue your work"
             " or end your turn. If you still need a result, check for an answer first. If necessary, ask"
             f" {who if one else 'them'} directly for the missing result.")
@@ -129,9 +132,9 @@ def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
-def ack_line(who: str, at: float, note: str) -> str:
-    """An acknowledgement, right under the message it is for. Its note is the agent's text, so it is quoted."""
-    return f"[{clock(at)} · SYSTEM] Acknowledged by {who}" + (f"\n> {note}" if note else "")
+def ack_line(who: str, at: float, note: str, status: str = "ack") -> str:
+    """An acknowledgement, right under the message it is for. An old one's note is the agent's text, so it is quoted."""
+    return f"[{clock(at)} · SYSTEM] " + (f"Acknowledged by {who}" if status == "ack" else f"Status {status} from {who}") + (f"\n> {note}" if note else "")
 
 
 def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
@@ -141,7 +144,7 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     for r in rows:
         where = f"#{r['name']}" if r["kind"] == "channel" else "a direct message"
         out.append(message([str(r["message_id"]), clock(r["created_at"]), "you", where], one_line(r["body"])[:EXCERPT]) + "\n"
-                   + ack_line(view.full(r["participant_id"]), r["at"], "")
+                   + ack_line(view.full(r["participant_id"]), r["at"], "", r["status"])
                    + (f"\nTheir replies to it: {', '.join(map(str, r['replies']))}" if r["replies"] else ""))
     return "\n\n".join(out)
 
@@ -233,7 +236,7 @@ class View:
             head.append(f"replies to message {m['reply_to']}")
         text = message(head, m["body"])
         for a in m.get("acks") or []:
-            text += "\n" + ack_line("you" if a["participant_id"] == self.viewer else self.full(a["participant_id"]), a["at"], a["note"])
+            text += "\n" + ack_line("you" if a["participant_id"] == self.viewer else self.full(a["participant_id"]), a["at"], a["note"], a["status"])
         return text
 
     def _get_unread_messages(self, items: list[dict[str, Any]]) -> str:
@@ -271,18 +274,24 @@ class View:
         return (f"## Message {m['id']}\n\n"
                 + fields(("In", where), ("Pinned", "yes" if m.get("pinned") else ""), ("Replies", ", ".join(map(str, m.get("replies") or []))))
                 + "\n\n" + self._msg(m)
+                + "".join(["\n\n### Earlier statuses\n\n" + "\n".join(
+                    f"- {self.full(a['participant_id'])} · " + " · ".join(f"{h['status']} at {clock(h['at'])}" for h in a["history"][:-1])
+                    for a in changed)] if (changed := [a for a in m["acks"] if len(a["history"]) > 1]) else [])
                 + "".join(["\n\n### Wakes\n\n" + "\n".join(
                     f"- {self.full(r['recipient_id'])} · {wake_status(r)} · {wake_said(r)}" for r in reports)] if reports else []))
 
     def _ack_message(self, out: dict[str, Any]) -> str:
-        head = fields(("Author", self.full(out["author_id"])), ("Wake", wake_status(out["wake"]) if out["wake"] else ""))
+        head = fields(("Status", out["ack_status"]), ("Author", self.full(out["author_id"])), ("Wake", wake_status(out["wake"]) if out["wake"] else ""))
         return f"## Message {out['acknowledged']} {out['status'].replace('_', ' ')}\n\n{head}\n\n{self._ack_how(out)}"
 
     def _ack_how(self, out: dict[str, Any]) -> str:
         who = "Thomas" if out["author_id"] == "thomas" else self.name(out["author_id"])
         if out["status"] == "already_acknowledged":
-            return f"You had done this before, so nothing was sent. {who} was told the first time."
+            return f"Your status on it was already {out['ack_status']}, so nothing changed and nothing was sent. {who} was told before."
         later = f" {sentence(out['wake']['error'])} They are told when they next use Relay." if out["wake"] and out["wake"]["error"] else ""
+        if out["ack_status"] != "ack":
+            return (f"This tells {who} the status, without any text.{later} If they need an explanation or a result, reply to the message."
+                    " You can change the status later.")
         return (f"This tells {who} that you saw the message, and nothing more.{later} If they need an answer or a result from you,"
                 " send that too.")
 
@@ -399,21 +408,37 @@ class View:
 
     # -- teams ------------------------------------------------------------------------------------
 
-    def _list_teammates(self, rows: list[dict[str, Any]]) -> str:
-        if not rows:
-            return "## Teammates\n\nYou have none."
-        return "## Teammates\n\n" + "\n".join("- " + " · ".join(p for p in (
+    def _list_teammates(self, data: dict[str, Any]) -> str:
+        said = "## Teammates\n\n" + (self._teammates(data["members"]) or "You have none.")
+        if data["limit"] is not None:
+            said += f"\n\nPlaces taken: {data['used']} of {data['limit']}"
+            said += "\n\n### Launch configurations\n\n" + ("\n".join("- " + " · ".join(p for p in (
+                x["name"], x["agent"], x["host"], x["cwd"], x["description"], "default" if x["is_default"] else "") if p) for x in data["launch_configurations"])
+                or "None is approved for you, so you can only use the teammates you have.")
+        return said
+
+    def _teammates(self, rows: list[dict[str, Any]]) -> str:
+        return "\n".join("- " + " · ".join(p for p in (
             self.full(m["member_id"]), m["availability"], m["application"] or "application null", m["responsibilities"] or "responsibilities null", m["harness"], m["host"],
             f"tasks {', '.join(m['open_tasks'])}" if m["open_tasks"] else "") if p) for m in rows)
 
     def _launch(self, r: dict[str, Any]) -> str:
         return fields(("Launch ID", r["launch_id"]), ("State", r["state"]), ("Teammate", self.full(r["member_id"]) if r["member_id"] else ""),
-                      ("Profile", r["profile"]), ("Host", r["host"]), ("Reason", r["detail"]))
+                      ("Hired new", "yes" if r["hired"] else "no"), ("Launch configuration", r["profile"]), ("Host", r["host"]), ("Reason", r["detail"]))
 
     def _start_teammate(self, r: dict[str, Any]) -> str:
-        return f"## Teammate requested\n\n{self._launch(r)}\n\n{self._launch_guide()}"
+        return f"## {self._launch_title(r)}\n\n{self._launch(r)}\n\n{self._launch_guide(r)}"
 
-    def _launch_guide(self) -> str:
+    @staticmethod
+    def _launch_title(r: dict[str, Any]) -> str:
+        return "No teammate available" if r["state"] == "no_candidate" else "Teammate requested"
+
+    def _launch_guide(self, r: dict[str, Any]) -> str:
+        if r["state"] == "no_candidate":
+            return self.t("Nobody was started and the brief wasn't sent. Do the work yourself, try again later, or name a teammate with mode existing,"
+                          " who then gets it on top of what they are doing. {tool:list_teammates} shows what each is busy with.")
+        if r["state"] == "started" and not r["hired"]:
+            return "They are running already, and your brief went to them as a direct message."
         return self.t("It takes a little while to start. Check it with {tool:get_launch_status} when you need the outcome, and"
                       " continue independent work until then.")
 

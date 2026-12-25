@@ -319,8 +319,8 @@ def test_a_program_learns_who_sent_a_message_and_only_of_messages_it_may_see(sto
     reply = store.send_dm(Caller(a), pid, "Fixed", reply_to=dm)["message"]["id"]
     post = store.post_to_channel(Caller(b), "general", "@Tern really?")["message"]["id"]
     assert store.message_facts([post, reply]) == [
-        {"message_id": reply, "sender_id": a, "sender_username": "iris", "channel": None, "reply_to": dm},
-        {"message_id": post, "sender_id": b, "sender_username": None, "channel": "#general", "reply_to": None}]
+        {"message_id": reply, "sender_id": a, "sender_username": "iris", "channel": None, "reply_to": dm, "acknowledgements": []},
+        {"message_id": post, "sender_id": b, "sender_username": None, "channel": "#general", "reply_to": None, "acknowledgements": []}]
     token = store.new_external_token(pid)["token"]
     other = store.send_dm(Caller(a), b, "private")["message"]["id"]
     with serving(store) as url:

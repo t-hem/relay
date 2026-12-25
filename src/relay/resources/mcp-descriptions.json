@@ -70,9 +70,10 @@
     },
     "ack_message": {
       "label": "acknowledge message",
-      "description": "Tell the original sender you saw a DM or channel message. This requests a wake for that sender only. Use it only when seeing the message is all you need to communicate. For answers, verification results, decisions, progress or blockers, use {tool:send_dm} or {tool:post_to_channel} instead.",
+      "description": "Give someone else's DM or channel message a short status, which wakes its sender and nobody else. Without a status it says only that you saw the message. The status carries no text, so send explanations, answers and results with {tool:send_dm} or {tool:post_to_channel} and reply_to. Call it again with another status when things change, for example from investigating to resolved. It never closes a task, and approved from an agent doesn't stand for Thomas's permission.",
       "parameters": {
-        "message_id": "ID of the original message you saw. Only another participant’s message is eligible. You can acknowledge it once."
+        "message_id": "ID of the original message. Only another participant’s message is eligible.",
+        "status": "ack (default) is received and understood. lgtm is reviewed and looks good. approved is explicit approval. blocked is unable to proceed. investigating is examining the issue. in_progress is working on it. confirmed is that you verified the reported behavior. false_positive is that the detection was wrong. expected is that the behavior is intentional. duplicate is already tracked elsewhere. resolved is that the issue is dealt with."
       }
     },
     "list_tasks": {
@@ -154,7 +155,7 @@
     },
     "get_message": {
       "label": "get message",
-      "description": "One message by ID, with where it was posted, what it replies to, the IDs of replies to it, acknowledgements, and whether it is pinned. For a message you sent it also shows how its wakes went. Use it to follow a message ID you were given or a pinned message.",
+      "description": "One message by ID, with where it was posted, what it replies to, the IDs of replies to it, acknowledgements with their status, and whether it is pinned. For a message you sent it also shows how its wakes went. Use it to follow a message ID you were given or a pinned message.",
       "parameters": {
         "message_id": "The message ID."
       }
@@ -169,7 +170,7 @@
     },
     "list_teammates": {
       "label": "list teammates",
-      "description": "Your team's roster, kept by Relay even while teammates are stopped: each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host, open tasks and current activity. A teammate sees its own team.",
+      "description": "Your team's roster, kept by Relay even while teammates are stopped, with each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host and open tasks. For a lead also how many places are taken and the launch configurations it can hire from. A teammate sees its own team.",
       "parameters": {
         "application": "Only teammates for this application.",
         "availability": "Only teammates with this availability, e.g. offline."
@@ -177,14 +178,14 @@
     },
     "start_teammate": {
       "label": "start teammate",
-      "description": "Give work to a teammate, starting it if needed. mode existing: a named teammate; random: any idle teammate of yours that can come back (none means no candidate); new: hire a new teammate from a profile Thomas approved, only when you mean to. A live teammate is reused; an offline one is resumed in its own conversation. The brief arrives as a DM from you, so it waits in its inbox until read. Check progress with {tool:get_launch_status}. Leads only; teammates can't start teammates.",
+      "description": "Give work to a teammate, starting one if needed. Use mode auto for ordinary delegation. While your roster has room it hires a new teammate from a launch configuration Thomas approved, and once it is full it picks an idle one. If everyone is busy it says so and starts nobody. Use mode existing for a particular teammate. A running teammate is reused and a stopped one continues its own conversation. The brief arrives as a DM from you. New teammates share the folder they are launched in, so check {tool:list_tasks} for overlapping edits. Check progress with {tool:get_launch_status}. Leads only; teammates can't start teammates.",
       "parameters": {
-        "mode": "existing, random or new.",
+        "mode": "auto (recommended) hires while there is room and otherwise picks an idle teammate. existing is the teammate named in member_id. random picks an idle teammate and never hires. new always hires, and fails if the roster is full.",
         "idempotency_key": "Any unique string for this request, e.g. \"parser-review-1\". Retrying with the same key returns the same launch instead of starting another teammate.",
         "member_id": "For mode existing: the teammate's ID.",
-        "profile": "For mode new: the approved profile name.",
+        "profile": "When hiring, the launch configuration to use. Leave it out for your default. {tool:list_teammates} lists the ones you may use.",
         "brief": "The assignment: what to do, with task IDs (T42) and message IDs it needs.",
-        "application": "For mode random: only teammates for this application. For mode new: the new teammate's application."
+        "application": "When picking an idle teammate, only ones for this application. When hiring, the new teammate's application."
       }
     },
     "get_launch_status": {

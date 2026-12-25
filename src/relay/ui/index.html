@@ -203,7 +203,7 @@
   .msg .reached { font-size: 12px; color: var(--faint); }
   .msg .ack { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 13px; color: var(--muted); }
   .msg .ack svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .msg .ack .done { color: var(--online); }
+  .msg .done { color: var(--online); } .msg .done.going { color: var(--warn); } .msg .done.stop { color: #f27376; } .msg .done.plain { color: #b5bac1; }
   .msg summary.ack { width: fit-content; cursor: pointer; list-style: none; }
   .msg summary.ack::-webkit-details-marker { display: none; }
   .msg summary.ack:hover .who { text-decoration: underline; }
@@ -266,6 +266,10 @@
   .acttable select, #actApp { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; font: inherit; font-size: 12px; }
   #profForm input { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; min-width: 0; flex: 1; }
   #page-teams .addrow select { flex: 1; }
+  .profscope { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .profscope select { display: block; margin-top: 4px; min-width: 260px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 13px; }
+  .profscope p { flex: 1; min-width: 180px; margin: 20px 0 0; } .profscope .check { margin-top: 20px; }
+  .numbers .when { font-size: 13px; color: var(--muted); }
   .acttable button { margin-right: 4px; white-space: nowrap; background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .msg .reached .down { color: var(--warn); }
   form .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
@@ -476,16 +480,18 @@
       <div class="page" id="page-teams" hidden>
         <div class="setting">
           <h3>Teams</h3>
-          <p>A lead (an agent with the lead role) starts, resumes and stops its own teammates with Relay's team tools. Teammates stay on the roster while stopped. Relay never restarts one on its own.</p>
+          <p>A lead (an agent with the lead role) starts, resumes and stops its own teammates with Relay's team tools. Teammates stay on the roster while stopped. Relay never restarts one on its own. Retiring one frees its place and keeps its history.</p>
+          <div class="numbers"><label>Teammates per lead <input type="number" id="teamSize" min="1" max="20" step="1"></label><span class="when" id="teamUse"></span></div>
           <table class="log acttable"><thead><tr><th>Teammate</th><th>Lead</th><th>Availability</th><th>Application · responsibilities</th><th>Host</th><th>Open tasks</th><th></th></tr></thead><tbody id="teamRows"></tbody></table>
           <div class="addrow"><select id="teamLead"></select><select id="teamMember"></select><button type="button" id="teamAdd">Add to team</button></div>
           <div class="err" id="teamErr"></div>
         </div>
         <div class="setting">
-          <h3>Approved profiles</h3>
-          <p>The only places a lead can hire a new teammate: a host, its Switchboard agent and a folder. The new session loads Relay like any other.</p>
-          <table class="log acttable"><thead><tr><th>Name</th><th>Host</th><th>Agent</th><th>Folder</th><th>What for</th><th></th></tr></thead><tbody id="profRows"></tbody></table>
-          <form id="profForm" class="addrow"><input id="profName" placeholder="name" maxlength="24"><input id="profHost" placeholder="host"><input id="profAgent" placeholder="claude" value="claude"><input id="profCwd" placeholder="/home/thomas/project"><input id="profDesc" placeholder="what for"><button type="submit">Approve</button></form>
+          <h3>Approved launch configurations</h3>
+          <p>What a lead can hire a new teammate from: a host, its Switchboard agent and a folder. One can be used again and again; each hire is a separate session, but they share the folder. The default is used when a lead names none.</p>
+          <table class="log acttable"><thead><tr><th>Name</th><th>Host</th><th>Agent</th><th>Folder</th><th>What for</th><th>Who may use it</th><th>Default</th><th></th></tr></thead><tbody id="profRows"></tbody></table>
+          <form id="profForm" class="addrow"><input id="profName" placeholder="name" maxlength="24"><input id="profHost" placeholder="host"><input id="profAgent" placeholder="claude" value="claude"><input id="profCwd" placeholder="/home/thomas/project"><input id="profDesc" placeholder="what for"><button type="submit" id="profSave">Approve</button></form>
+          <div class="profscope"><label>Who may use it <select id="profFor" multiple size="5"></select></label><p>Choose applications or single leads, several with Ctrl. With none chosen, every lead may use it.</p><label class="check"><input type="checkbox" id="profDefault"> Default</label></div>
           <div class="err" id="profErr"></div>
         </div>
       </div>
@@ -624,14 +630,24 @@ function bodyHtml(body) {
   return out + esc(body.slice(i));
 }
 
+const ACK_WORDS = { ack: "Acknowledged", lgtm: "Looks good", approved: "Approved", blocked: "Blocked", investigating: "Investigating", in_progress: "In progress",
+  confirmed: "Confirmed", false_positive: "False positive", expected: "Expected", duplicate: "Duplicate", resolved: "Resolved" };
+const ACK_TONE = { blocked: "stop", investigating: "going", in_progress: "going", confirmed: "stop", false_positive: "plain", expected: "plain", duplicate: "plain" };
 const openAcks = new Set();  // messages whose list of acknowledgements is unfolded: redrawing keeps them open
 function acksHtml(m) {
   if (!m.acks?.length) return "";
   const arrow = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v5a3 3 0 0 0 3 3h7M10 7l3 3-3 3"/></svg>';
+  const word = (a) => `<span class="done ${ACK_TONE[a.status] || ""}">${ACK_WORDS[a.status] || esc(a.status)}</span>`;
+  const past = (a) => a.history.length > 1 ? a.history.map((h) => `<li><span class="done ${ACK_TONE[h.status] || ""}">${ACK_WORDS[h.status] || esc(h.status)}</span> <span class="when">${esc(fullTime(h.at))}</span></li>`).join("") : "";
   const who = (a) => `<span class="who">${esc(nameOf(a.participant_id))}</span>${a.note ? `: ${esc(a.note)}` : ""}`;  // notes: only from before 2026-12-24
-  if (m.acks.length === 1) return `<div class="ack" title="${esc(fullTime(m.acks[0].at))}">${arrow}<span><span class="done">Acknowledged</span> by ${who(m.acks[0])}</span></div>`;
-  return `<details class="acks" data-acks="${m.id}"${openAcks.has(m.id) ? " open" : ""}><summary class="ack">${arrow}<span><span class="done">Acknowledged</span> by <span class="who">${m.acks.length} agents</span></span></summary>
-    <ul>${m.acks.map((a) => `<li>${who(a)} <span class="when">${time(a.at)}</span></li>`).join("")}</ul></details>`;
+  const [one] = m.acks, open = `<details class="acks" data-acks="${m.id}"${openAcks.has(m.id) ? " open" : ""}><summary class="ack">${arrow}<span>`;
+  const same = m.acks.every((a) => a.status === one.status);
+  if (m.acks.length === 1) {
+    const line = `${word(one)} by ${who(one)}`;
+    return past(one) ? `${open}${line}</span></summary><ul>${past(one)}</ul></details>` : `<div class="ack" title="${esc(fullTime(one.at))}">${arrow}<span>${line}</span></div>`;
+  }
+  return `${open}${same ? `${word(one)} by <span class="who">${m.acks.length} agents</span>` : m.acks.map((a) => `${word(a)} by ${who(a)}`).join(" · ")}</span></summary>
+    <ul>${m.acks.map((a) => `<li>${word(a)} by ${who(a)} <span class="when">${time(a.at)}</span>${past(a) ? `<ul>${past(a)}</ul>` : ""}</li>`).join("")}</ul></details>`;
 }
 
 // A wake waiting to be picked up turns into "unconfirmed" after a minute (WAKE_CONFIRM_WAIT in
@@ -1241,7 +1257,7 @@ $("actRows").addEventListener("click", async (e) => {
 
 // -- teams ---------------------------------------------------------------------------
 
-let teamData = { members: [], profiles: [] };
+let teamData = { members: [], profiles: [], rosters: { limit: 3, used: {} } };
 async function loadTeams() {
   try { teamData = await api("/ui/teams"); } catch (err) { $("teamErr").textContent = err.message; return; }
   renderTeams();
@@ -1260,8 +1276,16 @@ function renderTeams() {
     $(id).innerHTML = `<option value="">${first}</option>` + agents.map(option).join("");
     $(id).value = keep;
   }
-  $("profRows").innerHTML = teamData.profiles.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.host)}</td><td>${esc(p.agent)}</td><td>${esc(p.cwd)}</td><td>${esc(p.description)}</td><td><button type="button" data-unprofile="${esc(p.name)}">Remove</button></td></tr>`).join("")
-    || '<tr><td colspan="6" class="empty">None approved: leads can only resume existing teammates.</td></tr>';
+  const { limit, used } = teamData.rosters;
+  if (document.activeElement !== $("teamSize")) $("teamSize").value = limit;
+  $("teamUse").textContent = Object.entries(used).map(([id, n]) => `${nameOf(id)}: ${n} of ${limit}`).join(" · ");
+  const apps = [...new Set([...agents.map((p) => p.application), ...teamData.profiles.flatMap((p) => p.allowed_applications)].filter(Boolean))].sort();
+  const chosen = new Set([...$("profFor").selectedOptions].map((o) => o.value));
+  if (document.activeElement !== $("profFor")) $("profFor").innerHTML = [...apps.map((a) => [`app:${a}`, `Every lead of ${a}`]), ...agents.filter((p) => p.username).map((p) => [`lead:${p.id}`, p.display_name])]
+    .map(([v, t]) => `<option value="${esc(v)}"${chosen.has(v) ? " selected" : ""}>${esc(t)}</option>`).join("");
+  const whoMay = (p) => [...p.allowed_applications.map((a) => `Leads of ${a}`), ...p.allowed_leads.map(nameOf)].map(esc).join(", ") || '<span class="stale">Every lead</span>';
+  $("profRows").innerHTML = teamData.profiles.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.host)}</td><td>${esc(p.agent)}</td><td>${esc(p.cwd)}</td><td>${esc(p.description)}</td><td>${whoMay(p)}</td><td>${p.is_default ? "yes" : ""}</td><td><button type="button" data-editprofile="${esc(p.name)}">Edit</button><button type="button" data-unprofile="${esc(p.name)}">Remove</button></td></tr>`).join("")
+    || '<tr><td colspan="8" class="empty">None approved: leads can only resume existing teammates.</td></tr>';
 }
 async function teamCall(path, opts, errBox = $("teamErr")) {
   errBox.textContent = "";
@@ -1276,12 +1300,24 @@ $("teamRows").addEventListener("click", (e) => {
   if (e.target.dataset.stop) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.stop)}/stop`, { method: "POST" });
   if (e.target.dataset.retire) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.retire)}/retire`, { method: "POST" });
 });
+const picked = (kind) => [...$("profFor").selectedOptions].map((o) => o.value).filter((v) => v.startsWith(kind)).map((v) => v.slice(kind.length));
+$("teamSize").addEventListener("change", () => teamCall("/ui/settings/team_size", { method: "PUT", body: JSON.stringify({ value: Number($("teamSize").value) }) }));
 $("profForm").addEventListener("submit", (e) => {
   e.preventDefault();
   teamCall(`/ui/profiles/${encodeURIComponent($("profName").value.trim())}`, { method: "PUT", body: JSON.stringify({
-    host: $("profHost").value.trim(), agent: $("profAgent").value.trim(), cwd: $("profCwd").value.trim(), description: $("profDesc").value.trim() }) }, $("profErr"));
+    host: $("profHost").value.trim(), agent: $("profAgent").value.trim(), cwd: $("profCwd").value.trim(), description: $("profDesc").value.trim(), is_default: $("profDefault").checked,
+    allowed_applications: picked("app:"), allowed_leads: picked("lead:") }) }, $("profErr"));
 });
 $("profRows").addEventListener("click", (e) => {
+  const edit = teamData.profiles.find((p) => p.name === e.target.dataset.editprofile);
+  if (edit) {
+    for (const [id, k] of [["profName", "name"], ["profHost", "host"], ["profAgent", "agent"], ["profCwd", "cwd"], ["profDesc", "description"]]) $(id).value = edit[k];
+    $("profDefault").checked = edit.is_default;
+    const on = new Set([...edit.allowed_applications.map((a) => `app:${a}`), ...edit.allowed_leads.map((l) => `lead:${l}`)]);
+    for (const v of on) if (![...$("profFor").options].some((o) => o.value === v)) $("profFor").add(new Option(v.replace(/^(app|lead):/, ""), v));  // someone deleted since
+    for (const o of $("profFor").options) o.selected = on.has(o.value);
+    $("profName").focus();
+  }
   if (e.target.dataset.unprofile) teamCall(`/ui/profiles/${encodeURIComponent(e.target.dataset.unprofile)}`, { method: "DELETE" }, $("profErr"));
 });
 

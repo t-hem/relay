@@ -7,22 +7,28 @@ carries it out with the local daemon's own token, and reports back. No model eve
 token, and nothing here creates Switchboard tasks, changes persistence (Switchboard's), restarts a
 teammate on its own, or starts one because a message arrived.
 
-Only profiles Thomas approved (host, Switchboard agent, folder) can start new teammates. A lead
+Only launch configurations Thomas approved (host, Switchboard agent, folder; "profiles" in the code)
+can start new teammates, for the leads and applications he approved them for. A roster holds three
+teammates unless Thomas changes that, stopped ones and hires still under way included. A lead
 manages only its own team (team.spawn / team.resume / team.stop plus ownership), teammates can't
 run teams of their own, and finishing a task never stops anyone.
 """
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from typing import Any
 
 from .identity import one_line
 
-MODES = ("existing", "random", "new")
+MODES = ("auto", "existing", "random", "new")
 SB_HARNESS = {"claude-code": "claude", "codex": "codex", "vibe": "vibe", "pi": "pi"}  # Relay → Switchboard names
-LAUNCH_STALE = 300  # a launch with no session after this long is reported failed
+LAUNCH_STALE = 300  # a launch whose host shows no session for it after this long is reported failed
+PENDING_STALE = 3600  # one its host never picked up; nothing was started, and it shouldn't be days later
+ASSIGN_HOLD = 600   # someone just given work isn't picked again for this long, unless it finishes a task before
+TEAM_SIZE = (3, 1, 20)  # default, lowest, highest
 BRIEF_WAIT = 60     # a new teammate's brief waits this long for its wake listener, then goes to its inbox
 
 
@@ -49,26 +55,62 @@ class TeamsMixin:
             raise RelayError("the agent's folder is not known")
         return {"host": p["host"], "agent": p["sb_agent"], "harness": harness, "conv": hs["session_id"], "cwd": cwd}
 
-    # -- execution profiles (Thomas) ------------------------------------------------------------
+    # -- launch configurations (Thomas) ---------------------------------------------------------
+
+    @staticmethod
+    def _profile_dict(r: Any) -> dict[str, Any]:
+        return {**dict(r), "allowed_leads": json.loads(r["allowed_leads"]), "allowed_applications": json.loads(r["allowed_applications"]),
+                "is_default": bool(r["is_default"])}
 
     def list_profiles(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._all("SELECT * FROM execution_profiles ORDER BY name")]
+        return [self._profile_dict(r) for r in self._all("SELECT * FROM execution_profiles ORDER BY name")]
 
-    def save_profile(self, name: str, host: str, agent: str, cwd: str, description: str = "") -> dict[str, Any]:
+    def _profiles_for(self, c: Any, lead: str) -> list[dict[str, Any]]:
+        """The launch configurations this lead may hire from."""
+        app = (c.execute("SELECT application FROM participants WHERE id = ?", (lead,)).fetchone()["application"] or "").casefold()
+        return [p for p in map(self._profile_dict, c.execute("SELECT * FROM execution_profiles ORDER BY name").fetchall())
+                if not (p["allowed_leads"] or p["allowed_applications"]) or lead in p["allowed_leads"]
+                or (app and app in {a.casefold() for a in p["allowed_applications"]})]
+
+    def _pick_profile(self, c: Any, lead: str, name: str | None) -> dict[str, Any]:
+        """The one named, else this lead's default, else the only one it may use."""
+        from .store import RelayError
+
+        mine = self._profiles_for(c, lead)
+        names = ", ".join(p["name"] for p in mine)
+        if name:
+            if (found := next((p for p in mine if p["name"] == name.strip().lower()), None)) is None:
+                raise RelayError(f"you have no approved launch configuration {name!r}; approved: {names or 'none (ask Thomas)'}")
+            return found
+        if not mine:
+            raise RelayError("no launch configuration is approved for you, so you can't hire; ask Thomas")
+        defaults = [p for p in mine if p["is_default"]]
+        for pool in (defaults, mine):
+            if len(pool) == 1:
+                return pool[0]
+        raise RelayError(f"you may use several launch configurations, so name one as profile: {names}")
+
+    def save_profile(self, name: str, host: str, agent: str, cwd: str, description: str = "", allowed_leads: list[str] | None = None,
+                     allowed_applications: list[str] | None = None, is_default: bool = False) -> dict[str, Any]:
         from .identity import HANDLE
         from .store import RelayError
 
         name = name.strip().lower()
         if not HANDLE.match(name):
-            raise RelayError("a profile name is 2-24 letters, digits, _ or -")
+            raise RelayError("a launch configuration's name is 2-24 letters, digits, _ or -")
         if not host.strip() or not agent.strip() or not cwd.strip().startswith(("/", "~")):
-            raise RelayError("a profile needs a host, a Switchboard agent (e.g. claude) and an absolute folder")
+            raise RelayError("a launch configuration needs a host, a Switchboard agent (e.g. claude) and an absolute folder")
+        leads = list(dict.fromkeys(allowed_leads or []))
+        apps = list(dict.fromkeys(filter(None, (one_line(a)[:80] for a in allowed_applications or []))))
         with self.tx() as c:
-            c.execute("INSERT INTO execution_profiles (name, host, agent, cwd, description, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+            c.execute("INSERT INTO execution_profiles (name, host, agent, cwd, description, allowed_leads, allowed_applications, is_default, created_at)"
+                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
                       " ON CONFLICT(name) DO UPDATE SET host = excluded.host, agent = excluded.agent, cwd = excluded.cwd,"
-                      " description = excluded.description",
-                      (name, host.strip(), agent.strip(), cwd.strip(), one_line(description)[:200], time.time()))
-            self._audit(c, "thomas", "profile.saved", {"profile": name, "host": host, "agent": agent})
+                      " description = excluded.description, allowed_leads = excluded.allowed_leads,"
+                      " allowed_applications = excluded.allowed_applications, is_default = excluded.is_default",
+                      (name, host.strip(), agent.strip(), cwd.strip(), one_line(description)[:200], json.dumps(leads), json.dumps(apps),
+                       int(is_default), time.time()))
+            self._audit(c, "thomas", "profile.saved", {"profile": name, "host": host, "agent": agent, "leads": leads, "applications": apps})
         return next(p for p in self.list_profiles() if p["name"] == name)
 
     def delete_profile(self, name: str) -> None:
@@ -77,6 +119,65 @@ class TeamsMixin:
             self._audit(c, "thomas", "profile.deleted", {"profile": name})
 
     # -- roster ---------------------------------------------------------------------------------
+
+    def _team_size(self, c: Any) -> int:
+        row = c.execute("SELECT value FROM settings WHERE key = 'team_size'").fetchone()
+        return json.loads(row["value"]) if row is not None else TEAM_SIZE[0]
+
+    def set_team_size(self, value: Any) -> int:
+        """How many teammates a lead's roster may hold. Bigger rosters stay as they are and only stop growing."""
+        from .store import RelayError
+
+        if not isinstance(value, int) or isinstance(value, bool) or not TEAM_SIZE[1] <= value <= TEAM_SIZE[2]:
+            raise RelayError(f"a roster holds {TEAM_SIZE[1]} to {TEAM_SIZE[2]} teammates")
+        with self.tx() as c:
+            c.execute("INSERT INTO settings (key, value) VALUES ('team_size', ?) ON CONFLICT DO UPDATE SET value = excluded.value", (json.dumps(value),))
+        self._emit("participants", {})
+        return value
+
+    def _roster_used(self, c: Any, lead: str) -> int:
+        """Places taken: everyone not retired, and hires that haven't joined yet."""
+        return (c.execute("SELECT COUNT(*) FROM team_members WHERE lead_id = ? AND retired_at IS NULL", (lead,)).fetchone()[0]
+                + c.execute("SELECT COUNT(*) FROM team_launches WHERE lead_id = ? AND member_id IS NULL AND state IN ('pending', 'launching')",
+                            (lead,)).fetchone()[0])
+
+    def roster_of(self, viewer: str, application: str | None = None, availability: str | None = None) -> dict[str, Any]:
+        """A lead's teammates, how full its roster is and what it can hire from. A teammate sees its team only."""
+        members = self.list_teammates(viewer, application, availability)
+        with self.tx() as c:
+            self._expire_launches(c)
+            hires = not self._is_teammate(c, viewer) and self._allowed(c, viewer, "team.spawn")
+            return {"members": members, "used": self._roster_used(c, viewer) if hires else None, "limit": self._team_size(c) if hires else None,
+                    "launch_configurations": [{k: p[k] for k in ("name", "host", "agent", "cwd", "description", "is_default")}
+                                              for p in self._profiles_for(c, viewer)] if hires else []}
+
+    def rosters(self) -> dict[str, Any]:
+        """For the web page: every lead with teammates and how full its roster is."""
+        with self.tx() as c:
+            self._expire_launches(c)
+            leads = [r["lead_id"] for r in c.execute("SELECT lead_id FROM team_members WHERE retired_at IS NULL UNION SELECT lead_id FROM team_launches"
+                                                     " WHERE member_id IS NULL AND state IN ('pending', 'launching')")]
+            return {"limit": self._team_size(c), "used": {lead: self._roster_used(c, lead) for lead in leads}}
+
+    def _expire_launches(self, c: Any) -> None:
+        c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE state = 'pending' AND created_at < ?",
+                  ("its host didn't pick it up within an hour, so nothing was started", time.time(), time.time() - PENDING_STALE))
+
+    def _idle(self, c: Any, m: Any, now: float) -> bool:
+        """Whether a teammate can be given work it wasn't chosen for by name."""
+        from .store import TURN_HOLD
+
+        pid = m["member_id"]
+        if self._availability(c, m, now) not in ("live", "offline", "stopped"):
+            return False
+        if c.execute("SELECT 1 FROM tasks WHERE owner_id = ? AND state IN ('active', 'waiting', 'blocked')", (pid,)).fetchone():
+            return False
+        p = c.execute("SELECT * FROM participants WHERE id = ?", (pid,)).fetchone()
+        if self._is_online(p, now) and p["turn_events"] and p["turn_busy_at"] is not None and now - p["turn_busy_at"] < TURN_HOLD:
+            return False
+        given = c.execute("SELECT MAX(updated_at) FROM team_launches WHERE member_id = ? AND state = 'started'", (pid,)).fetchone()[0]
+        return (given is None or now - given > ASSIGN_HOLD or c.execute(
+            "SELECT 1 FROM tasks WHERE owner_id = ? AND finished_at > ?", (pid, given)).fetchone() is not None)
 
     def _is_teammate(self, c: Any, pid: str) -> bool:
         return c.execute("SELECT 1 FROM team_members WHERE member_id = ? AND retired_at IS NULL", (pid,)).fetchone() is not None
@@ -147,6 +248,10 @@ class TeamsMixin:
                 raise RelayError("a lead can't be its own teammate")
             if self._is_teammate(c, lead_id):
                 raise RelayError(f"{lead_id} is itself a teammate; teams don't nest")
+            now_on = c.execute("SELECT lead_id FROM team_members WHERE member_id = ? AND retired_at IS NULL", (member_id,)).fetchone()
+            limit = self._team_size(c)
+            if (now_on is None or now_on["lead_id"] != lead_id) and self._roster_used(c, lead_id) >= limit:
+                raise RelayError(f"that roster is full ({limit} teammates); retire one first")
             c.execute("INSERT INTO team_members (member_id, lead_id, profile, state, created_at) VALUES (?, ?, ?, 'active', ?)"
                       " ON CONFLICT(member_id) DO UPDATE SET lead_id = excluded.lead_id, retired_at = NULL",
                       (member_id, lead_id, profile, time.time()))
@@ -172,9 +277,11 @@ class TeamsMixin:
 
     def start_teammate(self, lead: str, mode: str, idempotency_key: str, member_id: str | None = None,
                        profile: str | None = None, brief: str = "", application: str | None = None) -> dict[str, Any]:
-        """existing: a named teammate; random: any idle teammate of yours that can come back;
-        new: hire one from an approved profile (explicit only). A live teammate is reused, an
-        offline one resumed in its own conversation. The same key returns the same launch."""
+        """auto: hire while the roster has room, else any idle teammate; existing: a named teammate;
+        random: any idle teammate of yours that can come back; new: hire one. A live teammate is
+        reused, an offline one resumed in its own conversation. The same key returns the same launch,
+        whatever has changed since. One transaction decides and reserves the place, so requests at
+        the same time can't overfill a roster."""
         from .store import Forbidden, NotFound, RelayError
 
         if mode not in MODES:
@@ -189,32 +296,40 @@ class TeamsMixin:
                 return self._launch_dict(c, prev)
             if self._is_teammate(c, lead):
                 raise Forbidden("teammates can't start teammates; ask your lead", "team.spawn")
-            self._require(c, lead, "team.spawn" if mode == "new" else "team.resume", what="starting a teammate")
+            self._expire_launches(c)
+            used, limit = self._roster_used(c, lead), self._team_size(c)
+            hiring = mode == "new" or (mode == "auto" and used < limit)
+            if mode == "auto" and hiring and not profile and used and not self._profiles_for(c, lead):
+                hiring = False  # it can't hire anyone, but has teammates
+            self._require(c, lead, "team.spawn" if hiring else "team.resume", what="starting a teammate")
+            if mode == "new" and used >= limit:
+                raise RelayError(f"your roster is full ({used} of {limit}, stopped teammates and hires under way included). Use mode auto or random"
+                                 " for one who is idle, or mode existing for a particular one")
             member = None
             if mode == "existing":
                 member = c.execute("SELECT * FROM team_members WHERE member_id = ? AND retired_at IS NULL", (member_id,)).fetchone()
                 if member is None or member["lead_id"] != lead:
                     raise NotFound(f"{member_id} is not on your team")
-            elif mode == "random":
+            elif not hiring:
                 pool = []
                 for m in c.execute("SELECT * FROM team_members WHERE lead_id = ? AND retired_at IS NULL", (lead,)):
                     p = c.execute("SELECT * FROM participants WHERE id = ?", (m["member_id"],)).fetchone()
                     if application and ((p["application"] if p else None) or m["application"] or "").lower() != application.lower():
                         continue
-                    busy = c.execute("SELECT 1 FROM tasks WHERE owner_id = ? AND state IN ('active', 'waiting', 'blocked')",
-                                     (m["member_id"],)).fetchone()
-                    if busy or self._availability(c, m, now) not in ("live", "offline", "stopped"):
-                        continue
-                    pool.append(m)
+                    if self._idle(c, m, now):
+                        pool.append(m)
                 if not pool:
-                    out = {"launch_id": None, "state": "no_candidate",
-                           "detail": "no idle teammate of yours can take it; name one, or hire with mode new"}
-                    return out
+                    return {"launch_id": None, "mode": mode, "state": "no_candidate", "member_id": None, "profile": None, "host": None, "hired": False,
+                            "detail": f"no teammate of yours is idle ({used} of {limit} places on your roster are taken)"}
                 member = pool[secrets.randbelow(len(pool))]
             if member is not None:
                 availability = self._availability(c, member, now)
                 p = c.execute("SELECT * FROM participants WHERE id = ?", (member["member_id"],)).fetchone()
-                if availability in ("live", "stopping"):
+                if availability in ("starting", "stopping"):
+                    raise RelayError(f"{member['member_id']} is {availability} right now. "
+                                     + ("Send the work as a direct message, which it reads once it is up" if availability == "starting"
+                                        else "Try again in about 20 seconds"))
+                if availability == "live":
                     lid = self._new_launch(c, lead, key, mode, member["member_id"], None, "started", brief, now)
                     self._send_brief(c, lead, member["member_id"], brief)
                 else:
@@ -223,10 +338,7 @@ class TeamsMixin:
                                            host=target["host"], agent=target["agent"], cwd=target["cwd"], conv=target["conv"])
                     c.execute("UPDATE team_members SET state = 'active' WHERE member_id = ?", (member["member_id"],))
             else:
-                prof = c.execute("SELECT * FROM execution_profiles WHERE name = ?", (profile or "",)).fetchone()
-                if prof is None:
-                    names = [r["name"] for r in c.execute("SELECT name FROM execution_profiles ORDER BY name")]
-                    raise RelayError(f"no approved profile {profile!r}; approved: {', '.join(names) or 'none (ask Thomas)'}")
+                prof = self._pick_profile(c, lead, profile)
                 lid = self._new_launch(c, lead, key, mode, None, prof["name"], "pending", brief, now,
                                        host=prof["host"], agent=prof["agent"], cwd=prof["cwd"], application=application)
             self._audit(c, lead, "team.start", {"launch": lid, "mode": mode, "member": member["member_id"] if member else None})
@@ -261,13 +373,14 @@ class TeamsMixin:
 
     def _launch_dict(self, c: Any, r: Any) -> dict[str, Any]:
         return {"launch_id": r["id"], "mode": r["mode"], "state": r["state"], "member_id": r["member_id"],
-                "profile": r["profile"], "host": r["host"], "detail": r["detail"] or None,
+                "profile": r["profile"], "host": r["host"], "detail": r["detail"] or None, "hired": r["profile"] is not None,
                 "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
     def get_launch_status(self, lead: str, launch_id: str) -> dict[str, Any]:
         from .store import HUMAN_ID, NotFound
 
         with self.tx() as c:
+            self._expire_launches(c)
             r = c.execute("SELECT * FROM team_launches WHERE id = ? OR (lead_id = ? AND request_key = ?)",
                           (launch_id, lead, launch_id)).fetchone()
             if r is None or (lead != HUMAN_ID and r["lead_id"] != lead):
@@ -306,8 +419,15 @@ class TeamsMixin:
         carry out now."""
         now = time.time()
         running = {s.get("id"): s for s in sessions if s.get("status", "running") == "running"}
+        by_key = {s["idempotencyKey"]: s.get("id") for s in sessions if s.get("idempotencyKey")}
         launches, stops, briefs = [], [], []
         with self.tx() as c:
+            self._expire_launches(c)
+            # A launch whose answer got lost: Switchboard keeps the launch ID with the session.
+            for r in c.execute("SELECT * FROM team_launches WHERE host = ? AND sb_session_id IS NULL AND (state = 'launching'"
+                               " OR (state = 'failed' AND updated_at > ?))", (host, now - LAUNCH_STALE)).fetchall():
+                if (sid := by_key.get(r["id"])) is not None and (r["state"] == "launching" or sid in running):
+                    c.execute("UPDATE team_launches SET sb_session_id = ?, state = 'launching', detail = NULL, updated_at = ? WHERE id = ?", (sid, now, r["id"]))
             # A launched session that has shown up as a Relay participant: it is the teammate.
             for r in c.execute("SELECT * FROM team_launches WHERE host = ? AND state = 'launching'", (host,)).fetchall():
                 p = c.execute("SELECT * FROM participants WHERE sb_session_id = ? AND host = ? AND kind = 'agent'",
@@ -319,14 +439,18 @@ class TeamsMixin:
                                   (p["id"], r["lead_id"], r["profile"], r["application"], now))
                         if r["application"] and not p["application"]:
                             c.execute("UPDATE participants SET application = ? WHERE id = ?", (r["application"], p["id"]))
-                    c.execute("UPDATE team_launches SET state = 'started', member_id = ?, updated_at = ? WHERE id = ?",
+                    c.execute("UPDATE team_launches SET state = 'started', member_id = ?, detail = NULL, updated_at = ? WHERE id = ?",
                               (p["id"], now, r["id"]))
                 elif r["sb_session_id"] and r["sb_session_id"] not in running and now - r["updated_at"] > 30:
                     c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",
                               ("the session exited before it reached Relay", now, r["id"]))
+                elif r["sb_session_id"] in running:
+                    if now - r["updated_at"] > LAUNCH_STALE and not r["detail"]:  # it may still join, so its place stays taken
+                        c.execute("UPDATE team_launches SET detail = ? WHERE id = ?",
+                                  ("its terminal is open but hasn't joined Relay yet; it may be waiting for an answer there", r["id"]))
                 elif now - r["updated_at"] > LAUNCH_STALE:
                     c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",
-                              ("no Relay identity appeared within 5 minutes; check that terminal", now, r["id"]))
+                              ("its host shows no terminal for it", now, r["id"]))
             # Briefs of started teammates: sent once the session listens for immediate delivery
             # (an idle interactive session only starts on a wake), or after BRIEF_WAIT anyway.
             for r in c.execute("SELECT l.*, p.wake_listener_at FROM team_launches l JOIN participants p"
@@ -352,12 +476,18 @@ class TeamsMixin:
             self._emit("participants", {})
         return {"launches": launches, "stops": stops}
 
-    def launch_result(self, launch_id: str, ok: bool, session_id: str | None = None, error: str | None = None) -> dict[str, Any]:
+    def launch_result(self, launch_id: str, ok: bool, session_id: str | None = None, error: str | None = None,
+                      uncertain: bool = False) -> dict[str, Any]:
+        """`uncertain`: Switchboard was asked but didn't answer, so the host's next inventories decide."""
         with self.tx() as c:
             r = c.execute("SELECT * FROM team_launches WHERE id = ?", (launch_id,)).fetchone()
             if r is None:
                 return {"known": False}
-            if ok:
+            if r["state"] == "started":  # it joined before this arrived
+                return {"known": True}
+            if uncertain:
+                pass
+            elif ok:
                 c.execute("UPDATE team_launches SET sb_session_id = ?, updated_at = ? WHERE id = ?", (session_id, time.time(), launch_id))
             else:
                 c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",

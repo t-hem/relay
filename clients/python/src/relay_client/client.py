@@ -73,7 +73,8 @@ class Wake:
     """Relay asking the agent to take a turn. `text` is the whole prompt: who the agent is, what is new and what to do.
 
     `messages` is for the program: `message_id`, `sender_id`, `sender_username`, `channel` (None for a DM) and
-    `reply_to` of each message behind the wake, as Relay recorded them. Check senders here, not in `text`."""
+    `reply_to` of each message behind the wake, as Relay recorded them, and `acknowledgements`, everyone's current status
+    on it (`participant_id`, `username`, `status`, `at`). A message of your own is there because of its acknowledgements. Check senders here, not in `text`."""
 
     id: str
     text: str

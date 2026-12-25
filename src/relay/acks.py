@@ -1,8 +1,9 @@
-"""Acknowledgements: "I saw this", said once about someone else's message.
+"""Acknowledgements: a status someone gives another participant's message, "I saw this" unless it says more.
 
-One tells the message's author, and only them, by a wake of its own (`wakes.kind` 'ack'). It is no
-message: it has no ID, can't be answered or acknowledged, and says nothing about agreement or
-results. `message_acks.told_at` is when the author was shown it. Until then it is still owed: it goes
+Each participant has one status per message, which can change; `ack_history` keeps the earlier ones. A
+new or changed status tells the message's author, and only them, by a wake of its own (`wakes.kind`
+'ack'). It is no message: it has no ID and can't be answered or acknowledged. It carries no text either:
+an explanation is a reply. It closes no task and grants no permission. `message_acks.told_at` is when the author was shown it. Until then it is still owed: it goes
 out with the author's next wake, or, if a wake wasn't possible, with the next notice.
 """
 
@@ -14,21 +15,35 @@ from typing import Any
 from . import agentjson, agentview
 
 
+# What each status says. The order is the one shown to agents.
+STATUSES = {
+    "ack": "Acknowledged", "lgtm": "Looks good", "approved": "Approved", "blocked": "Blocked", "investigating": "Investigating",
+    "in_progress": "In progress", "confirmed": "Confirmed", "false_positive": "False positive", "expected": "Expected",
+    "duplicate": "Duplicate", "resolved": "Resolved",
+}
+
+
 class AcksMixin:
     """Mixed into Store."""
 
-    def ack_message(self, caller: Any, message_id: int, note: str = "") -> dict[str, Any]:
-        """Record that the caller has seen a message, once, and wake its author if possible. It also
-        counts as reading that message."""
+    def ack_message(self, caller: Any, message_id: int, note: str = "", status: str | None = None,
+                    request_id: str | None = None) -> dict[str, Any]:
+        """Set the caller's status on a message and wake its author if possible. It also counts as
+        reading that message. The same status again changes nothing, and neither does a `request_id`
+        that was used before, so a late retry can't undo a newer status."""
         from .store import HUMAN_ID, NotFound, RelayError
 
         me = self._require_bound(caller)
+        status = str(status or "ack").strip().lower()
+        if status not in STATUSES:
+            raise RelayError(f"{status[:40]!r} is no status. Use one of {', '.join(STATUSES)}")
+        request_id = str(request_id or "").strip()[:80] or None
         with self.tx() as c:
             if str(note or "").strip():  # a client from before acknowledgements lost their note
                 harness = c.execute("SELECT harness FROM participants WHERE id = ?", (me,)).fetchone()["harness"]
                 raise RelayError(agentview.tools(
                     "nothing was recorded, because an acknowledgement can't carry a note. Send the text with {tool:send_dm}, or with"
-                    " {tool:post_to_channel} and reply_to. To say only that you saw the message, leave the note out", harness))
+                    " {tool:post_to_channel} and reply_to. Leave the note out to set only a status", harness))
             m = c.execute("SELECT m.*, conv.kind AS conv_kind, conv.name AS conv_name FROM messages m"
                           " JOIN conversations conv ON conv.id = m.conversation_id WHERE m.id = ?", (message_id,)).fetchone()
             if m is None:
@@ -42,19 +57,26 @@ class AcksMixin:
             if author == me:
                 raise RelayError("that is your own message, and only someone else's can be acknowledged")
             now = time.time()
-            added = c.execute("INSERT INTO message_acks (message_id, participant_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                              (message_id, me, now)).rowcount
-            out: dict[str, Any] = {"acknowledged": message_id, "author_id": author, "status": "acknowledged", "at": now, "wake": None}
-            if not added:
-                first = c.execute("SELECT at FROM message_acks WHERE message_id = ? AND participant_id = ?", (message_id, me)).fetchone()
-                return {**out, "status": "already_acknowledged", "at": first["at"]}
+            before = c.execute("SELECT * FROM message_acks WHERE message_id = ? AND participant_id = ?", (message_id, me)).fetchone()
+            out: dict[str, Any] = {"acknowledged": message_id, "author_id": author, "status": "acknowledged", "ack_status": status,
+                                   "previous_status": before["status"] if before else None, "at": now, "wake": None}
+            repeated = request_id and c.execute("SELECT 1 FROM ack_history WHERE message_id = ? AND participant_id = ? AND request_id = ?",
+                                                (message_id, me, request_id)).fetchone()
+            if before is not None and (repeated or before["status"] == status):
+                return {**out, "status": "already_acknowledged", "ack_status": before["status"], "at": before["at"]}
+            c.execute("INSERT INTO message_acks (message_id, participant_id, status, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET"
+                      " status = excluded.status, at = excluded.at, told_at = NULL", (message_id, me, status, now))
+            c.execute("INSERT INTO ack_history (message_id, participant_id, status, request_id, at) VALUES (?, ?, ?, ?, ?)",
+                      (message_id, me, status, request_id, now))
             self._ack_reads(c, me, m)
             sees = author == HUMAN_ID or m["conv_kind"] == "dm" or self._allowed(c, author, "channel.view", m["conversation_id"])
             if author == HUMAN_ID or not sees:  # Thomas sees it in the web page; an author without access is told nothing
                 c.execute("UPDATE message_acks SET told_at = ? WHERE message_id = ? AND participant_id = ?", (now, message_id, me))
             else:
                 granted, reason = self._grant(c, author, "immediate", me)
-                if granted == "immediate":
+                waiting = c.execute("SELECT 1 FROM wakes WHERE kind = 'ack' AND state = 'pending' AND message_id = ? AND participant_id = ?"
+                                    " AND sender_id = ?", (message_id, author, me)).fetchone()
+                if granted == "immediate" and not waiting:  # one that hasn't gone out yet will carry the new status
                     self._add_wake(c, author, message_id, me, "ack")
                 out["wake"] = self._ack_wake(c, message_id, author, me, reason, now)
         self._emit("ack", {"message_id": message_id, "participant_id": me})
@@ -84,7 +106,7 @@ class AcksMixin:
         """Acknowledgements of `me`'s messages it hasn't been shown, oldest first, where it may still see
         the message. Without `waking`, ones about to go out as a wake are left to that wake."""
         rows = c.execute(
-            "SELECT a.message_id, a.participant_id, a.at, m.body, m.created_at, m.conversation_id, conv.kind, conv.name"
+            "SELECT a.message_id, a.participant_id, a.at, a.status, m.body, m.created_at, m.conversation_id, conv.kind, conv.name"
             " FROM message_acks a JOIN messages m ON m.id = a.message_id JOIN conversations conv ON conv.id = m.conversation_id"
             " WHERE m.sender_id = ? AND a.told_at IS NULL" + ("" if waking else
             " AND NOT EXISTS (SELECT 1 FROM wakes w WHERE w.kind = 'ack' AND w.state = 'pending' AND w.message_id = a.message_id"

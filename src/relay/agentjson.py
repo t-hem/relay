@@ -142,7 +142,7 @@ class Pieces:
         acks: dict[int, list[dict[str, Any]]] = {}
         for a in self.store._all(f"SELECT * FROM message_acks WHERE message_id IN ({marks}) ORDER BY at", ids):
             acks.setdefault(a["message_id"], []).append({
-                **self.person(a["participant_id"]), "timestamp": self.at(a["at"]), "acknowledged": True,
+                **self.person(a["participant_id"]), "timestamp": self.at(a["at"]), "acknowledged": True, "status": a["status"],
                 **({"note": a["note"]} if a["note"] else {})})
         pinned = {r["message_id"] for r in self.store._all(f"SELECT message_id FROM pins WHERE message_id IN ({marks})", ids)}
         mine = {r["message_id"] for r in self.store._all(
@@ -331,7 +331,7 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
         events.append({
             "event": "message.acknowledged", "message_id": r["message_id"], "conversation": where, "original_timestamp": p.at(r["created_at"]),
             "original_content": _line(r["body"], EXCERPT),
-            "acknowledgement": {**p.person(r["participant_id"]), "acknowledged": True, "timestamp": p.at(r["at"])},
+            "acknowledgement": {**p.person(r["participant_id"]), "acknowledged": True, "status": r["status"], "timestamp": p.at(r["at"])},
             "linked_reply_ids": r["replies"]})
     return section("Message acknowledged", events[0]) if len(events) == 1 else section("Messages acknowledged", {"events": events})
 
@@ -399,6 +399,9 @@ class JsonView(View):
     def _get_message(self, m: dict[str, Any]) -> str:
         data = self.p.conversation(m["conversation_id"], [m], page=False)
         data["reply_ids"] = m.get("replies") or []
+        if changed := [a for a in m["acks"] if len(a["history"]) > 1]:
+            data["earlier_statuses"] = [{"by": self.p.person(a["participant_id"]), "status": h["status"], "timestamp": self.p.at(h["at"])}
+                                        for a in changed for h in a["history"][:-1]]
         if m["sender_id"] == self.viewer:
             data["wakes"] = [{"recipient": self.p.person(r["recipient_id"]), "wake": wake(r), "read": r["read"]}
                              for r in m.get("wakes") or [] if r["recipient_id"] != "thomas"]
@@ -406,7 +409,8 @@ class JsonView(View):
 
     def _ack_message(self, out: dict[str, Any]) -> str:
         return section(f"Message {out['acknowledged']} {out['status'].replace('_', ' ')}", {
-            "message_id": out["acknowledged"], "status": out["status"], "timestamp": self.p.at(out["at"]), "author": self.p.person(out["author_id"]),
+            "message_id": out["acknowledged"], "status": out["status"], "ack_status": out["ack_status"],
+            "previous_status": out["previous_status"], "timestamp": self.p.at(out["at"]), "author": self.p.person(out["author_id"]),
             "wake": wake(out["wake"]) if out["wake"] else None}) + "\n\n" + self._ack_how(out)
 
     def _pin_message(self, out: dict[str, Any]) -> str:
@@ -461,17 +465,21 @@ class JsonView(View):
 
     # -- teams
 
-    def _list_teammates(self, rows: list[dict[str, Any]]) -> str:
+    def _list_teammates(self, data: dict[str, Any]) -> str:
+        more = {} if data["limit"] is None else {
+            "places_taken": data["used"], "places": data["limit"], "launch_configurations": [
+                {"profile": x["name"], "agent": x["agent"], "host": x["host"], "folder": x["cwd"], "purpose": x["description"] or None, "default": x["is_default"]}
+                for x in data["launch_configurations"]]}
         return section("Teammates", {"teammates": [{
             **self.p.person(m["member_id"]), "availability": m["availability"], "application": m["application"] or None,
-            "responsibilities": m["responsibilities"] or None, "harness": m["harness"], "host": m["host"], "open_tasks": m["open_tasks"]} for m in rows]})
+            "responsibilities": m["responsibilities"] or None, "harness": m["harness"], "host": m["host"], "open_tasks": m["open_tasks"]} for m in data["members"]], **more})
 
     def _launch_data(self, r: dict[str, Any]) -> dict[str, Any]:
         return {"launch": {"launch_id": r["launch_id"], "state": r["state"], "teammate": self.p.person(r["member_id"]),
-                           "profile": r["profile"], "host": r["host"], "reason": r["detail"] or None}}
+                           "hired": r["hired"], "profile": r["profile"], "host": r["host"], "reason": r["detail"] or None}}
 
     def _start_teammate(self, r: dict[str, Any]) -> str:
-        return section("Teammate requested", self._launch_data(r)) + "\n\n" + self._launch_guide()
+        return section(self._launch_title(r), self._launch_data(r)) + "\n\n" + self._launch_guide(r)
 
     def _get_launch_status(self, r: dict[str, Any]) -> str:
         note = "\n\nThe terminal is up. The brief may still be unread." if r["state"] == "started" else ""

@@ -225,13 +225,23 @@ CREATE TABLE IF NOT EXISTS mention_group_members (
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     PRIMARY KEY (group_id, participant_id)
 );
--- Quiet acknowledgements: "seen" on a message, which wakes and notifies nobody.
+-- Acknowledgements (acks.py): the latest status each participant gave a message.
 CREATE TABLE IF NOT EXISTS message_acks (
     message_id      INTEGER NOT NULL REFERENCES messages(id),
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     note            TEXT NOT NULL DEFAULT '',
     at              REAL NOT NULL,
     PRIMARY KEY (message_id, participant_id)
+);
+-- Every status an acknowledgement has had, the current one included.
+CREATE TABLE IF NOT EXISTS ack_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id      INTEGER NOT NULL REFERENCES messages(id),
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    status          TEXT NOT NULL,
+    request_id      TEXT,               -- given by a caller that may retry
+    at              REAL NOT NULL,
+    UNIQUE (message_id, participant_id, request_id)
 );
 -- The activity board (tasks.py). Not Switchboard's tasks.
 CREATE TABLE IF NOT EXISTS tasks (
@@ -414,6 +424,13 @@ class Database:
         "message_acks": {
             # When the message's author was shown this acknowledgement. NULL: still to be told.
             "told_at": "REAL",
+            "status": "TEXT NOT NULL DEFAULT 'ack'",  # acks.STATUSES; the older ones only said "seen"
+        },
+        "execution_profiles": {
+            # Who may hire from it: JSON lists of participant IDs and applications. Both empty: every lead.
+            "allowed_leads": "TEXT NOT NULL DEFAULT '[]'",
+            "allowed_applications": "TEXT NOT NULL DEFAULT '[]'",
+            "is_default": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves
@@ -442,6 +459,9 @@ class Database:
                     if (table, name) == ("message_acks", "told_at"):
                         # From before acknowledgements told anyone: old news, not to be announced now.
                         self.conn.execute("UPDATE message_acks SET told_at = at")
+        self.conn.execute("INSERT INTO ack_history (message_id, participant_id, status, at) SELECT message_id, participant_id, status, at"
+                          " FROM message_acks a WHERE NOT EXISTS (SELECT 1 FROM ack_history h WHERE h.message_id = a.message_id"
+                          " AND h.participant_id = a.participant_id)")
         self._allow_ack_wakes()
         # Delivery used to be passive/active/immediate; both of the first two are now "normal".
         for col in ("requested_delivery", "granted_delivery"):

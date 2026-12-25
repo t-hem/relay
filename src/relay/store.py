@@ -892,7 +892,8 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             c.execute(f"DELETE FROM mentions WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
             c.execute(f"DELETE FROM wakes WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})"
                       f" OR sender_id IN ({marks})", [*msgs, *ids, *ids])
-            c.execute(f"DELETE FROM message_acks WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
+            for table in ("message_acks", "ack_history"):
+                c.execute(f"DELETE FROM {table} WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
             c.execute(f"DELETE FROM pins WHERE message_id IN ({mmarks})", msgs)
             c.execute(f"DELETE FROM messages WHERE id IN ({mmarks})", msgs)
             c.execute(f"DELETE FROM read_state WHERE participant_id IN ({marks}) OR conversation_id IN ({cmarks})",
@@ -962,8 +963,12 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             for x in mentions:
                 x["transport_state"] = transport.get((mid, x["participant_id"]))
         acks: dict[int, list[dict[str, Any]]] = {}
+        past: dict[tuple[int, str], list[dict[str, Any]]] = {}
+        for r in c.execute(f"SELECT * FROM ack_history WHERE message_id IN ({marks}) ORDER BY id", ids):
+            past.setdefault((r["message_id"], r["participant_id"]), []).append({"status": r["status"], "at": r["at"]})
         for r in c.execute(f"SELECT * FROM message_acks WHERE message_id IN ({marks}) ORDER BY at", ids):
-            acks.setdefault(r["message_id"], []).append({"participant_id": r["participant_id"], "note": r["note"], "at": r["at"]})
+            acks.setdefault(r["message_id"], []).append({"participant_id": r["participant_id"], "status": r["status"], "note": r["note"], "at": r["at"],
+                                                         "history": past.get((r["message_id"], r["participant_id"]), [])})
         for m in msgs:
             m["mentions"] = by_msg.get(m["id"], [])
             m["acks"] = acks.get(m["id"], [])
@@ -1350,10 +1355,10 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
 
         shown = [m["id"] for m in [*previous, *new]]
         acks: dict[int, list[str]] = {}
-        for r in c.execute(f"SELECT a.*, a.at AS acked_at, p.* FROM message_acks a JOIN participants p ON p.id = a.participant_id"
+        for r in c.execute(f"SELECT a.*, a.at AS acked_at, a.status AS ack_status, p.* FROM message_acks a JOIN participants p ON p.id = a.participant_id"
                            f" WHERE a.message_id IN ({','.join('?' * len(shown))}) ORDER BY a.at", shown):
             acks.setdefault(r["message_id"], []).append("\n" + agentview.ack_line(
-                "you" if r["participant_id"] == me else self._who(r), r["acked_at"], r["note"]))
+                "you" if r["participant_id"] == me else self._who(r), r["acked_at"], r["note"], r["ack_status"]))
 
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])

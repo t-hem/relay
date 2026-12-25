@@ -45,7 +45,7 @@ def test_the_whole_loop(store):
                 seen.append(wake.message_ids)
                 if len(seen) == 1:
                     assert "New direct message" in wake.text
-                    facts = {"message_id": first, "sender_id": a, "sender_username": None, "channel": None, "reply_to": None}
+                    facts = {"message_id": first, "sender_id": a, "sender_username": None, "channel": None, "reply_to": None, "acknowledgements": []}
                     assert wake.messages == [facts]
                     late = [store.send_dm(Caller(a), pid, x)["message"]["id"] for x in ("two", "three")]
                     assert "waiting" in await relay.notice()

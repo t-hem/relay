@@ -127,8 +127,13 @@ class ExternalMixin:
 
     def message_facts(self, message_ids: list[int]) -> list[dict[str, Any]]:
         """Who sent each message and where, for a program to decide on. The caller has checked that it may be seen."""
+        acks: dict[int, list[dict[str, Any]]] = {}
+        for a in self._all("SELECT a.*, p.username FROM message_acks a JOIN participants p ON p.id = a.participant_id"
+                           f" WHERE a.message_id IN ({','.join('?' * len(message_ids))}) ORDER BY a.at", message_ids):
+            acks.setdefault(a["message_id"], []).append({"participant_id": a["participant_id"], "username": a["username"],
+                                                         "status": a["status"], "at": a["at"]})
         return [{"message_id": r["id"], "sender_id": r["sender_id"], "sender_username": r["username"],
-                 "channel": None if r["kind"] == "dm" else f"#{r['name']}", "reply_to": r["reply_to"]} for r in self._all(
+                 "channel": None if r["kind"] == "dm" else f"#{r['name']}", "reply_to": r["reply_to"], "acknowledgements": acks.get(r["id"], [])} for r in self._all(
             "SELECT m.id, m.sender_id, m.reply_to, p.username, conv.kind, conv.name FROM messages m JOIN participants p ON p.id = m.sender_id"
             f" JOIN conversations conv ON conv.id = m.conversation_id WHERE m.id IN ({','.join('?' * len(message_ids))}) ORDER BY m.id", message_ids)]
 
