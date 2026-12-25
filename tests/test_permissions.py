@@ -93,3 +93,27 @@ def test_routes(store):
                                                        "permission": "mention.here", "effect": "allow"}).status_code == 200
     assert client.get(f"/ui/participants/{a}/permissions?channel=1").json()["permissions"]["mention.here"]["allowed"]
     assert client.get("/ui/audit").json()[0]["action"] == "channel.override"
+
+
+def test_a_channel_denied_to_everyone_can_be_opened_to_a_role_and_to_one_agent(store):
+    lead, monitor, other = agent(store, 1), agent(store, 2), agent(store, 3)
+    store.set_participant_roles(lead, ["lead"], actor=HUMAN_ID)
+    ch = store.create_channel("reports", created_by=HUMAN_ID)["id"]
+    for permission in ("channel.view", "channel.post", "mention.user"):
+        store.set_channel_override(ch, "role", "everyone", permission, "deny", actor=HUMAN_ID)
+        store.set_channel_override(ch, "role", "lead", permission, "allow", actor=HUMAN_ID)
+        store.set_channel_override(ch, "participant", monitor, permission, "allow", actor=HUMAN_ID)
+
+    def can(pid, permission="channel.view"):
+        return store.effective_permissions(pid, ch)["permissions"][permission]["allowed"]
+
+    assert can(lead) and can(monitor) and not can(other)
+    store.post_to_channel(Caller(monitor), "reports", "daily report")
+    with pytest.raises(Forbidden):
+        store.post_to_channel(Caller(other), "reports", "hello")
+    # The most specific override decides, in both directions.
+    store.set_channel_override(ch, "participant", lead, "channel.view", "deny", actor=HUMAN_ID)
+    assert not can(lead)
+    store.set_channel_override(ch, "participant", lead, "channel.view", "inherit", actor=HUMAN_ID)
+    store.set_channel_override(ch, "role", "lead", "channel.view", "deny", actor=HUMAN_ID)
+    assert not can(lead)

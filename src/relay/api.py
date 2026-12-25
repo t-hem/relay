@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from . import agentview, catalog, config, external_api, procs, switchboard
 from .db import Database
 from .identity import IdentityError
-from .reqlog import LoggingTransport, LogMiddleware, RequestLog
+from .reqlog import LoggingTransport, LogMiddleware, RequestLog, quiet_polls
 from .store import HUMAN_ID, Caller, RelayError, Store, Unauthorized
 from .wakes import SETTLED
 
@@ -766,6 +766,7 @@ def create_app(
 def main() -> None:
     import uvicorn
 
+    quiet_polls()
     # Live-update streams never close on their own: without a short graceful timeout
     # a restart waits on open browser tabs until systemd kills it, and agents' presence
     # lapses meanwhile.

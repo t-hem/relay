@@ -329,7 +329,7 @@
             </div>
             <div class="setting" id="set-overrides">
               <h3>Permission overrides</h3>
-              <p>Change what a role or one participant may do in this channel only. Inherit uses their roles; a Deny wins over any Allow, and a participant's own override wins over its roles'.</p>
+              <p>Change what a role or one participant may do in this channel only. Inherit uses their roles. A role's override wins over the one for everyone, and a participant's own wins over its roles'. If two of an agent's roles disagree, Deny wins.</p>
               <div class="numbers"><label class="wide">For <select id="ovSubject"></select></label></div>
               <div id="ovRows"></div><div class="err"></div>
             </div>

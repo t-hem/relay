@@ -16,6 +16,7 @@ token, secret, password or key has its value replaced.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from typing import Any, Callable
@@ -31,6 +32,31 @@ SECRET_KEY = re.compile(r"token|secret|password|passwd|authorization|api[_-]?key
 SKIP = re.compile(r"^/(ui/(state|events|conversations/\d+/messages|log)|$|favicon|mcp$)")  # an MCP call shows as the /v1 request it makes
 POLL_PATHS = {"/v1/heartbeat", "/v1/sessions/turn", "/v1/sessions/heartbeat", "/v1/sessions/wait", "/v1/sessions/inbox",
               "/v1/switchboard/sessions", "/sessions"}
+
+
+class QuietPolls(logging.Filter):
+    """Keeps routine polls that succeeded out of the service's own log (the journal), where they
+    were nearly every line. Failed ones stay, and the web UI's request log still has them all."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if not isinstance(args, tuple) or len(args) != 5:
+            return True
+        if record.name == "uvicorn.access":    # client, method, path, HTTP version, status
+            path, status = str(args[2]), args[4]
+        elif record.name == "httpx":           # method, URL, HTTP version, status, reason
+            path, status = httpx.URL(str(args[1])).path, args[3]
+        else:
+            return True
+        path = path.partition("?")[0]
+        return not (isinstance(status, int) and status < 400 and (path in POLL_PATHS or path == "/ui/state"))
+
+
+def quiet_polls() -> None:
+    for name in ("uvicorn.access", "httpx"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, QuietPolls) for f in logger.filters):
+            logger.addFilter(QuietPolls())
 
 
 def redact(value: Any) -> Any:

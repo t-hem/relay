@@ -5,8 +5,10 @@ Evaluation, for one participant, one permission and optionally one channel:
 2. Hard restrictions: an archived participant is allowed nothing.
 3. The union of the grants of the participant's roles. Every agent has `everyone`; apps (kind
    'app') have only the roles they are given.
-4. In a channel, its overrides for channel-scoped permissions: role overrides, then overrides for
-   the participant itself, where a deny anywhere wins over an allow.
+4. In a channel, its overrides for channel-scoped permissions, from the most general to the most
+   specific: those for `everyone` (or `app`), then the participant's other roles, then the
+   participant itself. The most specific one that says allow or deny decides, so a channel denied
+   to everyone can still be opened to a role or to one agent. Between two roles, a deny wins.
 5. Anything not allowed is denied.
 
 A role grants authority; a mention group (mentions.py) never does. Team operations add an
@@ -106,15 +108,15 @@ class PermissionsMixin:
             overrides = c.execute(
                 "SELECT subject_kind, subject_id, effect FROM channel_overrides WHERE conversation_id = ? AND permission = ?",
                 (cid, permission)).fetchall()
-            role_effects = [o for o in overrides if o["subject_kind"] == "role" and o["subject_id"] in roles]
+            by_role = [o for o in overrides if o["subject_kind"] == "role" and o["subject_id"] in roles]
+            general = [o for o in by_role if o["subject_id"] in (EVERYONE, APP)]
+            specific = [o for o in by_role if o["subject_id"] not in (EVERYONE, APP)]
             mine = [o for o in overrides if o["subject_kind"] == "participant" and o["subject_id"] == pid]
-            for layer in (role_effects, mine):
-                if any(o["effect"] == "deny" for o in layer):
-                    o = next(o for o in layer if o["effect"] == "deny")
-                    return {"allowed": False, "source": f"channel override: deny for {o['subject_kind']} {o['subject_id']}"}
-                if any(o["effect"] == "allow" for o in layer):
-                    o = next(o for o in layer if o["effect"] == "allow")
-                    allowed, source = True, f"channel override: allow for {o['subject_kind']} {o['subject_id']}"
+            for layer in (general, specific, mine):
+                o = next((o for o in layer if o["effect"] == "deny"), None) or next(iter(layer), None)
+                if o is not None:
+                    allowed = o["effect"] == "allow"
+                    source = f"channel override: {o['effect']} for {o['subject_kind']} {o['subject_id']}"
         return {"allowed": allowed, "source": source}
 
     def _require(self, c: Any, pid: str, permission: str, cid: int | None = None, what: str = "") -> None:
