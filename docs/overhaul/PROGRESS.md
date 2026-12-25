@@ -1,4 +1,4 @@
-\1doing (Claude Code and Pi done; Codex/Vibe blocked, see log) |# Teams, channels, permissions and Harness Bridge: progress
+# Teams, channels, permissions and Harness Bridge: progress
 
 The plan is [PLAN.md](PLAN.md) (design handoff, 23 December 2026). Its Switchboard counterpart is
 worked on by switchboard-dev (Switchboard Claude) in the Switchboard repo; the shared Harness Bridge
@@ -62,6 +62,13 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
+- 2026-12-23: Docs and comments swept for stale text after this week's changes (log-monitor, with Wren).
+  README: the Immediate box, #general-specific settings, the nine-tool list, Pi's triggerTurn, "downgrades
+  to normal", the passive/active names and the "milestone 1" status were all retired wording; the MCP
+  tools, Pieces (relay-bridge, relay-switchboard-sync), Settings/Channels tabs and the two text layouts
+  (JSON default, Markdown on Thomas's server) now match the code. Comments: wake transport wording in
+  api.py/store.py/db.py/reqlog.py, the retired `--delivery` help, what TOOLS_REVISION tracks; the title
+  line mangled by b1578bd's sed is restored and the restore-loop note marked resolved.
 - 2026-12-23: A wake handed to a session but not picked up yet shows as "wake sent, waiting for
   confirmation" for its first minute, and only then as "wake unconfirmed" (`wakes.transport_at`,
   `WAKE_CONFIRM_WAIT`). Vibe's wake checked live through the Bridge, so all four harnesses are;
@@ -364,5 +371,6 @@ Newest first.
 
 ## Notes for whoever picks this up
 
-- Relay's restore loop stays live until Switchboard's persistence reconciler ships and the one-time
-  import is verified (step 8). Never run both restore loops.
+- Resolved 2026-12-23: Relay's restore loop is removed and Switchboard's persistence reconciler
+  ships with the one-time import verified (step 8), so the old "never run both restore loops"
+  warning no longer applies.

@@ -36,7 +36,10 @@ TASK_ENV = ("SWITCHBOARD_MCP_TOKEN", "SWITCHBOARD_MCP_BINDING")
 
 # Revision of Relay's agent tools. The session-start hook and the Pi extension report it, so
 # Relay knows the harness loaded its tools from code that has them: a harness keeps the tool
-# list it loaded at startup. 2 added set_my_name and get_my_identity.
+# list it loaded at startup. This number only gates features: sessions with at least revision 2
+# have set_my_name and get_my_identity (identity.py). Vibe's plugins/vibe/mcp.json carries its
+# own RELAY_TOOLS_REVISION, raised whenever the tools change so Vibe lists them again; it is
+# deliberately not this number.
 TOOLS_REVISION = 2
 
 

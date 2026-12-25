@@ -1169,14 +1169,15 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
         return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows), **more}
 
     def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:
-        """One poll of a plugin's immediate-delivery listener.
+        """One poll of a session's wake transport — relay-bridge's long-poll today; a legacy
+        listener hook only for sessions still running pre-Bridge code.
 
-        Records that the listener is there, and hands out the immediate DMs and channel
+        Records that the transport is there, and hands out the DMs and channel
         posts waiting for this conversation as one Relay prompt, each once. Ones already
         read some other way are dropped. While the agent is taking a turn (its harness
         reports turns ending), everything waits, and goes out as one prompt once the turn
         ends. Channel posts come as a transcript with earlier context, and count as read.
-        `current` turns false once the session has ended, which tells the listener to stop.
+        `current` turns false once the session has ended, which tells the poller to stop.
         """
         now = _now()
         with self.tx() as c:

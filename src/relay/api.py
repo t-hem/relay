@@ -1,4 +1,4 @@
-"""The Relay HTTP API. Shims, hooks, apps and (later) the web UI all use it."""
+"""The Relay HTTP API. Shims, hooks, apps and the web UI all use it."""
 
 
 import asyncio
@@ -429,7 +429,7 @@ def create_app(
 
     @app.post("/v1/sessions/wait")
     async def session_wait(body: SessionWait) -> dict[str, Any]:
-        """Long poll for a plugin's immediate-delivery listener: returns as soon as there
+        """Long poll for a session's wake transport: returns as soon as there
         is something to wake the agent with, the session ends, or `timeout` passes."""
         deadline = asyncio.get_running_loop().time() + max(0.0, min(body.timeout, 55.0))
         while True:

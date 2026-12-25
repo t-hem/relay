@@ -5,7 +5,8 @@ Three kinds of entry, in one table (`request_log`):
 - in: each request to Relay's API (`/v1/...`, and Thomas's changes through `/ui/...`), with
   its caller, status, time taken and both bodies;
 - out: each request Relay itself makes, i.e. to this machine's Switchboard;
-- wake: each immediate message handed to an agent's listener, with the prompt it gets.
+- wake: each wake handed to a session's transport (relay-bridge, or an external agent's
+  WebSocket), with the prompt it gets.
 
 Routine traffic (heartbeats, long-polls that end with nothing, Switchboard inventories that
 change nothing) is marked `polling`, hidden by default, and kept for an hour; the rest for a

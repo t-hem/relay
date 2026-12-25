@@ -390,7 +390,7 @@ class Database:
             # Process chain of the latest session-start hook, nearest first (JSON), to find
             # the Switchboard session running it.
             "hook_ancestors": "TEXT",
-            # When the plugin's immediate-delivery listener last asked for wakes.
+            # When the session's wake transport (relay-bridge's long-poll) last asked for wakes.
             "wake_listener_at": "REAL",
             # Why its harness can't take wakes although it is linked (relay-bridge), or empty.
             "wake_problem": "TEXT NOT NULL DEFAULT ''",
