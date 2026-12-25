@@ -239,7 +239,7 @@ def test_mcp_tool_results_are_what_the_server_wrote(monkeypatch):
         assert r.structured_content is None and text.startswith("## Relay context\n\nYou are @Ash (")
         assert text.count("## Online agents") == 1 and "(you)" in text
         r = await server.call_tool("get_unread_messages", {})
-        assert "There are none." in r.content[0].text
+        assert "No direct messages" in r.content[0].text and "{" not in r.content[0].text
         r = await server.call_tool("set_my_name", {"name": "Ember"})
         said = r.content[0].text
         assert r.is_error and "You are @Ash" in said

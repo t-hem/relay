@@ -238,7 +238,9 @@ class View:
 
     def _get_unread_messages(self, items: list[dict[str, Any]]) -> str:
         if not items:
-            return "## Unread messages\n\nThere are none. Relay tells you when a new message arrives, so there is no need to check again."
+            return self.t("## Unread messages\n\nNo direct messages, and no channel posts addressed to you. The new posts counted beside a channel's"
+                          " name are the ones addressed to others. Read them with {tool:get_conversation_history} only if your work"
+                          " needs them. Relay tells you when a message for you arrives, so there is no need to check again.")
         dms: dict[str, list[dict[str, Any]]] = {}
         out, guides = ["## Unread messages"], []
         for m in items:
@@ -366,7 +368,7 @@ class View:
         for ch in data["channels"]:
             can = ", ".join(words[k] for k in ch["you_can"]) or "only read"
             text = f"### #{ch['name']}\n\n" + fields(
-                ("Topic", ch["topic"]), ("Unread", ch["unread"] or ""), ("You can", can), ("Archived", "yes" if ch["archived"] else ""))
+                ("Topic", ch["topic"]), ("New posts", ch["unread"] or ""), ("You can", can), ("Archived", "yes" if ch["archived"] else ""))
             for p in ch["pins"]:
                 text += f"\n\n[{p['message_id']} · pinned]\n{quote(p['preview'])}"
                 if p["preview"].endswith("…"):

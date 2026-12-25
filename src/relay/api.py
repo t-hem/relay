@@ -244,7 +244,8 @@ def create_app(
     interval = sweep_interval if sweep_interval is not None else config.PRESENCE_TIMEOUT / 3
     reqlog = RequestLog(store)
 
-    ui_clients: set[asyncio.Queue[str]] = set()
+    ui_clients: set[asyncio.Queue[str | None]] = set()
+    closing = False
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -299,6 +300,15 @@ def create_app(
 
     app = FastAPI(title="Relay", lifespan=lifespan)
     app.state.store = store
+
+    def begin_shutdown() -> None:
+        """Let the requests that wait for news (agents' long polls, open web pages) end by themselves."""
+        nonlocal closing
+        closing = True
+        for q in list(ui_clients):
+            q.put_nowait(None)
+
+    app.state.begin_shutdown = begin_shutdown
     mcp = external_api.install(app, store, reqlog)
 
     def token_owner(token: str | None) -> str | None:
@@ -437,6 +447,8 @@ def create_app(
                     )
                 return result
             await asyncio.sleep(1.0)
+            if closing:  # nothing to wake with; the listener asks again once Relay is back
+                return result
 
     @app.post("/v1/switchboard/sessions")
     def switchboard_sessions(body: SwitchboardSessions) -> dict[str, Any]:
@@ -743,18 +755,21 @@ def create_app(
 
     @app.get("/ui/events")
     async def ui_events(request: Request) -> StreamingResponse:
-        q: asyncio.Queue[str] = asyncio.Queue()
+        q: asyncio.Queue[str | None] = asyncio.Queue()
         ui_clients.add(q)
         await asyncio.to_thread(store.touch_human)
 
         async def stream():
             try:
                 yield "event: hello\ndata: {}\n\n"
-                while not await request.is_disconnected():
+                while not closing and not await request.is_disconnected():
                     try:
-                        yield await asyncio.wait_for(q.get(), timeout=15)
+                        event = await asyncio.wait_for(q.get(), timeout=15)
                     except TimeoutError:
-                        yield ": keepalive\n\n"
+                        event = ": keepalive\n\n"
+                    if event is None:
+                        return
+                    yield event
             finally:
                 ui_clients.discard(q)
 
@@ -764,10 +779,23 @@ def create_app(
 
 
 def main() -> None:
+    import sys
+
     import uvicorn
 
+    class Server(uvicorn.Server):
+        async def shutdown(self, sockets: Any = None) -> None:
+            app.state.begin_shutdown()  # the app's own shutdown event only comes once every request has ended
+            await super().shutdown(sockets)
+
     quiet_polls()
-    # Live-update streams never close on their own: without a short graceful timeout
-    # a restart waits on open browser tabs until systemd kills it, and agents' presence
-    # lapses meanwhile.
-    uvicorn.run(create_app(), host=config.bind_host(), port=config.port(), timeout_graceful_shutdown=2)
+    app = create_app()
+    # The timeout is for a request that still doesn't end: without it a restart would wait until
+    # systemd kills it, and agents' presence lapses meanwhile.
+    server = Server(uvicorn.Config(app, host=config.bind_host(), port=config.port(), timeout_graceful_shutdown=3))
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    if not server.started:
+        sys.exit(3)  # as uvicorn.run does, so that systemd sees the failure

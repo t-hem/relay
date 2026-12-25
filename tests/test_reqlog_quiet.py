@@ -34,7 +34,12 @@ def test_the_server_starts_with_the_filter_in_place(monkeypatch, tmp_path):
 
     monkeypatch.setenv("RELAY_DB", str(tmp_path / "relay.db"))
     started = []
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: started.append(app))
+
+    def run(self):
+        self.started = True
+        started.append(self.config.app)
+
+    monkeypatch.setattr(uvicorn.Server, "run", run)
     api.main()
     assert started
     assert any(isinstance(f, QuietPolls) for f in logging.getLogger("uvicorn.access").filters)
