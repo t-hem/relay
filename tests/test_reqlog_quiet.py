@@ -18,7 +18,10 @@ def out(method, url, status):
 def test_only_routine_polls_that_succeeded_are_left_out():
     assert not access("POST", "/v1/sessions/heartbeat", 200)
     assert not access("GET", "/ui/state?since=4", 200)
+    assert not access("GET", "/ui/teams", 200)
     assert not out("GET", "http://127.0.0.1:7777/sessions", 200)
+    assert access("GET", "/ui/teams", 500)
+    assert access("PUT", "/ui/teams/members/agt_1", 200)
     assert access("POST", "/v1/sessions/heartbeat", 500)
     assert access("POST", "/v1/sessions/inbox", 401)
     assert access("POST", "/mcp", 200)

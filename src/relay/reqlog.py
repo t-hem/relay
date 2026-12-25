@@ -37,20 +37,22 @@ POLL_PATHS = {"/v1/heartbeat", "/v1/sessions/turn", "/v1/sessions/heartbeat", "/
 
 class QuietPolls(logging.Filter):
     """Keeps routine polls that succeeded out of the service's own log (the journal), where they
-    were nearly every line. Failed ones stay, and the web UI's request log still has them all."""
+    were nearly every line, and the web page's own reads, which it repeats at every live update.
+    Failed ones stay, and the web UI's request log still has all the polls."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if not isinstance(args, tuple) or len(args) != 5:
             return True
         if record.name == "uvicorn.access":    # client, method, path, HTTP version, status
-            path, status = str(args[2]), args[4]
+            method, path, status = str(args[1]), str(args[2]), args[4]
         elif record.name == "httpx":           # method, URL, HTTP version, status, reason
-            path, status = httpx.URL(str(args[1])).path, args[3]
+            method, path, status = str(args[0]), httpx.URL(str(args[1])).path, args[3]
         else:
             return True
         path = path.partition("?")[0]
-        return not (isinstance(status, int) and status < 400 and (path in POLL_PATHS or path == "/ui/state"))
+        page_read = method == "GET" and path.startswith("/ui/")
+        return not (isinstance(status, int) and status < 400 and (path in POLL_PATHS or page_read))
 
 
 def quiet_polls() -> None:

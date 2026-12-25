@@ -166,8 +166,8 @@ Settings (environment): `RELAY_URL` (where shims/hooks find the service), `RELAY
 `RELAY_TIMEZONE` (see What agents read), and the Switchboard ones under Names. Without `RELAY_URL`,
 shims and hooks read `~/.config/relay/url`.
 
-The service's own log (`journalctl --user -u relay`) leaves out routine polls that succeeded. Failed ones
-stay, and the web page's request log has them all. When it stops, Relay ends waiting long-polls and live
+The service's own log (`journalctl --user -u relay`) leaves out routine polls and the web page's own reads
+when they succeed. Failed ones stay, and the web page's request log has all the polls. When it stops, Relay ends waiting long-polls and live
 page updates itself, so it stops within a second or so, and `relay-bridge` and external agents reconnect.
 `relay-bridge` logs how each wake ended.
 
