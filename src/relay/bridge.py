@@ -55,6 +55,7 @@ class SessionLink:
         # News of a delivery that came before Relay had its receipt: (state, detail, turn started).
         self._early: dict[str, tuple[str, str, bool]] = {}
         self._unconfirmed: dict[str, tuple[str, float]] = {}  # delivery -> its conversation and when to log it
+        self._busy = False  # in a turn, as far as the harness has said
 
     # -- Relay's server -------------------------------------------------------------------------
 
@@ -65,6 +66,7 @@ class SessionLink:
 
     async def _start(self, conversation: str, source: str, snap: dict[str, Any], parent: str | None = None) -> None:
         self.conversation = conversation
+        self._busy = snap.get("turn") == "busy"
         log.info("session %s: conversation %s (%s)", self.record.get("session", {}).get("id"), conversation, source)
         caps = self.binding.capabilities if self.binding else frozenset()
         await self._post("/v1/sessions/start", {
@@ -89,6 +91,7 @@ class SessionLink:
                                               "reason": reason, "had_activity": had_activity})
 
     async def _turn(self, state: str) -> None:
+        self._busy = state == "start"
         if self.conversation is not None:
             await self._post("/v1/sessions/turn", {"harness": self.harness, "session_id": self.conversation, "state": state})
 
@@ -228,7 +231,9 @@ class SessionLink:
     def _log_unconfirmed(self) -> None:
         now = time.monotonic()
         for did, (conv, due) in list(self._unconfirmed.items()):
-            if now >= due:
+            if self._busy:  # the Bridge keeps it until the turn ends, however long that takes
+                self._unconfirmed[did] = (conv, now + CONFIRM_WAIT)
+            elif now >= due:
                 del self._unconfirmed[did]
                 log.warning("wake for %s: not confirmed after %d s, may not have been read [%s]", conv, CONFIRM_WAIT, did)
 

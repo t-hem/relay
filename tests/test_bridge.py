@@ -300,6 +300,26 @@ async def test_the_log_says_how_each_wake_ended(caplog, monkeypatch):
     ]
 
 
+async def test_a_wake_queued_behind_a_long_turn_is_not_called_unconfirmed(caplog, monkeypatch):
+    caplog.set_level("WARNING", logger="relay.bridge")
+    link = bridge.SessionLink({"session": SESSION, "adapterId": "claude-code", "socket": "", "harnessPid": 1}, None, "h")
+    now = [1000.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    await link._turn("start")
+    link._unconfirmed["d1"] = ("c", now[0] + bridge.CONFIRM_WAIT)
+    for _ in range(20):  # a turn of ten minutes
+        now[0] += 30
+        link._log_unconfirmed()
+    assert caplog.records == []
+    await link._turn("end")
+    now[0] += bridge.CONFIRM_WAIT - 1
+    link._log_unconfirmed()
+    assert caplog.records == []  # the wait starts when the turn ends
+    now[0] += 1
+    link._log_unconfirmed()
+    assert [r.getMessage() for r in caplog.records] == ["wake for c: not confirmed after 60 s, may not have been read [d1]"]
+
+
 async def test_a_binding_that_cannot_deliver_is_reported_as_unverified(store, tmp_path):
     binding = FakeBinding(str(tmp_path / "s1.sock"), caps=("injectContext",))
     await binding.start()
