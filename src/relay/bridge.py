@@ -50,7 +50,8 @@ class SessionLink:
         self._failure_n = 0
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
-        self._started: set[str] = set()  # deliveries a turn started from before `deliver` had answered
+        # News of a delivery that came before Relay had its receipt: (state, detail, turn started).
+        self._early: dict[str, tuple[str, str, bool]] = {}
 
     # -- Relay's server -------------------------------------------------------------------------
 
@@ -186,12 +187,9 @@ class SessionLink:
             await self._notice(turn=True)
         elif kind in ("turn.completed", "turn.failed"):
             await self._turn("end")
-        elif kind == "delivery.updated" and data.get("deliveryId") in self._deliveries:
-            conv = self._deliveries[data["deliveryId"]]
+        elif kind == "delivery.updated" and data.get("deliveryId"):
             reason = data.get("reason") or {}
-            await self._report(conv, [], data["deliveryId"], str(data.get("state")), str(reason.get("message", "")))
-            if data.get("state") == "failed":
-                self._deliveries.pop(data["deliveryId"], None)
+            await self._news(str(data["deliveryId"]), str(data.get("state")), str(reason.get("message", "")))
         elif kind == "model.changed":
             await self._model(data.get("model"))
         elif kind == "session.ended":
@@ -201,11 +199,19 @@ class SessionLink:
 
     async def _turn_from(self, did: str) -> None:
         """The harness says a delivery started this turn, so it certainly arrived."""
-        conv = self._deliveries.pop(did, None)
-        if conv is None:
-            self._started = {*list(self._started)[-20:], did}  # its receipt is still on the way
-        else:
-            await self._report(conv, [], did, "delivered", "", turn_started=True)
+        await self._news(did, "delivered", "", turn_started=True)
+
+    async def _news(self, did: str, state: str, detail: str, turn_started: bool = False) -> None:
+        conv = self._deliveries.get(did)
+        if conv is None:  # its receipt is still on the way (or it isn't Relay's)
+            if not self._early.get(did, ("", "", False))[2]:  # a started turn is the last word
+                self._early[did] = (state, detail, turn_started)
+            for old in list(self._early)[:-20]:
+                del self._early[old]
+            return
+        if turn_started or state == "failed":
+            del self._deliveries[did]
+        await self._report(conv, [], did, state, detail, turn_started=turn_started)
 
     async def _notices(self) -> None:
         """While the binding lives, the session is alive: keep it online in Relay, and keep its
@@ -248,16 +254,17 @@ class SessionLink:
                 # Anything else was refused: failed, and Relay puts the posts back to unread.
                 state = "uncertain" if e.code in UNCERTAIN_CODES else "failed"
                 did, detail = None, f"{e.code}: {e.message}"
-            started = str(did) in self._started
-            if started:
-                self._started.discard(str(did))
-                state = "delivered"
-            elif did and state != "failed":
-                self._deliveries[str(did)] = conv
-                for old in list(self._deliveries)[:-50]:  # delivered, but never tied to a turn
-                    del self._deliveries[old]
+            started = False
+            if did and state != "failed" and (early := self._early.pop(str(did), None)):
+                state, detail, started = early
             log.info("wake for %s: %s %s", conv, state, detail)
             await self._report(conv, wake_ids, did, state, detail, turn_started=started)
+            if did and state != "failed" and not started:
+                self._deliveries[str(did)] = conv  # only now does Relay know this delivery's ID
+                for old in list(self._deliveries)[:-50]:  # delivered, but never tied to a turn
+                    del self._deliveries[old]
+                if early := self._early.pop(str(did), None):
+                    await self._news(str(did), *early)
 
     async def _report(self, conv: str, wake_ids: list[int], delivery_id: Any, state: str, detail: str,
                       turn_started: bool = False) -> None:

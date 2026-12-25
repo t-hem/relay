@@ -222,6 +222,57 @@ async def test_a_dm_result_follows_the_wake_and_a_late_failure_reaches_the_sende
     binding.server.close()
 
 
+@pytest.mark.parametrize("news", ["failed", "started"])
+@pytest.mark.parametrize("when", ["before the receipt", "while Relay is told"])
+async def test_news_of_a_delivery_that_beats_its_receipt_is_not_lost(store, tmp_path, monkeypatch, news, when):
+    binding = FakeBinding(str(tmp_path / "s1.sock"))
+    await binding.start()
+    app = create_app(store, sweep_interval=0, switchboard_url=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as http:
+        record = {"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                  "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}
+        link = bridge.SessionLink(record, http, "testhost")
+
+        async def tell():
+            if news == "failed":
+                binding.event("delivery.updated", {"deliveryId": "d1", "state": "failed",
+                                                   "reason": {"code": "x", "message": "session ended"}})
+            else:
+                binding.event("turn.started", {"origin": "delivery", "deliveryId": "d1"})
+            await asyncio.sleep(0.3)  # the link has handled it by now
+
+        report = link._report
+
+        async def slow_report(conv, wake_ids, *args, **kw):
+            if wake_ids and when == "while Relay is told":
+                await tell()
+            await report(conv, wake_ids, *args, **kw)
+
+        monkeypatch.setattr(link, "_report", slow_report)
+        task = asyncio.ensure_future(link.run())
+        await until(lambda: link.binding is not None and link.conversation is not None)
+        if when == "before the receipt":
+            deliver = link.binding.deliver
+
+            async def slow_deliver(*args, **kw):
+                receipt = await deliver(*args, **kw)
+                await tell()
+                return receipt
+
+            monkeypatch.setattr(link.binding, "deliver", slow_deliver)
+        await until(lambda: store._one("SELECT * FROM harness_sessions WHERE session_id = 'conv-1'"))
+        pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
+        sender = store.session_start("claude-code", "testhost", "other", "startup", [9], cwd="/x")["participant_id"]
+        store.register_shim("claude-code", "testhost", [9])
+        store.send_dm(Caller(sender), pid, "x")
+        want = "failed" if news == "failed" else "delivered"
+        await until(lambda: store._one("SELECT transport_state s FROM wakes ORDER BY id DESC")["s"] == want)
+        assert link._early == {} and link._deliveries == {}
+        binding.event("session.ended", {"reason": "exit", "exitCode": 0, "signal": None, "hadActivity": True})
+        await asyncio.wait_for(task, 5)
+    binding.server.close()
+
+
 async def test_a_binding_that_cannot_deliver_is_reported_as_unverified(store, tmp_path):
     binding = FakeBinding(str(tmp_path / "s1.sock"), caps=("injectContext",))
     await binding.start()
