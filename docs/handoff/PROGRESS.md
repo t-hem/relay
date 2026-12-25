@@ -20,7 +20,7 @@ If a session is cut off, continue at the first step that isn't done.
 | Step | State |
 |---|---|
 | 1. Application contact | done, `tests/test_contacts.py` |
-| 2. Replies, jumping to a message and pins in the web page | |
+| 2. Replies, jumping to a message and pins in the web page | done, `tests/test_page_messages.py`, tried in Chrome at desktop and phone size |
 | 3. Acknowledgement statuses | |
 | 4. Teammate rosters of three, `auto`, launch configurations | |
 | 5. Files | |

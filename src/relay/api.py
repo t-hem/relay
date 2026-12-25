@@ -632,16 +632,24 @@ def create_app(
         return store.set_wake_limit(key, body.value)
 
     @app.get("/ui/conversations/{conversation_id}/messages")
-    def ui_messages(conversation_id: int, limit: int = 200) -> list[dict[str, Any]]:
-        return store.messages_in(conversation_id, limit)
+    def ui_messages(conversation_id: int, limit: int = 200, start: int | None = None) -> list[dict[str, Any]]:
+        return store.messages_in(conversation_id, limit, start)
+
+    @app.get("/ui/conversations/{conversation_id}/pins")
+    def ui_pins(conversation_id: int) -> list[dict[str, Any]]:
+        return store.pinned_in(conversation_id)
+
+    @app.put("/ui/messages/{message_id}/pin")
+    def ui_pin(message_id: int, body: PinBody) -> dict[str, Any]:
+        return store.pin_message(HUMAN_ID, message_id, body.pinned)
 
     @app.post("/ui/channels/{channel}/messages")
     def ui_post(channel: str, body: ChannelPost) -> dict[str, Any]:
-        return store.post_to_channel(OPERATOR, channel, body.body)
+        return store.post_to_channel(OPERATOR, channel, body.body, body.reply_to)
 
     @app.post("/ui/dms")
     def ui_dm(body: DirectMessage) -> dict[str, Any]:
-        return store.send_dm(OPERATOR, body.recipient_id, body.body)
+        return store.send_dm(OPERATOR, body.recipient_id, body.body, body.reply_to)
 
     @app.put("/ui/participants/{participant_id}/username")
     def ui_username(participant_id: str, body: Username) -> dict[str, Any]:

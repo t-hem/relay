@@ -102,6 +102,8 @@
   .contactrow select { width: 260px; max-width: 100%; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   .contactrow .when { font-size: 13px; color: var(--muted); } .contactrow .bad { color: var(--warn); }
   #contactNew { padding: 6px 0; margin-left: 0; } .numbers #contactApp { width: 190px; }
+  .numbers button { border: 0; border-radius: 4px; padding: 6px 14px; background: #4e5058; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  .numbers button:hover { background: #5d5f68; }
   .extrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
   #extNew { padding: 6px 0; margin-left: 0; }
   .extrow .when, .extrow .sure { font-size: 13px; color: var(--muted); }
@@ -208,6 +210,51 @@
   .msg .acks ul { margin: 2px 0 2px 20px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
   .msg .acks ul .who { font-size: 13px; }
   .msg .acks ul .when { margin-left: 6px; }
+  /* what a message answers: a line from the sender's name up to the original, as in Discord */
+  .msg { position: relative; }
+  .msg.reply { padding-top: 6px; }
+  .replyto { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .replyto::before { content: ""; flex: none; align-self: flex-end; width: 22px; height: 10px; margin: 0 0 -2px 4px; border: solid #5c5f67; border-width: 2px 0 0 2px; border-top-left-radius: 7px; }
+  .replyto .who { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #c4c9ce; }
+  .replyto .who.human { color: #f0b232; }
+  .replyto .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .replyto:hover .text, .replyto:focus-visible .text { color: var(--text); }
+  .replyto:hover::before { border-color: var(--muted); }
+  .replyto.gone { cursor: default; font-style: italic; }
+  .msg .replies, .msg .pinned { font-size: 12px; color: var(--muted); }
+  .msg .replies button { border: 0; background: none; padding: 0; margin-right: 8px; color: #8ea1ff; font: inherit; cursor: pointer; }
+  .msg .replies button:hover { text-decoration: underline; }
+  .msg .pinned svg { width: 12px; height: 12px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; }
+  /* the message someone jumped to; a redraw carries on where the fade was */
+  .msg.found { margin: 0 -20px; padding-left: 20px; padding-right: 20px; box-shadow: inset 3px 0 0 var(--accent); animation: found 15s linear both; }
+  @keyframes found { 0%, 88% { background: rgba(88,101,242,.22); box-shadow: inset 3px 0 0 var(--accent); } 100% { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+  .msg .acts { position: absolute; right: 0; top: -12px; display: none; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; z-index: 1; }
+  .msg:hover .acts, .msg:focus-within .acts { display: flex; }
+  .acts button { display: grid; place-items: center; width: 32px; height: 28px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+  .acts button:hover, .acts button:focus-visible { background: var(--active); color: var(--text); }
+  .acts button.on { color: var(--warn); }
+  .acts svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  @media (hover: none) { /* no hovering: tapping a message shows its buttons */
+    .msg .acts, .msg:hover .acts, .msg:focus-within .acts { display: none; }
+    .msg.tapped { background: var(--hover); } .msg.tapped .acts { display: flex; top: -30px; }
+    .acts button { width: 44px; height: 36px; }
+  }
+  .replying { display: flex; align-items: center; gap: 8px; background: var(--panel); border-radius: 8px 8px 0 0; padding: 6px 8px 6px 14px; font-size: 13px; color: var(--muted); }
+  .replying[hidden] { display: none; }
+  .replying .go { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .replying .go b { color: var(--text); }
+  .replying .iconbtn { margin: 0; }
+  .replying:not([hidden]) + textarea { border-radius: 0 0 8px 8px; }
+  .pinsbtn { flex: none; border: 0; border-radius: 4px; padding: 2px 10px; background: var(--hover); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .pinsbtn[hidden] { display: none; } .pinsbtn:hover { background: var(--active); color: var(--text); }
+  main { position: relative; }
+  .pinspanel { position: absolute; right: 16px; top: 48px; z-index: 5; width: min(440px, calc(100% - 32px)); max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); padding: 8px; }
+  .pinspanel[hidden] { display: none; }
+  .pin { padding: 8px; border-radius: 6px; } .pin + .pin { border-top: 1px solid var(--border); }
+  .pin .body { max-height: 8.4em; overflow: hidden; white-space: pre-wrap; word-wrap: break-word; font-size: 14px; }
+  .pin .who { font-weight: 600; color: #fff; } .pin .when { color: var(--faint); font-size: 12px; margin-left: 6px; }
+  .pin .btns { display: flex; gap: 6px; margin-top: 6px; }
+  .pin .btns button { border: 0; border-radius: 4px; padding: 3px 10px; background: #4e5058; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
   .actnote { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
   .acttable td { vertical-align: top; font-size: 13px; white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; }
   table.acttable { table-layout: auto; }
@@ -231,7 +278,12 @@
   form .note { color: var(--faint); font-size: 12px; padding: 6px 2px 0; min-height: 18px; }
   form .note.error { color: #f23f43; }
   .readonly { padding: 0 20px 20px; color: var(--faint); font-size: 13px; }
-  @media (max-width: 700px) { body { grid-template-columns: 1fr; } nav { display: none; } body.show-nav nav { display: flex; } }
+  .navbtn { display: none; }
+  @media (max-width: 700px) {
+    body { grid-template-columns: 1fr; } nav { display: none; } body.show-nav nav { display: flex; position: fixed; inset: 0; z-index: 6; }
+    .navbtn { display: grid; flex: none; margin: 0; align-self: center; } main > header { padding: 10px 12px; } #messages { padding: 12px; }
+    .msg.found { margin: 0 -12px; padding-left: 12px; padding-right: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -249,9 +301,11 @@
   </div>
 </nav>
 <main>
-  <header id="mainHeader"><div class="left"><span class="title" id="title"></span><span class="info" id="info"></span></div><div class="runs" id="runs" hidden></div><div class="edit"><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button></div></header>
+  <header id="mainHeader"><button class="iconbtn navbtn" id="openNav" type="button" title="Channels and agents" aria-label="Channels and agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="left"><span class="title" id="title"></span><span class="info" id="info"></span></div><div class="runs" id="runs" hidden></div><div class="edit"><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button></div><button class="pinsbtn" id="pinsBtn" type="button" aria-expanded="false" hidden></button></header>
+  <div class="pinspanel" id="pinsPanel" hidden></div>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
+    <div class="replying" id="replying" hidden><button class="go" id="replyingTo" type="button" title="Go to that message"></button><button class="iconbtn" id="replyCancel" type="button" title="Don't reply to it (Esc)" aria-label="Don't reply to it"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg></button></div>
     <textarea id="input" rows="1" placeholder="Message"></textarea>
     <div class="row"><div class="note" id="note"></div></div>
   </form>
@@ -617,13 +671,84 @@ function reachedHtml(m) {
   return `<div class="reached">→ ${parts.join(" · ")}</div>`;
 }
 
+const ICONS = {
+  reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5"/></svg>',
+  id: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h17M3 15h17"/></svg>',
+};
+const isHuman = (id) => people.get(id)?.kind === "human";
+function replyToHtml(m) {
+  if (!m.parent) return "";
+  if (m.parent.missing) return `<div class="replyto gone"><span class="text">Message ${m.parent.id}, which was deleted</span></div>`;
+  return `<button type="button" class="replyto" data-jump="${m.parent.id}" title="Go to message ${m.parent.id}"><span class="who ${isHuman(m.parent.sender_id) ? "human" : ""}">${esc(nameOf(m.parent.sender_id))}</span><span class="text">${esc(m.parent.excerpt)}</span></button>`;
+}
+const repliesHtml = (m) => m.replies?.length ? `<div class="replies">${m.replies.map((r) => `<button type="button" data-jump="${r.id}" title="Go to message ${r.id}">↳ reply from ${esc(nameOf(r.sender_id))}</button>`).join("")}</div>` : "";
+function actsHtml(m) {
+  const conv = currentConversation(), can = !$("composer").hidden;
+  return `<div class="acts">${can ? `<button type="button" data-reply="${m.id}" title="Reply" aria-label="Reply">${ICONS.reply}</button>` : ""}${
+    conv?.kind === "channel" ? `<button type="button" data-pin="${m.id}" class="${m.pinned ? "on" : ""}" title="${m.pinned ? "Unpin" : "Pin"}" aria-label="${m.pinned ? "Unpin" : "Pin"}">${ICONS.pin}</button>` : ""
+    }<button type="button" data-copy="${m.id}" title="Copy message ID ${m.id}" aria-label="Copy message ID ${m.id}">${ICONS.id}</button></div>`;
+}
+
 function msgHtml(m, prev) {
-  const cont = prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
+  const cont = !m.parent && prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
   const asked = m.downgrade_reason ? `<div class="delivery">not woken: ${esc(m.downgrade_reason)}</div>` : "";
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
-  return `<div class="msg ${cont ? "cont" : ""}">${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
-    <div class="body">${bodyHtml(m.body)}</div>${asked}${reachedHtml(m)}${acksHtml(m)}</div>`;
+  const since = found?.id === m.id ? (Date.now() - found.at) / 1000 : 99;
+  return `<div class="msg ${cont ? "cont" : ""} ${m.parent ? "reply" : ""} ${since < 15 ? "found" : ""} ${tapped === m.id ? "tapped" : ""}" data-id="${m.id}"${since < 15 ? ` style="animation-delay:-${since.toFixed(2)}s"` : ""}>${actsHtml(m)}${replyToHtml(m)}${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
+    <div class="body">${bodyHtml(m.body)}</div>${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
+}
+
+let tapped = null;     // on a touch screen: the message whose buttons are shown
+let found = null;      // {id, at}: the message someone jumped to, highlighted for 15 seconds
+let pageStart = null;  // {conv, id}: the page goes back to this message, not only to the newest 200
+let goTo = null;       // a message to centre once it is drawn
+let replying = null;   // {conv, id, sender_id, excerpt}: the message being answered
+
+// Load back to a message if need be, put it in the middle and highlight it.
+async function jumpTo(id) {
+  const conv = currentConversation(); if (!conv) return;
+  if (!lastMsgs.some((m) => m.id === id)) { pageStart = { conv: conv.id, id }; msgsStale = true; }
+  found = { id, at: Date.now() }; goTo = id;
+  await renderMain();
+  if (!document.querySelector(`.msg[data-id="${id}"]`)) { $("note").className = "note error"; $("note").textContent = `Message ${id} can't be shown here.`; }
+}
+function renderReplying() {
+  const mine = replying && replying.conv === currentConversation()?.id;
+  $("replying").hidden = !mine;
+  if (mine) $("replyingTo").innerHTML = `Replying to <b>${esc(nameOf(replying.sender_id))}</b> ${esc(replying.excerpt)}`;
+}
+function replyTo(id) {
+  const m = [...lastMsgs, ...pins].find((x) => x.id === id); if (!m) return;
+  replying = { conv: m.conversation_id, id, sender_id: m.sender_id, excerpt: m.body.replace(/\s+/g, " ").slice(0, 200) };
+  renderReplying(); input.focus();
+}
+const stopReplying = () => { replying = null; renderReplying(); };
+
+let pins = [];
+async function setPin(id, pinned) {
+  try { await api(`/ui/messages/${id}/pin`, { method: "PUT", body: JSON.stringify({ pinned }) }); }
+  catch (e) { $("note").className = "note error"; $("note").textContent = e.message; }
+  msgsStale = true; await refresh();
+}
+function closePins() { $("pinsPanel").hidden = true; $("pinsBtn").setAttribute("aria-expanded", "false"); }
+async function renderPins() {
+  const conv = currentConversation();
+  const n = conv?.kind === "channel" ? conv.pin_count : 0;
+  $("pinsBtn").hidden = !n; $("pinsBtn").textContent = n === 1 ? "1 pinned message" : `${n} pinned messages`;
+  if (!n) closePins();
+  if ($("pinsPanel").hidden) return;
+  try { pins = await api(`/ui/conversations/${conv.id}/pins`); } catch (e) { console.error(e); return; }
+  if (currentConversation()?.id !== conv.id) return;
+  $("pinsPanel").innerHTML = pins.map((m) => `<div class="pin"><span class="who">${esc(nameOf(m.sender_id))}</span><span class="when">${time(m.created_at)}</span>
+    <div class="body">${bodyHtml(m.body)}</div><div class="btns"><button type="button" data-jump="${m.id}">Go to message</button><button type="button" data-unpin="${m.id}">Unpin</button></div></div>`).join("");
+}
+// Where the reader is, by message rather than pixels: older messages may be added above.
+function readingAt(box) {
+  const top = box.getBoundingClientRect().top;
+  for (const el of box.querySelectorAll(".msg")) { const r = el.getBoundingClientRect(); if (r.bottom > top) return { id: el.dataset.id, off: r.top - top }; }
+  return null;
 }
 
 let lastMsgs = [];
@@ -660,15 +785,25 @@ async function renderMain() {
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
   if ((conv?.id ?? null) !== renderedConv || !$("note").textContent) { $("note").className = "note"; $("note").textContent = noteText(conv); }
 
+  renderReplying(); renderPins();
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
+  if (pageStart && pageStart.conv !== conv.id) pageStart = null;
   const box = $("messages");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const changed = renderedConv !== conv.id || conv.last_message_id !== lastId;
-  if (changed || msgsStale) { msgsStale = false; lastMsgs = await api(`/ui/conversations/${conv.id}/messages`); }
+  if (changed || msgsStale) { msgsStale = false; 
+    const got = await api(`/ui/conversations/${conv.id}/messages${pageStart ? `?start=${pageStart.id}` : ""}`);
+    if (currentConversation()?.id !== conv.id) return;  // another one was opened meanwhile, and is drawn by itself
+    lastMsgs = got;
+  }
   // Always redraw from the cache: sender names change when someone is renamed.
-  const scrollTop = box.scrollTop, msgs = lastMsgs;
-  box.innerHTML = msgs.length ? msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : '<div class="placeholder">No messages yet.</div>';
-  box.scrollTop = renderedConv !== conv.id || (changed && atBottom) ? box.scrollHeight : scrollTop;
+  const same = renderedConv === conv.id, at = same ? readingAt(box) : null, msgs = lastMsgs;
+  const older = msgs.length && conv.first_message_id < msgs[0].id ? '<button class="more" id="older" type="button">Load older messages</button>' : "";
+  box.innerHTML = msgs.length ? older + msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : '<div class="placeholder">No messages yet.</div>';
+  const target = goTo && box.querySelector(`.msg[data-id="${goTo}"]`), kept = at && box.querySelector(`.msg[data-id="${at.id}"]`);
+  if (target) { box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - target.offsetHeight) / 2; goTo = null; }
+  else if (!same || (changed && atBottom)) box.scrollTop = box.scrollHeight;
+  else if (kept) box.scrollTop += kept.getBoundingClientRect().top - box.getBoundingClientRect().top - at.off;
   renderedConv = conv.id; lastId = conv.last_message_id;
   if (conv.last_message_id) { seen[conv.id] = conv.last_message_id; localStorage.setItem("relay.seen", JSON.stringify(seen)); }
 }
@@ -744,7 +879,7 @@ async function refresh() {
 
 function select(next) {
   open = next; localStorage.setItem("relay.open", JSON.stringify(open));
-  renderedConv = null; renderSidebar(); renderMain();
+  renderedConv = null; pageStart = null; goTo = null; found = null; closePins(); renderSidebar(); renderMain();
   document.body.classList.remove("show-nav");
   $("input").focus();
 }
@@ -779,13 +914,15 @@ async function send() {
   const note = $("note");
   note.className = "note"; note.textContent = noteText(conv);
   try {
-    if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body }) });
+    const reply_to = replying && replying.conv === conv?.id ? replying.id : null;
+    if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body, reply_to }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
+      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, reply_to }) });
       if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent, but not woken: " + r.message.downgrade_reason; }
     }
     input.value = ""; input.style.height = "auto";
+    if (reply_to) stopReplying();
     await refresh();
   } catch (err) { note.className = "note error"; note.textContent = err.message; }
 }
@@ -798,7 +935,7 @@ function connect() {
   es.addEventListener("hello", () => { $("conn").classList.add("live"); refresh(); });
   es.addEventListener("message", scheduleRefresh);
   es.addEventListener("participants", scheduleRefresh);
-  for (const kind of ["ack", "delivery"]) es.addEventListener(kind, () => { msgsStale = true; scheduleRefresh(); });
+  for (const kind of ["ack", "delivery", "channels"]) es.addEventListener(kind, () => { msgsStale = true; scheduleRefresh(); });
   es.addEventListener("tasks", () => { if (!$("modal").hidden && modalTab === "activity") loadTasks(); });
   es.onerror = () => { $("conn").classList.remove("live"); };  // EventSource reconnects on its own
 }
@@ -822,10 +959,11 @@ function showTab(tab) {
   if (tab === "settings") renderSettings(); else if (tab === "channels") loadChannels(); else if (tab === "roles") loadRoles(); else if (tab === "groups") loadGroups(); else if (tab === "activity") loadTasks(); else if (tab === "teams") loadTeams(); else startLog();
   if (tab !== "log") stopLogLive();
 }
+$("openNav").addEventListener("click", () => document.body.classList.add("show-nav"));
 $("openSettings").addEventListener("click", () => openModal());
 $("closeSettings").addEventListener("click", closeModal);
 $("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal")) closeModal(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden) closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
 document.querySelector(".dialog aside").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
 });
@@ -1220,6 +1358,38 @@ $("extList").addEventListener("click", async (e) => {
   }
   renderSettings();
 });
+$("messages").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) {  // only a touch screen shows anything for it
+    const el = e.target.closest(".msg"), id = Number(el?.dataset.id) || null;
+    document.querySelector(".msg.tapped")?.classList.remove("tapped");
+    tapped = id === tapped || e.target.closest("summary") ? null : id;
+    if (tapped) el.classList.add("tapped");
+    return;
+  }
+  if (b.id === "older") { pageStart = { conv: currentConversation().id, id: lastMsgs[0].id - 1 }; msgsStale = true; renderMain(); }
+  else if (b.dataset.jump) jumpTo(Number(b.dataset.jump));
+  else if (b.dataset.reply) replyTo(Number(b.dataset.reply));
+  else if (b.dataset.pin) setPin(Number(b.dataset.pin), !b.classList.contains("on"));
+  else if (b.dataset.copy) {
+    let ok = true;
+    try { await navigator.clipboard.writeText(b.dataset.copy); }
+    catch { // plain http pages have no clipboard API
+      const t = document.createElement("textarea"); t.value = b.dataset.copy; document.body.append(t); t.select();
+      ok = document.execCommand("copy"); t.remove();
+    }
+    $("note").className = "note"; $("note").textContent = ok ? `Copied message ID ${b.dataset.copy}` : `Message ID ${b.dataset.copy}`;
+  }
+});
+$("pinsBtn").addEventListener("click", () => {
+  const show = $("pinsPanel").hidden; $("pinsPanel").hidden = !show; $("pinsBtn").setAttribute("aria-expanded", String(show)); renderPins();
+});
+$("pinsPanel").addEventListener("click", (e) => {
+  if (e.target.dataset.jump) { closePins(); jumpTo(Number(e.target.dataset.jump)); }
+  if (e.target.dataset.unpin) setPin(Number(e.target.dataset.unpin), false);
+});
+$("replyCancel").addEventListener("click", () => { stopReplying(); input.focus(); });
+$("replyingTo").addEventListener("click", () => jumpTo(replying.id));
 $("messages").addEventListener("toggle", (e) => {
   const id = Number(e.target.dataset?.acks); if (!id) return;
   if (e.target.open) openAcks.add(id); else openAcks.delete(id);

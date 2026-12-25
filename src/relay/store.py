@@ -54,6 +54,8 @@ WAKE_CONFIRM_WAIT = 60.0
 TURN_HOLD = 900.0
 # New channel posts shown in one transcript; older new ones are left to get_conversation_history.
 NEW_CAP = 40
+# The web page: messages shown before one it goes back to, the most it holds, and how much of a replied-to message it shows.
+PAGE_BEFORE, PAGE_MAX, PARENT_EXCERPT = 40, 5000, 200
 INBOX_SUFFIX = ". The message waits in their inbox and they are told at their next action"
 _WORD = re.compile(r"[\w-]")
 
@@ -1572,7 +1574,8 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             rows = c.execute(
                 """
                 SELECT conv.*, MAX(m.id) AS last_message_id, MAX(m.created_at) AS last_message_at,
-                       COUNT(m.id) AS message_count
+                       COUNT(m.id) AS message_count, MIN(m.id) AS first_message_id,
+                       (SELECT COUNT(*) FROM pins WHERE pins.conversation_id = conv.id) AS pin_count
                 FROM conversations conv LEFT JOIN messages m ON m.conversation_id = conv.id
                 GROUP BY conv.id
                 ORDER BY conv.kind DESC, COALESCE(MAX(m.created_at), conv.created_at) DESC
@@ -1592,15 +1595,56 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
                 "last_message_id": r["last_message_id"],
                 "last_message_at": r["last_message_at"],
                 "message_count": r["message_count"],
+                "first_message_id": r["first_message_id"],
+                "pin_count": r["pin_count"],
             }
             for r in rows
         ]
 
-    def messages_in(self, conversation_id: int, limit: int = 200) -> list[dict[str, Any]]:
+    def messages_in(self, conversation_id: int, limit: int = 200, start: int | None = None) -> list[dict[str, Any]]:
+        """The newest messages for the web page. With `start`, everything from that message on, with some
+        earlier ones around it, so the page can go back to a message without a gap (PAGE_MAX at most)."""
         limit = max(1, min(int(limit), 1000))
         with self.db.lock:
-            rows = self.db.conn.execute(
-                "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
-                (conversation_id, limit),
-            ).fetchall()
-            return self._decorate(self.db.conn, [self._message_dict(r) for r in rows])
+            c = self.db.conn
+            if start is not None:
+                around = c.execute("SELECT MIN(id) FROM (SELECT id FROM messages WHERE conversation_id = ? AND id <= ? ORDER BY id DESC LIMIT ?)",
+                                   (conversation_id, start, PAGE_BEFORE + 1)).fetchone()[0]
+                rows = c.execute("SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? AND id >= ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                                 (conversation_id, around or start, PAGE_MAX)).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                    (conversation_id, limit),
+                ).fetchall()
+            return self._for_page(c, conversation_id, self._decorate(c, [self._message_dict(r) for r in rows]))
+
+    def pinned_in(self, conversation_id: int) -> list[dict[str, Any]]:
+        """A channel's pinned messages, the latest pin first."""
+        with self.db.lock:
+            c = self.db.conn
+            rows = c.execute("SELECT m.* FROM pins JOIN messages m ON m.id = pins.message_id WHERE pins.conversation_id = ? ORDER BY pins.at DESC",
+                             (conversation_id,)).fetchall()
+            return self._for_page(c, conversation_id, self._decorate(c, [self._message_dict(r) for r in rows]))
+
+    def _for_page(self, c: Any, cid: int, msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Adds what each message answers (`parent`, with `missing` if it was deleted), its direct replies and
+        whether it is pinned."""
+        if not msgs:
+            return msgs
+        first, last = min(m["id"] for m in msgs), max(m["id"] for m in msgs)
+        pinned = {r["message_id"] for r in c.execute("SELECT message_id FROM pins WHERE conversation_id = ?", (cid,))}
+        replies: dict[int, list[dict[str, Any]]] = {}
+        for r in c.execute("SELECT id, sender_id, reply_to FROM messages WHERE conversation_id = ? AND reply_to BETWEEN ? AND ? ORDER BY id", (cid, first, last)):
+            replies.setdefault(r["reply_to"], []).append({"id": r["id"], "sender_id": r["sender_id"]})
+        wanted = sorted({m["reply_to"] for m in msgs if m["reply_to"]})
+        parents: dict[int, dict[str, Any]] = {}
+        for i in range(0, len(wanted), 500):
+            some = wanted[i:i + 500]
+            for r in c.execute(f"SELECT id, sender_id, body FROM messages WHERE conversation_id = ? AND id IN ({','.join('?' * len(some))})", (cid, *some)):
+                parents[r["id"]] = {"id": r["id"], "sender_id": r["sender_id"], "excerpt": one_line(r["body"])[:PARENT_EXCERPT]}
+        for m in msgs:
+            m["pinned"] = m["id"] in pinned
+            m["replies"] = replies.get(m["id"], [])
+            m["parent"] = (parents.get(m["reply_to"]) or {"id": m["reply_to"], "missing": True}) if m["reply_to"] else None
+        return msgs
