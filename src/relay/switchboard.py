@@ -154,6 +154,7 @@ async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> No
 async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
     """Push this machine's Switchboard sessions to the Relay service at `relay_url`."""
     from . import procs
+    from .outage import Outage
 
     url = configured_url()
     if not url:
@@ -162,6 +163,7 @@ async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
     host = procs.hostname()
     relay = httpx.AsyncClient(base_url=relay_url, timeout=10)
     warned = False
+    outage = Outage(log)
     log.info("syncing Switchboard %s on %s to %s", url, host, relay_url)
     try:
         while True:
@@ -171,11 +173,12 @@ async def sync_forever(relay_url: str, interval: float = 10.0) -> None:
                     r = await relay.post("/v1/switchboard/sessions", json={"host": host, "sessions": slim(sessions)})
                     r.raise_for_status()
                     warned = False
+                    outage.answered()
                     async def report(launch_id: str, outcome: dict[str, Any]) -> None:
                         await relay.post(f"/v1/switchboard/launches/{launch_id}", json=outcome)
                     await carry_out(sb, r.json(), report)
                 except httpx.HTTPError as e:
-                    if not warned:
+                    if not outage.failed(e) and not warned:
                         log.warning("Relay not reachable at %s (%s)", relay_url, e)
                         warned = True
             await asyncio.sleep(interval)

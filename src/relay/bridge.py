@@ -23,6 +23,7 @@ import httpx
 from harness_bridge import BindingClient, BridgeError, ConnectionClosed, GapDetected, list_bindings
 
 from . import config, procs, switchboard
+from .outage import Outage, is_down
 
 log = logging.getLogger("relay.bridge")
 
@@ -39,8 +40,9 @@ SOURCES = {"start": "startup", "resume": "resume", "clear": "clear", "fork": "st
 class SessionLink:
     """One binding: its events go to Relay, Relay's wakes and notices come back."""
 
-    def __init__(self, record: dict[str, Any], http: httpx.AsyncClient, host: str):
+    def __init__(self, record: dict[str, Any], http: httpx.AsyncClient, host: str, outage: Outage | None = None):
         self.record = record
+        self.outage = outage or Outage(log)  # shared by all sessions, so one outage is logged once
         self.http = http
         self.host = host
         self.harness = str(record["adapterId"])
@@ -61,7 +63,13 @@ class SessionLink:
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         r = await self.http.post(path, json=body)
-        r.raise_for_status()
+        try:
+            r.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            if not is_down(e):  # a refusal is an answer too
+                self.outage.answered()
+            raise
+        self.outage.answered()
         return r.json()
 
     async def _start(self, conversation: str, source: str, snap: dict[str, Any], parent: str | None = None) -> None:
@@ -247,7 +255,8 @@ class SessionLink:
                 self._log_unconfirmed()
                 await self._notice()
             except (httpx.HTTPError, BridgeError) as e:
-                log.warning("notice for %s failed: %r", self.conversation, e)
+                if not self.outage.failed(e):
+                    log.warning("notice for %s failed: %r", self.conversation, e)
             await asyncio.sleep(NOTICE_EVERY)
 
     async def _wakes(self) -> None:
@@ -258,7 +267,8 @@ class SessionLink:
                 out = await self._post("/v1/sessions/wait", {"harness": self.harness, "session_id": conv,
                                                              "timeout": WAIT_TIMEOUT, "transport": "bridge"})
             except httpx.HTTPError as e:
-                log.warning("wake poll for %s failed: %r", conv, e)
+                if not self.outage.failed(e):
+                    log.warning("wake poll for %s failed: %r", conv, e)
                 await asyncio.sleep(5)
                 continue
             if not out.get("current", True) and conv == self.conversation:
@@ -306,6 +316,7 @@ class SessionLink:
 
 async def run(url: str, once: bool = False) -> None:
     host = procs.hostname()
+    outage = Outage(log)
     links: dict[str, asyncio.Task[None]] = {}
     limits = httpx.Limits(keepalive_expiry=KEEPALIVE)
     async with httpx.AsyncClient(base_url=url, timeout=WAIT_TIMEOUT + 10, limits=limits) as http:
@@ -319,7 +330,7 @@ async def run(url: str, once: bool = False) -> None:
                 if not linkable(record, interactive):
                     continue
                 if sid not in links or links[sid].done():
-                    links[sid] = asyncio.ensure_future(_guarded(SessionLink(record, http, host)))
+                    links[sid] = asyncio.ensure_future(_guarded(SessionLink(record, http, host, outage)))
             if once:
                 await asyncio.gather(*links.values(), return_exceptions=True)
                 return
@@ -340,7 +351,8 @@ async def _guarded(link: SessionLink) -> None:
     try:
         await link.run()
     except Exception as e:  # one session's failure must not stop the others
-        log.warning("binding %s: %r", link.record.get("socket"), e)
+        if not link.outage.failed(e):  # linked again at the next scan
+            log.warning("binding %s: %r", link.record.get("socket"), e)
 
 
 def main() -> None:

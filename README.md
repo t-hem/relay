@@ -169,7 +169,8 @@ shims and hooks read `~/.config/relay/url`.
 The service's own log (`journalctl --user -u relay`) leaves out routine polls and the web page's own reads
 when they succeed. Failed ones stay, and the web page's request log has all the polls. When it stops, Relay ends waiting long-polls and live
 page updates itself, so it stops within a second or so, and `relay-bridge` and external agents reconnect.
-`relay-bridge` logs how each wake ended.
+`relay-bridge` logs how each wake ended. It and `relay-switchboard-sync` log that Relay can't be reached
+only once it has lasted 15 seconds, so a restart leaves no warning.
 
 ## Claude Code plugin
 
