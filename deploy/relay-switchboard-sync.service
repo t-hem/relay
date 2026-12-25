@@ -1,8 +1,8 @@
 # systemd user unit for machines with Switchboard but not the Relay server: pushes this
-# machine's Switchboard titles to Relay (found via ~/.config/relay/url or RELAY_URL).
+# machine's Switchboard sessions to Relay (found via ~/.config/relay/url or RELAY_URL).
 # cp deploy/relay-switchboard-sync.service ~/.config/systemd/user/ && systemctl --user enable --now relay-switchboard-sync
 [Unit]
-Description=Push Switchboard session titles to Relay
+Description=Push Switchboard sessions to Relay
 After=switchboard.service
 
 [Service]

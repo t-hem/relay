@@ -279,7 +279,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--harness", required=True)
     parser.add_argument("--delivery", action="append", default=[],
-                        help="retired and ignored; older plugin configs still pass it")
+                        help="retired: no current plugin passes it, but sessions with older hooks may")
     # Retired listeners: sessions that loaded Relay's old hooks still run these until they restart.
     # Exit 0 quietly; an asyncRewake hook that exits 2 (argparse's error code) wakes its agent.
     parser.add_argument("--listen", action="store_true", help=argparse.SUPPRESS)

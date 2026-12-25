@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS mentions (
 );
 CREATE INDEX IF NOT EXISTS mentions_unread ON mentions (participant_id, read_at);
 
--- An immediate DM or mention waiting for the recipient's listener to wake it.
+-- An immediate DM or mention waiting for the recipient's wake transport to take it.
 CREATE TABLE IF NOT EXISTS wakes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     participant_id  TEXT NOT NULL REFERENCES participants(id),
@@ -390,7 +390,7 @@ class Database:
             # Process chain of the latest session-start hook, nearest first (JSON), to find
             # the Switchboard session running it.
             "hook_ancestors": "TEXT",
-            # When the session's wake transport (relay-bridge's long-poll) last asked for wakes.
+            # When the session's wake transport (relay-bridge, or an external agent's connection) last asked for wakes.
             "wake_listener_at": "REAL",
             # Why its harness can't take wakes although it is linked (relay-bridge), or empty.
             "wake_problem": "TEXT NOT NULL DEFAULT ''",

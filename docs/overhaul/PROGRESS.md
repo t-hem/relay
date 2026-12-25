@@ -18,8 +18,8 @@ Kept current at every step so work can resume after an interruption. Each step e
 ## Agent-facing text (2026-12-24, branch `agent-text`)
 
 What agents read decides whether they use any of this, so Thomas wants it right before deploying.
-Nothing on this branch is deployed until all of it is done. Work in `~/relay-agent-text`; `~/relay`
-is live on tom-ai-machine.
+All of it was deployed on 2026-12-24, and the branch and its folder are gone. `~/relay` is live on
+tom-ai-machine, so develop in a separate worktree.
 
 | # | Part | Status |
 |---|------|--------|
@@ -62,7 +62,7 @@ Status: `todo`, `doing`, `done`.
 
 Newest first.
 
-- 2026-12-23: Docs and comments swept for stale text after this week's changes (log-monitor, with Wren).
+- 2026-12-25: Docs and comments swept for stale text after this week's changes (log-monitor, with Wren).
   README: the Immediate box, #general-specific settings, the nine-tool list, Pi's triggerTurn, "downgrades
   to normal", the passive/active names and the "milestone 1" status were all retired wording; the MCP
   tools, Pieces (relay-bridge, relay-switchboard-sync), Settings/Channels tabs and the two text layouts
@@ -371,6 +371,5 @@ Newest first.
 
 ## Notes for whoever picks this up
 
-- Resolved 2026-12-23: Relay's restore loop is removed and Switchboard's persistence reconciler
-  ships with the one-time import verified (step 8), so the old "never run both restore loops"
-  warning no longer applies.
+- Nothing here needs special care now. Relay's restore loop was removed on 2026-12-23 (step 8).
+  Switchboard keeps sessions running, and Thomas ticks which ones there; nothing was imported.

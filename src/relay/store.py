@@ -41,10 +41,8 @@ HUMAN_ID = "thomas"
 # join unrelated sessions through a shared terminal or tmux server.
 MAX_ANCESTOR_DEPTH = 4
 
-# Hard limits on waking other agents (immediate DMs and mentions), per sender. Past
-# them a message is downgraded to normal, never refused. Thomas is exempt.
 # Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
-# settings, so the sender's overall immediate limit doesn't apply to them.
+# settings, so the sender's overall wake limit doesn't apply to them.
 MENTION_REASONS = ("mention", "reply", "group", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
@@ -1169,8 +1167,8 @@ class Store(AcksMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsM
         return {"context": "\n\n".join([*said, *extra]), "new": len(fresh), "unread": len(rows), **more}
 
     def wake_check(self, harness: str, session_id: str, transport: str = "listener") -> dict[str, Any]:
-        """One poll of a session's wake transport — relay-bridge's long-poll today; a legacy
-        listener hook only for sessions still running pre-Bridge code.
+        """One poll of a session's wake transport: relay-bridge's long poll, or an external agent's
+        connection (external.py).
 
         Records that the transport is there, and hands out the DMs and channel
         posts waiting for this conversation as one Relay prompt, each once. Ones already

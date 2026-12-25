@@ -2662,7 +2662,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ## Unread messages
 
-There are none. Relay tells you when a new message arrives, so there is no need to check again.
+No direct messages, and no channel posts addressed to you. The new posts counted beside a channel's name are the ones addressed to others. Read them with get_conversation_history only if your work needs them. Relay tells you when a message for you arrives, so there is no need to check again.
 ````
 
 ### Acknowledge
@@ -4931,7 +4931,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ## Error from stop_teammate
 
-Agt_0242dfe1 isn't running in a Switchboard terminal Relay knows of.
+Agt_11722d25 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken
