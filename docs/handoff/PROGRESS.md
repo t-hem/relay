@@ -26,7 +26,8 @@ If a session is cut off, continue at the first step that isn't done.
 | 5. Files | done, `tests/test_files.py`; Pi and the web page tried against a throwaway server |
 | 6. Agents on the right, by channel access; group colors and order (Thomas, 25 December) | done, `tests/test_groups_page.py`, tried in Chrome |
 | Docs, examples, full test run, browser check | done |
-| Merge, deploy, then the Log Monitor changes by @logwatch | waits for Thomas |
+| Merge and deploy to the three machines | done, 25 December 2026 |
+| Log Monitor changes | handed to @logwatch |
 
 ## Notes
 
