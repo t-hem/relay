@@ -16,8 +16,9 @@
   body {
     font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--text);
-    display: grid; grid-template-columns: 320px 1fr; overflow: hidden;
+    display: grid; grid-template-columns: 320px minmax(0, 1fr) 260px; overflow: hidden;
   }
+  body.hide-members { grid-template-columns: 320px minmax(0, 1fr); } body.hide-members #members { display: none; }
   /* sidebar */
   nav { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   nav header { padding: 14px 16px; font-weight: 700; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
@@ -75,6 +76,18 @@
   .chanitem:hover { background: #35373c; color: var(--text); }
   .chanitem.active { background: #404249; color: #fff; }
   .chanitem.archived { opacity: .6; }
+  #groupItems { display: flex; flex-direction: column; gap: 2px; }
+  .grouprow { display: flex; align-items: center; border-radius: 4px; user-select: none; } .grouprow .chanitem { min-width: 0; }
+  .grouprow .chanitem .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grouprow .grip { flex: none; width: 22px; height: 32px; padding: 0; border: 0; background: none; color: var(--faint); font: inherit; cursor: grab; touch-action: none; }
+  .grouprow .grip:hover, .grouprow .grip:focus-visible { color: var(--text); }
+  .grouprow.dragging { background: var(--active); box-shadow: 0 2px 10px rgba(0,0,0,.45); } .grouprow.dragging * { cursor: grabbing; }
+  .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 420px; }
+  .swatches button { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; cursor: pointer; color: #fff; font-size: 15px; line-height: 28px; text-shadow: 0 0 3px #000; }
+  .swatches button.none { width: auto; padding: 0 10px; background: var(--hover); color: var(--text); font: inherit; font-size: 13px; line-height: 28px; text-shadow: none; }
+  .swatches button.on { outline: 2px solid #fff; outline-offset: 2px; }
+  .swatches label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .swatches input[type=color] { width: 36px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
   .chanform { display: flex; gap: 6px; margin-top: 10px; }
   .chanform input { flex: 1; min-width: 0; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   .chanedit { flex: 1; min-width: 0; }
@@ -181,11 +194,22 @@
   /* An agent's header: the name side never gets cut off to keep the middle exactly centred. */
   main > header.agent .left { min-width: max-content; }
   main > header.agent .title { max-width: none; }
-  @media (max-width: 1240px) { /* no room for all three: harness and model get their own centred row */
+  main { container-type: inline-size; }
+  @container (max-width: 920px) { /* no room for all three: harness and model get their own centred row */
     main > header.agent { flex-wrap: wrap; row-gap: 4px; }
     main > header.agent .left { min-width: 0; }
     main > header.agent .title { flex: 0 1 auto; min-width: 0; }
     main > header .runs { order: 3; flex: 1 0 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+  }
+  /* who can see the open channel, as in Discord; a drawer where there is no room beside the messages */
+  #members { background: var(--panel); min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
+  #members h2:first-child { margin-top: 18px; }
+  #members .item.away { opacity: .6; } #members .item.away:hover, #members .item.away.active { opacity: 1; }
+  #membersBtn { flex: none; margin: -4px 0; align-self: center; } #membersBtn[aria-expanded="true"] { color: var(--text); }
+  @media (max-width: 1100px) {
+    body, body.hide-members { grid-template-columns: 320px minmax(0, 1fr); }
+    #members, body.hide-members #members { display: none; }
+    body.show-members #members { display: block; position: fixed; top: 0; right: 0; bottom: 0; width: min(300px, 85vw); z-index: 7; box-shadow: 0 0 0 100vmax rgba(0,0,0,.5); }
   }
   main > header .info { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #messages { flex: 1; overflow-y: auto; padding: 16px 20px; }
@@ -293,7 +317,7 @@
   .readonly { padding: 0 20px 20px; color: var(--faint); font-size: 13px; }
   .navbtn { display: none; }
   @media (max-width: 700px) {
-    body { grid-template-columns: 1fr; } nav { display: none; } body.show-nav nav { display: flex; position: fixed; inset: 0; z-index: 6; }
+    body, body.hide-members { grid-template-columns: minmax(0, 1fr); } nav { display: none; } body.show-nav nav { display: flex; position: fixed; inset: 0; z-index: 6; }
     .navbtn { display: grid; flex: none; margin: 0; align-self: center; } main > header { padding: 10px 12px; } #messages { padding: 12px; }
     .msg.found { margin: 0 -12px; padding-left: 12px; padding-right: 12px; }
   }
@@ -308,13 +332,10 @@
   <div class="scroll">
     <h2>Channels</h2><div id="channels"></div>
     <h2>Direct messages</h2><div id="dms"></div>
-    <h2>Online</h2><div id="online"></div>
-    <h2>Offline</h2><div id="offline"></div>
-    <h2>Archived</h2><div id="archived"></div>
   </div>
 </nav>
 <main>
-  <header id="mainHeader"><button class="iconbtn navbtn" id="openNav" type="button" title="Channels and agents" aria-label="Channels and agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="left"><span class="title" id="title"></span><span class="info" id="info"></span></div><div class="runs" id="runs" hidden></div><div class="edit"><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button></div><button class="pinsbtn" id="pinsBtn" type="button" aria-expanded="false" hidden></button></header>
+  <header id="mainHeader"><button class="iconbtn navbtn" id="openNav" type="button" title="Channels and agents" aria-label="Channels and agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="left"><span class="title" id="title"></span><span class="info" id="info"></span></div><div class="runs" id="runs" hidden></div><div class="edit"><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button></div><button class="pinsbtn" id="pinsBtn" type="button" aria-expanded="false" hidden></button><button class="iconbtn" id="membersBtn" type="button" title="Show or hide the agents here" aria-label="Agents here" aria-controls="members"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.5a6.5 6.5 0 0 1 3 5.5"/></svg></button></header>
   <div class="pinspanel" id="pinsPanel" hidden></div>
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
@@ -326,6 +347,7 @@
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
+<aside id="members" aria-label="Agents here"></aside>
 <div class="overlay" id="modal" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <aside>
@@ -470,6 +492,7 @@
         <div class="chanwrap">
           <div class="chanlist">
             <div id="groupItems"></div>
+            <p class="actnote" id="groupHint">Drag to change the order. An agent in several groups is listed with the topmost one.</p>
             <form id="groupNew" class="chanform"><input id="groupNewName" placeholder="new-group" maxlength="24" autocomplete="off"><button type="submit">Create</button></form>
             <div class="err" id="groupNewErr"></div>
           </div>
@@ -479,6 +502,11 @@
               <p>@mentioning this group in a channel wakes each member who can see that channel. Being in a group grants no permissions, and using the group needs the mention.group permission (see Roles).</p>
               <div class="numbers"><label class="wide">Description <input id="groupDesc" maxlength="200" autocomplete="off"></label></div>
               <div class="rolebtns"><button type="button" id="groupDelete">Delete group</button></div><div class="err"></div>
+            </div>
+            <div class="setting" id="set-gcolor">
+              <h3>Name color</h3>
+              <p>For the names of this group's members, in the list on the right and on their messages. An agent in several groups gets the color of the topmost one that has a color.</p>
+              <div class="swatches" id="groupColors"></div><div class="err"></div>
             </div>
             <div class="setting" id="set-gmembers">
               <h3>Members</h3>
@@ -608,16 +636,34 @@ function renderSidebar() {
   $("channels").innerHTML = channels.map(convButton).join("");
   $("dms").innerHTML = dms.map(convButton).join("") || '<div class="empty">Nothing unread</div>';
 
+  renderMembers();
+}
+
+// The groups an agent is in, topmost first, and the color of its name: the topmost group's that has one.
+const groupsOf = (id) => state.groups.filter((g) => g.members.includes(id));
+const colorOf = (id) => groupsOf(id).find((g) => g.color)?.color;
+const tint = (id) => { const c = colorOf(id); return c ? ` style="color:${esc(c)}"` : ""; };
+
+// Beside a channel: the agents who can see it. Beside anything else: all of them. Online ones first, then
+// in the order of the groups in Settings, agents without a group last.
+function renderMembers() {
+  const cur = currentConversation(), channel = cur?.kind === "channel" ? cur : null;
+  const withMe = (c) => c.members.includes(state.me);
   const personActive = (p) => open?.kind === "person" ? open.id === p.id
     : !!cur && cur.kind === "dm" && cur.id !== stickyDm && withMe(cur) && cur.members.includes(p.id);
-  const personButton = (p) => `<button class="item ${personActive(p) ? "active" : ""}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness].filter(Boolean).join(" · "))}">
+  const personButton = (p) => `<button type="button" class="item ${personActive(p) ? "active" : ""} ${p.status === "online" ? "" : "away"}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness, ...groupsOf(p.id).map((g) => "@" + g.name)].filter(Boolean).join(" · "))}">
       <span class="dot ${p.status}"></span>
-      <span class="label">${esc(p.display_name)}<span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
-  const others = state.participants.filter((p) => p.id !== state.me);
-  const group = (status) => others.filter((p) => p.status === status);
-  $("online").innerHTML = group("online").map(personButton).join("") || '<div class="empty">Nobody</div>';
-  $("offline").innerHTML = group("offline").map(personButton).join("") || '<div class="empty">Nobody</div>';
-  $("archived").innerHTML = group("archived").map(personButton).join("") || '<div class="empty">Nothing archived</div>';
+      <span class="label"><span${tint(p.id)}>${esc(p.display_name)}</span><span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
+  const seesIt = channel && new Set(state.channel_viewers[channel.id]);
+  // Archived agents can see no channel. They are listed where everyone is.
+  const everyone = !channel || channel.name === "general";
+  const rank = new Map(state.participants.map((p) => { const i = state.groups.findIndex((g) => g.members.includes(p.id)); return [p.id, i < 0 ? Infinity : i]; }));
+  const place = (a, b) => { const x = rank.get(a.id), y = rank.get(b.id); return x === y ? 0 : x - y; };
+  const list = (status, title, none) => {
+    const found = state.participants.filter((p) => p.id !== state.me && p.status === status && (status === "archived" ? everyone : !seesIt || seesIt.has(p.id))).sort(place);
+    return found.length || none ? `<h2>${title} — ${found.length}</h2>${found.map(personButton).join("") || `<div class="empty">${none}</div>`}` : "";
+  };
+  $("members").innerHTML = list("online", "Online", "Nobody") + list("offline", "Offline") + list("archived", "Archived");
 }
 
 let renderedConv = null, lastId = 0;
@@ -716,7 +762,7 @@ const isHuman = (id) => people.get(id)?.kind === "human";
 function replyToHtml(m) {
   if (!m.parent) return "";
   if (m.parent.missing) return `<div class="replyto gone"><span class="text">Message ${m.parent.id}, which was deleted</span></div>`;
-  return `<button type="button" class="replyto" data-jump="${m.parent.id}" title="Go to message ${m.parent.id}"><span class="who ${isHuman(m.parent.sender_id) ? "human" : ""}">${esc(nameOf(m.parent.sender_id))}</span><span class="text">${esc(m.parent.excerpt)}</span></button>`;
+  return `<button type="button" class="replyto" data-jump="${m.parent.id}" title="Go to message ${m.parent.id}"><span class="who ${isHuman(m.parent.sender_id) ? "human" : ""}"${tint(m.parent.sender_id)}>${esc(nameOf(m.parent.sender_id))}</span><span class="text">${esc(m.parent.excerpt)}</span></button>`;
 }
 const repliesHtml = (m) => m.replies?.length ? `<div class="replies">${m.replies.map((r) => `<button type="button" data-jump="${r.id}" title="Go to message ${r.id}">↳ reply from ${esc(nameOf(r.sender_id))}</button>`).join("")}</div>` : "";
 function actsHtml(m) {
@@ -744,7 +790,7 @@ function msgHtml(m, prev) {
   const human = people.get(m.sender_id)?.kind === "human";
   const where = whereOf(m.sender_id);
   const since = found?.id === m.id ? (Date.now() - found.at) / 1000 : 99;
-  return `<div class="msg ${cont ? "cont" : ""} ${m.parent ? "reply" : ""} ${since < 15 ? "found" : ""} ${tapped === m.id ? "tapped" : ""}" data-id="${m.id}"${since < 15 ? ` style="animation-delay:-${since.toFixed(2)}s"` : ""}>${actsHtml(m)}${replyToHtml(m)}${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
+  return `<div class="msg ${cont ? "cont" : ""} ${m.parent ? "reply" : ""} ${since < 15 ? "found" : ""} ${tapped === m.id ? "tapped" : ""}" data-id="${m.id}"${since < 15 ? ` style="animation-delay:-${since.toFixed(2)}s"` : ""}>${actsHtml(m)}${replyToHtml(m)}${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}"${tint(m.sender_id)}>${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
     <div class="body">${bodyHtml(m.body)}</div>${filesHtml(m)}${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
 }
 
@@ -789,7 +835,7 @@ async function renderPins() {
   if ($("pinsPanel").hidden) return;
   try { pins = await api(`/ui/conversations/${conv.id}/pins`); } catch (e) { console.error(e); return; }
   if (currentConversation()?.id !== conv.id) return;
-  $("pinsPanel").innerHTML = pins.map((m) => `<div class="pin"><span class="who">${esc(nameOf(m.sender_id))}</span><span class="when">${time(m.created_at)}</span>
+  $("pinsPanel").innerHTML = pins.map((m) => `<div class="pin"><span class="who"${tint(m.sender_id)}>${esc(nameOf(m.sender_id))}</span><span class="when">${time(m.created_at)}</span>
     <div class="body">${bodyHtml(m.body)}</div><div class="btns"><button type="button" data-jump="${m.id}">Go to message</button><button type="button" data-unpin="${m.id}">Unpin</button></div></div>`).join("");
 }
 // Where the reader is, by message rather than pixels: older messages may be added above.
@@ -937,7 +983,7 @@ async function refresh() {
 function select(next) {
   open = next; localStorage.setItem("relay.open", JSON.stringify(open));
   renderedConv = null; pageStart = null; goTo = null; found = null; closePins(); renderAttached(); renderSidebar(); renderMain();
-  document.body.classList.remove("show-nav");
+  document.body.classList.remove("show-nav", "show-members"); showsMembers();
   $("input").focus();
 }
 
@@ -947,12 +993,27 @@ document.querySelector("nav").addEventListener("click", (e) => {
     stickyDm = "dm" in b.dataset ? Number(b.dataset.conv) : null;
     select({ kind: "conv", id: Number(b.dataset.conv) });
   }
-  if (b.dataset.person) {
-    stickyDm = null;
-    const dm = dmWith(b.dataset.person);
-    select(dm ? { kind: "conv", id: dm.id } : { kind: "person", id: b.dataset.person });
-  }
 });
+
+$("members").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-person]"); if (!b) return;
+  stickyDm = null;
+  const dm = dmWith(b.dataset.person);
+  select(dm ? { kind: "conv", id: dm.id } : { kind: "person", id: b.dataset.person });
+});
+// Beside the messages it stays as it was left. As a drawer it closes again.
+const drawer = matchMedia("(max-width: 1100px)");
+const showsMembers = () => $("membersBtn").setAttribute("aria-expanded", drawer.matches ? document.body.classList.contains("show-members") : !document.body.classList.contains("hide-members"));
+document.body.classList.toggle("hide-members", localStorage.getItem("relay.members") === "hidden"); showsMembers();
+drawer.addEventListener("change", () => { document.body.classList.remove("show-members"); showsMembers(); });
+$("membersBtn").addEventListener("click", () => {
+  if (drawer.matches) document.body.classList.add("show-members");
+  else localStorage.setItem("relay.members", document.body.classList.toggle("hide-members") ? "hidden" : "shown");
+  showsMembers();
+});
+document.addEventListener("click", (e) => {
+  if (document.body.classList.contains("show-members") && !e.target.closest("#members, #membersBtn")) { document.body.classList.remove("show-members"); showsMembers(); }
+}, true);
 
 const input = $("input");
 input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; });
@@ -1057,7 +1118,7 @@ $("openNav").addEventListener("click", () => document.body.classList.add("show-n
 $("openSettings").addEventListener("click", () => openModal());
 $("closeSettings").addEventListener("click", closeModal);
 $("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal")) closeModal(); });
-document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (document.body.classList.contains("show-members")) { document.body.classList.remove("show-members"); showsMembers(); } else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
 document.querySelector(".dialog aside").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
 });
@@ -1244,7 +1305,9 @@ $("set-members").addEventListener("click", async (e) => {
 
 // -- mention groups --------------------------------------------------------------
 
-let groups = [], groupSel = null;
+let groups = [], groupSel = null, dragged = null;
+const COLORS = ["#1abc9c", "#2ecc71", "#3498db", "#9b59b6", "#e91e63", "#f1c40f", "#e67e22", "#e74c3c", "#95a5a6", "#607d8b",
+  "#11806a", "#1f8b4c", "#206694", "#71368a", "#ad1457", "#c27c0e", "#a84300", "#992d22", "#979c9f", "#546e7a"];
 async function loadGroups() {
   try { groups = await api("/ui/groups"); } catch (err) { console.error(err); }
   if (!groups.some((g) => g.id === groupSel)) groupSel = groups[0]?.id ?? null;
@@ -1253,17 +1316,24 @@ async function loadGroups() {
 const group = () => groups.find((g) => g.id === groupSel);
 function renderGroups() {
   if ($("modal").hidden || modalTab !== "groups") return;
-  $("groupItems").innerHTML = groups.map((g) => `<button type="button" class="chanitem${g.id === groupSel ? " active" : ""}" data-id="${g.id}">@${esc(g.name)}<span class="sub">${g.members.length}</span></button>`).join("") || '<div class="empty">No groups yet</div>';
+  if (dragged) return;  // drawn again once it is dropped
+  const grip = document.activeElement?.matches(".grip") ? document.activeElement.closest(".grouprow").dataset.id : null;
+  $("groupHint").hidden = groups.length < 2;
+  $("groupItems").innerHTML = groups.map((g) => `<div class="grouprow" data-id="${g.id}"><button type="button" class="grip" title="Drag, or use the arrow keys" aria-label="Move @${esc(g.name)} up or down">⠿</button><button type="button" class="chanitem${g.id === groupSel ? " active" : ""}" data-id="${g.id}"><span class="n"${g.color ? ` style="color:${esc(g.color)}"` : ""}>@${esc(g.name)}</span><span class="sub">${g.members.length}</span></button></div>`).join("") || '<div class="empty">No groups yet</div>';
   const g = group();
   $("groupEdit").hidden = !g;
   if (!g) return;
-  $("groupTitle").textContent = "@" + g.name;
+  if (grip) $("groupItems").querySelector(`.grouprow[data-id="${grip}"] .grip`)?.focus();
+  $("groupTitle").textContent = "@" + g.name; $("groupTitle").style.color = g.color || "";
+  if (document.activeElement !== $("groupCustom")) $("groupColors").innerHTML = `<button type="button" class="none${g.color ? "" : " on"}" data-color="">None</button>` + COLORS.map((c) =>
+    `<button type="button" data-color="${c}" class="${c === g.color ? "on" : ""}" style="background:${c}" title="${c}" aria-label="${c}" aria-pressed="${c === g.color}">${c === g.color ? "✓" : ""}</button>`).join("")
+    + `<label><input type="color" id="groupCustom" value="${esc(g.color || "#99aab5")}"> ${g.color && !COLORS.includes(g.color) ? `Custom: ${esc(g.color)}` : "Custom"}</label>`;
   if (document.activeElement !== $("groupDesc")) $("groupDesc").value = g.description;
   renderList("set-gmembers", g.members, state.participants.filter((p) => p.kind !== "human" && p.status !== "archived"));
 }
-async function putGroup(name, description, members, errBox) {
+async function putGroup(name, description, members, errBox, color) {
   errBox.textContent = "";
-  try { const g = await api(`/ui/groups/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ description, members }) }); groupSel = g.id; await loadGroups(); return true; }
+  try { const g = await api(`/ui/groups/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ description, members, color }) }); groupSel = g.id; await loadGroups(); return true; }
   catch (e) { errBox.textContent = e.message; return false; }
 }
 $("groupItems").addEventListener("click", (e) => { const b = e.target.closest(".chanitem"); if (b) { groupSel = Number(b.dataset.id); renderGroups(); } });
@@ -1272,6 +1342,46 @@ $("groupNew").addEventListener("submit", async (e) => {
   if (await putGroup($("groupNewName").value.trim(), "", [], $("groupNewErr"))) $("groupNewName").value = "";
 });
 $("groupDesc").addEventListener("change", () => { const g = group(); if (g) putGroup(g.name, $("groupDesc").value, g.members, $("set-group").querySelector(".err")); });
+const setColor = (color) => { const g = group(); if (g) putGroup(g.name, g.description, g.members, $("set-gcolor").querySelector(".err"), color); };
+$("groupColors").addEventListener("click", (e) => { const b = e.target.closest("[data-color]"); if (b) setColor(b.dataset.color); });
+$("groupColors").addEventListener("change", (e) => { if (e.target.id === "groupCustom") { e.target.blur(); setColor(e.target.value); } });
+async function orderGroups(ids) {
+  const err = $("groupNewErr"); err.textContent = "";
+  groups = ids.map((id) => groups.find((g) => g.id === id)); renderGroups();
+  try { groups = await api("/ui/group-order", { method: "PUT", body: JSON.stringify({ ids }) }); renderGroups(); }
+  catch (e) { await loadGroups(); err.textContent = e.message; }
+}
+// Dragging: a mouse can take a row anywhere, a finger only by its handle, so that the page still scrolls.
+// The rows it passes move around it: moving the dragged row itself would end the browser's touch.
+const rowIds = () => [...$("groupItems").querySelectorAll(".grouprow")].map((r) => Number(r.dataset.id));
+$("groupItems").addEventListener("pointerdown", (e) => {
+  const row = e.target.closest(".grouprow");
+  if (!row || e.button || (e.pointerType !== "mouse" && !e.target.closest(".grip"))) return;
+  const from = e.clientY, stop = new AbortController(), on = { signal: stop.signal };
+  document.addEventListener("pointermove", (m) => {
+    if (m.pointerId !== e.pointerId || (!dragged && (Math.abs(m.clientY - from) < 5 || !row.isConnected))) return;
+    dragged = row; row.classList.add("dragging");
+    for (let up; (up = row.previousElementSibling) && m.clientY < up.getBoundingClientRect().top + up.offsetHeight / 2;) row.after(up);
+    for (let down; (down = row.nextElementSibling) && m.clientY > down.getBoundingClientRect().top + down.offsetHeight / 2;) row.before(down);
+  }, on);
+  const end = (keep) => {
+    stop.abort(); if (!dragged) return;
+    const ids = rowIds(); dragged = null;
+    // The click that ends a drag must not select the group. It comes right after this, or not at all.
+    const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
+    document.addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => document.removeEventListener("click", eat, true));
+    if (keep && ids.join() !== groups.map((g) => g.id).join()) orderGroups(ids); else loadGroups();
+  };
+  document.addEventListener("pointerup", (u) => { if (u.pointerId === e.pointerId) end(true); }, on);
+  document.addEventListener("pointercancel", (u) => { if (u.pointerId === e.pointerId) end(false); }, on);
+});
+$("groupItems").addEventListener("keydown", (e) => {
+  const step = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!step || !e.target.matches(".grip")) return;
+  e.preventDefault();
+  const ids = rowIds(), i = ids.indexOf(Number(e.target.closest(".grouprow").dataset.id)), j = i + step;
+  if (j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]]; orderGroups(ids);
+});
 $("groupDelete").addEventListener("click", async () => {
   const err = $("set-group").querySelector(".err"); err.textContent = "";
   try { await api(`/ui/groups/${groupSel}`, { method: "DELETE" }); groupSel = null; await loadGroups(); } catch (e) { err.textContent = e.message; }

@@ -94,6 +94,11 @@ class OverrideBody(BaseModel):
 class GroupBody(BaseModel):
     description: str = ""
     members: list[str] = []
+    color: str | None = None
+
+
+class GroupOrder(BaseModel):
+    ids: list[int]
 
 
 class AckBody(BaseModel):
@@ -698,6 +703,8 @@ def create_app(
             "me": HUMAN_ID,
             "participants": store.list_participants(),
             "conversations": store.list_conversations(),
+            "channel_viewers": store.channel_viewers(),
+            "groups": store.list_groups(),
             "wake_limits": store.wake_limits(),
             "files": {"limits": store.file_limits(), "used": store.files_used()},
             "timezone": str(store.timezone()),
@@ -844,7 +851,11 @@ def create_app(
 
     @app.put("/ui/groups/{name}")
     def ui_save_group(name: str, body: GroupBody) -> dict[str, Any]:
-        return store.save_group(name, body.description, body.members, actor=HUMAN_ID)
+        return store.save_group(name, body.description, body.members, body.color, actor=HUMAN_ID)
+
+    @app.put("/ui/group-order")
+    def ui_order_groups(body: GroupOrder) -> list[dict[str, Any]]:
+        return store.order_groups(body.ids, actor=HUMAN_ID)
 
     @app.delete("/ui/groups/{group_id}")
     def ui_delete_group(group_id: int) -> dict[str, Any]:

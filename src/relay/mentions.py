@@ -20,6 +20,7 @@ _FENCE = re.compile(r"(```|~~~).*?(\1|\Z)", re.S)
 _INLINE = re.compile(r"`[^`\n]*`")
 _QUOTE = re.compile(r"^[ \t]*>.*$", re.M)
 _ESCAPED = re.compile(r"\\@")
+_COLOR = re.compile(r"#[0-9a-f]{6}")
 _WORD = re.compile(r"[\w-]")
 
 
@@ -51,21 +52,26 @@ class MentionsMixin:
 
     def list_groups(self) -> list[dict[str, Any]]:
         with self.tx() as c:
-            return [self._group_info(c, r) for r in c.execute("SELECT * FROM mention_groups ORDER BY name")]
+            return [self._group_info(c, r) for r in c.execute("SELECT * FROM mention_groups ORDER BY position, lower(name)")]
 
     def _group_info(self, c: Any, row: Any) -> dict[str, Any]:
-        return {"id": row["id"], "name": row["name"], "description": row["description"],
+        return {"id": row["id"], "name": row["name"], "description": row["description"], "color": row["color"],
                 "members": sorted(m["participant_id"] for m in c.execute(
                     "SELECT participant_id FROM mention_group_members WHERE group_id = ?", (row["id"],)))}
 
     def save_group(self, name: str, description: str = "", members: list[str] | None = None,
-                   actor: str | None = None) -> dict[str, Any]:
-        """Create a group, or change an existing one's description and members. Its name is
-        reserved like a username, so it can't be mistaken for one participant."""
+                   color: str | None = None, actor: str | None = None) -> dict[str, Any]:
+        """Create a group (at the end of the order), or change an existing one's description, members and
+        color ("" for none; None leaves it). Its name is reserved like a username, so it can't be mistaken
+        for one participant."""
         from .identity import IdentityError
         from .store import NotFound, RelayError
 
         members = list(dict.fromkeys(members or []))
+        if color:
+            color = color.strip().lower()
+            if not _COLOR.fullmatch(color):
+                raise RelayError("a color looks like #3498db")
         with self.tx() as c:
             row = c.execute("SELECT * FROM mention_groups WHERE lower(name) = ?", (name.strip().lower(),)).fetchone()
             if row is None:
@@ -73,7 +79,8 @@ class MentionsMixin:
                     handle, low = self._check_handle(c, name, owner="")
                 except IdentityError as e:
                     raise RelayError(str(e).replace("username", "group name")) from None
-                cur = c.execute("INSERT INTO mention_groups (name, description, created_at) VALUES (?, ?, ?)",
+                cur = c.execute("INSERT INTO mention_groups (name, description, created_at, position)"
+                                " VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM mention_groups))",
                                 (handle, description.strip(), time.time()))
                 c.execute("INSERT INTO handles (handle_lower, handle, participant_id, kind, created_at)"
                           " VALUES (?, ?, NULL, 'group', ?)", (low, handle, time.time()))
@@ -81,6 +88,8 @@ class MentionsMixin:
             else:
                 gid = row["id"]
                 c.execute("UPDATE mention_groups SET description = ? WHERE id = ?", (description.strip(), gid))
+            if color is not None:
+                c.execute("UPDATE mention_groups SET color = ? WHERE id = ?", (color, gid))
             known = {r["id"] for r in c.execute(
                 f"SELECT id FROM participants WHERE id IN ({','.join('?' * len(members))})", members)} if members else set()
             if missing := [m for m in members if m not in known]:
@@ -94,6 +103,21 @@ class MentionsMixin:
             info = self._group_info(c, c.execute("SELECT * FROM mention_groups WHERE id = ?", (gid,)).fetchone())
         self._emit("participants", {})
         return info
+
+    def order_groups(self, ids: list[int], actor: str | None = None) -> list[dict[str, Any]]:
+        """Thomas's order, the first on top. A group left out (made meanwhile) goes after the ones named."""
+        from .store import NotFound
+
+        with self.tx() as c:
+            now = [r["id"] for r in c.execute("SELECT id FROM mention_groups ORDER BY position, lower(name)")]
+            ids = list(dict.fromkeys(ids))
+            if missing := [i for i in ids if i not in now]:
+                raise NotFound(f"no group {missing[0]}")
+            order = ids + [i for i in now if i not in ids]
+            c.executemany("UPDATE mention_groups SET position = ? WHERE id = ?", [(n, i) for n, i in enumerate(order)])
+            self._audit(c, actor, "group.ordered", {"before": now, "after": order})
+        self._emit("participants", {})
+        return self.list_groups()
 
     def delete_group(self, gid: int, actor: str | None = None) -> None:
         from .store import NotFound

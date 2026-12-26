@@ -438,6 +438,10 @@ class Database:
             # end and can hold wakes; harnesses that never report keep the old behaviour.
             "turn_events": "INTEGER NOT NULL DEFAULT 0",
         },
+        "mention_groups": {
+            "color": "TEXT NOT NULL DEFAULT ''",       # of its members' names in the web page, "#rrggbb" or none
+            "position": "INTEGER NOT NULL DEFAULT 0",  # Thomas's order, the first on top; equal ones by name
+        },
         "message_acks": {
             # When the message's author was shown this acknowledgement. NULL: still to be told.
             "told_at": "REAL",

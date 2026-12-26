@@ -148,6 +148,13 @@ class PermissionsMixin:
         return {r["id"] for r in c.execute("SELECT id FROM conversations WHERE kind = 'channel'")
                 if self._allowed(c, pid, "channel.view", r["id"])}
 
+    def channel_viewers(self) -> dict[int, list[str]]:
+        """Who can see each channel, for the web page's list beside it. Archived agents can see none."""
+        with self.tx() as c:
+            people = [r["id"] for r in c.execute("SELECT id FROM participants WHERE archived_at IS NULL ORDER BY id")]
+            return {r["id"]: [p for p in people if self._allowed(c, p, "channel.view", r["id"])]
+                    for r in c.execute("SELECT id FROM conversations WHERE kind = 'channel'")}
+
     # -- roles ----------------------------------------------------------------------------------
 
     def list_roles(self) -> list[dict[str, Any]]:

@@ -24,6 +24,7 @@ If a session is cut off, continue at the first step that isn't done.
 | 3. Acknowledgement statuses | done, `tests/test_ack_status.py` |
 | 4. Teammate rosters of three, `auto`, launch configurations | done, `tests/test_rosters.py` |
 | 5. Files | done, `tests/test_files.py`; Pi and the web page tried against a throwaway server |
+| 6. Agents on the right, by channel access; group colors and order (Thomas, 25 December) | done, `tests/test_groups_page.py`, tried in Chrome |
 | Docs, examples, full test run, browser check | done |
 | Merge, deploy, then the Log Monitor changes by @logwatch | waits for Thomas |
 
@@ -31,7 +32,7 @@ If a session is cut off, continue at the first step that isn't done.
 
 - Deploy: back up the database, restart `relay` on the server, pull on the other machines and restart `relay-switchboard-sync`
   there. `relay-bridge` didn't change. A session gets the new tools and arguments when its MCP process (or Pi) starts again.
-- The migration only adds tables and columns (`application_contacts`, `ack_history`, `files`). It was tried on a copy of the
+- The migration only adds tables and columns (`application_contacts`, `ack_history`, `files`; a group's `color` and `position`). It was tried on a copy of the
   live database. To go back, restore the backup with the old code: the old code can't delete agents that have rows in the new tables.
 - Files go to `files/` beside the database, which the backup of the database doesn't include.
 - Checked: the whole suite, Chrome at desktop and phone size, Pi's extension, and a 59 MB log sent, searched and saved from another
