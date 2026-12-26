@@ -44,13 +44,15 @@ notifying. Answering "done" or a plain question in Relay itself needs less proof
 
 To work out:
 
-- What sends the push. Switchboard can already be installed on a phone, so web push from it or from Relay is one way; a
-  notification app is another. A push goes through an outside service, so decide how much it says: perhaps only the agent's
-  name and the kind.
-- How it fits with Switchboard's own `attention` mark, which already shows sessions with an open approval prompt or
-  question. Those could join the same list without the agent doing anything.
+- What sends the push. Thomas's pick for now is a Discord webhook that @mentions him, since Discord already reaches his
+  phone. The webhook's URL lets anyone post with it, so it stays out of this public repo and out of what agents can read.
+  The text passes through Discord, so decide how much it says: perhaps only the agent's name, the kind and a link.
+- Switchboard already flashes a session red for an open approval prompt or question (its `attention` mark). A quick option,
+  perhaps before the rest: flash it in another color when the agent is waiting on Thomas. Relay knows which Switchboard
+  session an agent is in, but Switchboard needs a way to be told. Its red ones could also join Relay's list without the
+  agent doing anything.
 - When a request closes: Thomas marks it done, he answers in the session, the agent withdraws it, or the session ends.
-- Repeats and quiet hours: no second push for the same request, several at once put together, perhaps one reminder.
+- One push per request. No quiet hours or grouping: Thomas mutes his phone when he wants quiet.
 - When agents should use it, so the list stays short: only for what Thomas alone can settle, not for routine updates.
 
 ## Thomas's messages in Relay as permission
