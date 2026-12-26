@@ -13,6 +13,14 @@
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
+  /* Thin scrollbars. With a mouse they show only while it is over their area; their room is always kept, so nothing moves. */
+  * { --bar: #5c5e66; }
+  @media (hover: hover) { * { --bar: transparent; } :hover { --bar: #5c5e66; } } /* a variable: Chrome doesn't redraw the bar for :hover::-webkit-scrollbar-thumb */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--bar); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: #777a83; }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--bar) transparent; } } /* Firefox */
   body {
     font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--text);
@@ -195,13 +203,14 @@
   /* An agent's header: the name side never gets cut off to keep the middle exactly centred. */
   main > header.agent .left { min-width: max-content; }
   main > header.agent .title { max-width: none; }
-  main { container-type: inline-size; }
-  @container (max-width: 920px) { /* no room for all three: harness and model get their own centred row */
-    main > header.agent { flex-wrap: wrap; row-gap: 4px; }
-    main > header.agent .left { min-width: 0; }
-    main > header.agent .title { flex: 0 1 auto; min-width: 0; }
-    main > header .runs { order: 3; flex: 1 0 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
-  }
+  /* No room for all of it (fitHeader): the model gets its own centred row, and if that isn't enough, the buttons join it there. */
+  main > header.agent.tight { flex-wrap: wrap; row-gap: 4px; }
+  main > header.agent.tight .left { min-width: 0; }
+  main > header.agent.tight .title { flex: 0 1 auto; min-width: 0; }
+  main > header.tight .runs { order: 3; flex: 1 0 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+  main > header.agent.tighter .left { flex-basis: calc(100% - 90px); }
+  main > header.agent.tighter .runs { flex: 1 1 auto; text-align: left; }
+  main > header.agent.tighter .edit { order: 4; flex: 0 1 auto; min-width: 0; margin-left: auto; flex-wrap: wrap; }
   /* who can see the open channel, as in Discord; a drawer where there is no room beside the messages */
   #members { background: var(--panel); min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
   #members h2:first-child { margin-top: 18px; }
@@ -993,7 +1002,7 @@ async function renderMain() {
   $("input").placeholder = conv?.kind === "channel" ? `Message #${conv.name}` : `Message ${conv ? convLabel(conv) : person.display_name}`;
   if ((conv?.id ?? null) !== renderedConv || !$("note").textContent) { $("note").className = "note"; $("note").textContent = noteText(conv); }
 
-  renderReplying(); renderPins();
+  renderReplying(); renderPins(); fitHeader();
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
   if (pageStart && pageStart.conv !== conv.id) pageStart = null;
   const box = $("messages");
@@ -1018,14 +1027,24 @@ async function renderMain() {
 
 let headerPerson = null;
 
-// "Harness: Claude-Code • Model: …" for the agent in the header; the model as its harness reports it.
+// "Model: …" for the agent in the header, as its harness reports it.
 function renderRuns() {
   const p = headerPerson && headerPerson.kind !== "human" ? headerPerson : null;
-  const harness = (p?.harness || "").replace(/(^|-)[a-z]/g, (x) => x.toUpperCase());
-  const text = [harness && `Harness: ${harness}`, p?.model && `Model: ${p.model}`].filter(Boolean).join(" • ");
+  const text = p?.model ? `Model: ${p.model}` : "";
   $("mainHeader").classList.toggle("agent", !!p);
   $("runs").textContent = $("runs").title = text; $("runs").hidden = !text;
 }
+// How much fits depends on the texts as well as the width, so measure it.
+function fitHeader() {
+  const h = $("mainHeader"), cut = (el) => el.scrollWidth > el.clientWidth;
+  h.classList.remove("tight", "tighter");
+  if (!h.classList.contains("agent")) return;
+  const room = h.getBoundingClientRect().right - parseFloat(getComputedStyle(h).paddingRight) + 1;
+  if ([...h.children].every((el) => el.getBoundingClientRect().right <= room)) return;
+  h.classList.add("tight");
+  if (cut($("title")) || cut($("info"))) h.classList.add("tighter");
+}
+new ResizeObserver(fitHeader).observe(document.querySelector("main"));
 
 // Edit one field of the participant in the header, in place of its title.
 function editInPlace(value, placeholder, save) {
