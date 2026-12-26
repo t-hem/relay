@@ -5772,7 +5772,7 @@ Your roster is full (1 of 1, stopped teammates and hires under way included). Us
 
 ## Error from stop_teammate
 
-Agt_5bfa9f51 isn't running in a Switchboard terminal Relay knows of.
+Agt_477fbeb7 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

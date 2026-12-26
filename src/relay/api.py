@@ -78,6 +78,11 @@ class ChannelUpdate(BaseModel):
 class RoleBody(BaseModel):
     description: str = ""
     grants: list[str] = []
+    denies: list[str] = []
+
+
+class RoleOrder(BaseModel):
+    ids: list[str]
 
 
 class RolesBody(BaseModel):
@@ -772,7 +777,11 @@ def create_app(
 
     @app.put("/ui/roles/{role_id}")
     def ui_save_role(role_id: str, body: RoleBody) -> dict[str, Any]:
-        return store.save_role(role_id, body.description, body.grants, actor=HUMAN_ID)
+        return store.save_role(role_id, body.description, body.grants, actor=HUMAN_ID, denies=body.denies)
+
+    @app.put("/ui/role-order")
+    def ui_order_roles(body: RoleOrder) -> list[dict[str, Any]]:
+        return store.order_roles(body.ids, actor=HUMAN_ID)
 
     @app.delete("/ui/roles/{role_id}")
     def ui_delete_role(role_id: str) -> dict[str, Any]:

@@ -76,9 +76,10 @@
   .chanitem:hover { background: #35373c; color: var(--text); }
   .chanitem.active { background: #404249; color: #fff; }
   .chanitem.archived { opacity: .6; }
-  #groupItems { display: flex; flex-direction: column; gap: 2px; }
+  #groupItems, #roleItems { display: flex; flex-direction: column; gap: 2px; }
   .grouprow { display: flex; align-items: center; border-radius: 4px; user-select: none; } .grouprow .chanitem { min-width: 0; }
   .grouprow .chanitem .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grouprow.fixed { padding-left: 22px; }
   .grouprow .grip { flex: none; width: 22px; height: 32px; padding: 0; border: 0; background: none; color: var(--faint); font: inherit; cursor: grab; touch-action: none; }
   .grouprow .grip:hover, .grouprow .grip:focus-visible { color: var(--text); }
   .grouprow.dragging { background: var(--active); box-shadow: 0 2px 10px rgba(0,0,0,.45); } .grouprow.dragging * { cursor: grabbing; }
@@ -442,7 +443,7 @@
             </div>
             <div class="setting" id="set-overrides">
               <h3>Permission overrides</h3>
-              <p>Change what a role or one participant may do in this channel only. Inherit uses their roles. A role's override wins over the one for everyone, and a participant's own wins over its roles'. If two of an agent's roles disagree, Deny wins.</p>
+              <p>Change what a role or one participant may do in this channel only. What you set for one participant comes first, then what you set for its roles, in the order of the Roles page. Inherit passes on to the next, and in the end to the roles themselves.</p>
               <div class="numbers"><label class="wide">For <select id="ovSubject"></select></label></div>
               <div id="ovRows"></div><div class="err"></div>
             </div>
@@ -461,6 +462,7 @@
         <div class="chanwrap">
           <div class="chanlist">
             <div id="roleItems"></div>
+            <p class="actnote">The topmost role counts first. Drag to change the order. everyone is always last.</p>
             <form id="roleNew" class="chanform"><input id="roleNewName" placeholder="new-role" maxlength="24" autocomplete="off"><button type="submit">Create</button></form>
             <div class="err" id="roleNewErr"></div>
           </div>
@@ -482,7 +484,7 @@
             </div>
             <div class="setting" id="set-effective">
               <h3>Check what someone can do</h3>
-              <p>Everything one participant may do, from all its roles together, optionally in one channel with its overrides.</p>
+              <p>Everything one participant may do, and what decided it, optionally in one channel.</p>
               <div class="numbers"><label class="wide">Who <select id="effWho"></select></label><label>Where <select id="effWhere"></select></label></div>
               <div id="effRows"></div>
             </div>
@@ -1195,6 +1197,49 @@ $("chanName").addEventListener("change", () => patchChannel({ name: $("chanName"
 $("chanTopic").addEventListener("change", () => patchChannel({ topic: $("chanTopic").value }));
 $("chanArchive").addEventListener("click", () => patchChannel({ archived: !chan()?.archived }));
 
+// -- lists sorted by dragging: groups and roles --------------------------------------
+
+// A mouse can take a row anywhere, a finger only by its handle, so that the page still scrolls. The rows it
+// passes move around it: moving the dragged row itself would end the browser's touch.
+let dragged = null;  // nothing is redrawn meanwhile
+const gripHtml = (name) => `<button type="button" class="grip" title="Drag, or use the arrow keys" aria-label="Move ${esc(name)} up or down">⠿</button>`;
+function gripFocus(box) {  // redrawing keeps the handle that has the focus
+  const at = document.activeElement?.matches(".grip") && box.contains(document.activeElement) ? document.activeElement.closest(".grouprow").dataset.id : null;
+  return () => { if (at) box.querySelector(`.grouprow[data-id="${CSS.escape(at)}"] .grip`)?.focus(); };
+}
+function sortable(box, save, redraw) {
+  const movable = (el) => el?.matches(".grouprow:not(.fixed)");
+  const rowIds = () => [...box.querySelectorAll(".grouprow:not(.fixed)")].map((r) => r.dataset.id);
+  box.addEventListener("pointerdown", (e) => {
+    const row = e.target.closest(".grouprow");
+    if (!movable(row) || e.button || (e.pointerType !== "mouse" && !e.target.closest(".grip"))) return;
+    const from = e.clientY, before = rowIds().join(), stop = new AbortController(), on = { signal: stop.signal };
+    document.addEventListener("pointermove", (m) => {
+      if (m.pointerId !== e.pointerId || (!dragged && (Math.abs(m.clientY - from) < 5 || !row.isConnected))) return;
+      dragged = row; row.classList.add("dragging");
+      for (let up; movable(up = row.previousElementSibling) && m.clientY < up.getBoundingClientRect().top + up.offsetHeight / 2;) row.after(up);
+      for (let down; movable(down = row.nextElementSibling) && m.clientY > down.getBoundingClientRect().top + down.offsetHeight / 2;) row.before(down);
+    }, on);
+    const end = (keep) => {
+      stop.abort(); if (!dragged) return;
+      const ids = rowIds(); dragged = null;
+      // The click that ends a drag must not select the row. It comes right after this, or not at all.
+      const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
+      document.addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => document.removeEventListener("click", eat, true));
+      if (keep && ids.join() !== before) save(ids); else redraw();
+    };
+    document.addEventListener("pointerup", (u) => { if (u.pointerId === e.pointerId) end(true); }, on);
+    document.addEventListener("pointercancel", (u) => { if (u.pointerId === e.pointerId) end(false); }, on);
+  });
+  box.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!step || !e.target.matches(".grip")) return;
+    e.preventDefault();
+    const ids = rowIds(), i = ids.indexOf(e.target.closest(".grouprow").dataset.id), j = i + step;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]]; save(ids);
+  });
+}
+
 // -- roles ---------------------------------------------------------------------
 
 let roles = [], perms = [], roleSel = null, roleDraft = null;
@@ -1208,31 +1253,37 @@ async function loadRoles() {
   renderRoles();
 }
 const role = () => roles.find((r) => r.id === roleSel);
+const effectsOf = (r) => new Map([...r.grants.map((k) => [k, "allow"]), ...r.denies.map((k) => [k, "deny"])]);
+const effectSelect = (key, v) => `<select data-perm="${esc(key)}" aria-label="${esc(key)}">${["inherit", "allow", "deny"].map((e) => `<option value="${e}"${e === v ? " selected" : ""}>${e[0].toUpperCase() + e.slice(1)}</option>`).join("")}</select>`;
 function renderRoles() {
-  if ($("modal").hidden || modalTab !== "roles") return;
-  $("roleItems").innerHTML = roles.map((r) => `<button type="button" class="chanitem${r.id === roleSel ? " active" : ""}" data-id="${esc(r.id)}">${esc(r.id)}${r.builtin ? '<span class="sub">built in</span>' : ""}</button>`).join("");
+  if ($("modal").hidden || modalTab !== "roles" || dragged) return;
+  const refocus = gripFocus($("roleItems"));
+  $("roleItems").innerHTML = roles.map((r) => `<div class="grouprow${r.id === "everyone" ? " fixed" : ""}" data-id="${esc(r.id)}">${r.id === "everyone" ? "" : gripHtml(r.id)}<button type="button" class="chanitem${r.id === roleSel ? " active" : ""}" data-id="${esc(r.id)}"><span class="n">${esc(r.id)}</span>${r.builtin ? '<span class="sub">built in</span>' : ""}</button></div>`).join("");
+  refocus();
   const r = role();
   $("roleEdit").hidden = !r;
   if (!r) return;
-  if (!roleDraft) roleDraft = { description: r.description, grants: new Set(r.grants) };
+  if (!roleDraft) roleDraft = { description: r.description, effects: effectsOf(r) };
   $("roleTitle").textContent = r.id;
-  $("roleHint").textContent = r.id === "everyone" ? "Every agent has these. Apps don't: they have only the roles they're given."
-    : r.id === "app" ? "" : "Adds to what everyone grants: an agent with this role can also do everything the everyone role allows.";
+  $("roleHint").textContent = r.id === "everyone" ? "Every agent has this role, after all its others. Nothing comes after it, so Inherit means not allowed. Apps don't have it: they have only the roles they're given."
+    : "Inherit leaves it to the next role down that the agent has. If none of them allows it, it isn't allowed. A channel's own overrides come before this.";
   if (document.activeElement !== $("roleDesc")) $("roleDesc").value = roleDraft.description;
   const q = $("permFilter").value.trim().toLowerCase();
+  const saved = effectsOf(r);
   $("permRows").innerHTML = GROUP_ORDER.map((g) => {
     const rows = perms.filter((p) => p.group === g && (!q || (p.key + " " + p.consequence).toLowerCase().includes(q)));
     if (!rows.length) return "";
     return `<div class="permgroup">${esc(g)}</div>` + rows.map((p) => {
-      const on = roleDraft.grants.has(p.key), was = r.grants.includes(p.key);
-      return `<label class="permrow${on !== was ? " changed" : ""}"><input type="checkbox" data-perm="${esc(p.key)}"${on ? " checked" : ""}><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}${p.channel_scoped ? " <i>(can be overridden per channel)</i>" : ""}</span></label>`;
+      const now = roleDraft.effects.get(p.key) || "inherit", was = saved.get(p.key) || "inherit";
+      return `<div class="permrow${now !== was ? " changed" : ""}"><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}${p.channel_scoped ? " <i>(can be overridden per channel)</i>" : ""}</span>${effectSelect(p.key, now)}</div>`;
     }).join("");
   }).join("");
-  const added = [...roleDraft.grants].filter((k) => !r.grants.includes(k)), removed = r.grants.filter((k) => !roleDraft.grants.has(k));
+  const turned = (effect) => perms.map((p) => p.key).filter((k) => (roleDraft.effects.get(k) || "inherit") === effect && (saved.get(k) || "inherit") !== effect);
+  const [allows, denies, inherits] = ["allow", "deny", "inherit"].map(turned);
   const descChanged = roleDraft.description !== r.description;
-  const dirty = added.length || removed.length || descChanged;
+  const dirty = allows.length || denies.length || inherits.length || descChanged;
   const members = r.members === "all agents" ? "every agent" : `${r.members.length} member${r.members.length === 1 ? "" : "s"}`;
-  $("roleDiff").textContent = dirty ? [added.length && `Grants ${added.join(", ")}`, removed.length && `Takes away ${removed.join(", ")}`, descChanged && "Changes the description"].filter(Boolean).join(". ") + `. Affects ${members}.` : "";
+  $("roleDiff").textContent = dirty ? [allows.length && `Allows ${allows.join(", ")}`, denies.length && `Denies ${denies.join(", ")}`, inherits.length && `Inherits ${inherits.join(", ")}`, descChanged && "Changes the description"].filter(Boolean).join(". ") + `. Affects ${members}.` : "";
   $("roleSave").disabled = $("roleReset").disabled = !dirty;
   $("roleDelete").hidden = r.builtin;
   if (r.members === "all agents") {
@@ -1266,9 +1317,16 @@ $("roleItems").addEventListener("click", (e) => {
   const b = e.target.closest(".chanitem"); if (!b) return;
   roleSel = b.dataset.id; roleDraft = null; renderRoles();
 });
+async function orderRoles(ids) {
+  const err = $("roleNewErr"); err.textContent = "";
+  roles = [...ids, "everyone"].map((id) => roles.find((r) => r.id === id)).filter(Boolean); renderRoles();
+  try { roles = await api("/ui/role-order", { method: "PUT", body: JSON.stringify({ ids }) }); renderRoles(); }
+  catch (e) { await loadRoles(); err.textContent = e.message; }
+}
+sortable($("roleItems"), orderRoles, renderRoles);
 $("permRows").addEventListener("change", (e) => {
   const k = e.target.dataset.perm; if (!k) return;
-  if (e.target.checked) roleDraft.grants.add(k); else roleDraft.grants.delete(k);
+  if (e.target.value === "inherit") roleDraft.effects.delete(k); else roleDraft.effects.set(k, e.target.value);
   renderRoles();
 });
 $("permFilter").addEventListener("input", renderRoles);
@@ -1276,13 +1334,14 @@ $("roleDesc").addEventListener("input", () => { roleDraft.description = $("roleD
 $("roleReset").addEventListener("click", () => { roleDraft = null; renderRoles(); });
 $("effWho").addEventListener("change", loadEffective);
 $("effWhere").addEventListener("change", loadEffective);
-async function saveRole(id, description, grants, errBox) {
+async function saveRole(id, description, effects, errBox) {
   errBox.textContent = "";
-  try { await api(`/ui/roles/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ description, grants }) }); return true; }
+  const said = (effect) => [...effects].filter(([, e]) => e === effect).map(([k]) => k);
+  try { await api(`/ui/roles/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ description, grants: said("allow"), denies: said("deny") }) }); return true; }
   catch (e) { errBox.textContent = e.message; return false; }
 }
 $("roleSave").addEventListener("click", async () => {
-  if (await saveRole(roleSel, roleDraft.description, [...roleDraft.grants], $("set-role").querySelector(".err"))) { roleDraft = null; await loadRoles(); }
+  if (await saveRole(roleSel, roleDraft.description, roleDraft.effects, $("set-role").querySelector(".err"))) { roleDraft = null; await loadRoles(); }
 });
 $("roleDelete").addEventListener("click", async () => {
   const err = $("set-role").querySelector(".err"); err.textContent = "";
@@ -1292,6 +1351,7 @@ $("roleDelete").addEventListener("click", async () => {
 $("roleNew").addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = $("roleNewName").value.trim().toLowerCase();
+  if (roles.some((r) => r.id === id)) { $("roleNewErr").textContent = `There is already a role ${id}.`; return; }
   if (await saveRole(id, "", [], $("roleNewErr"))) { $("roleNewName").value = ""; roleSel = id; roleDraft = null; await loadRoles(); }
 });
 $("set-members").addEventListener("click", async (e) => {
@@ -1311,7 +1371,7 @@ $("set-members").addEventListener("click", async (e) => {
 
 // -- mention groups --------------------------------------------------------------
 
-let groups = [], groupSel = null, dragged = null;
+let groups = [], groupSel = null;
 const COLORS = ["#1abc9c", "#2ecc71", "#3498db", "#9b59b6", "#e91e63", "#f1c40f", "#e67e22", "#e74c3c", "#95a5a6", "#607d8b",
   "#11806a", "#1f8b4c", "#206694", "#71368a", "#ad1457", "#c27c0e", "#a84300", "#992d22", "#979c9f", "#546e7a"];
 async function loadGroups() {
@@ -1323,13 +1383,13 @@ const group = () => groups.find((g) => g.id === groupSel);
 function renderGroups() {
   if ($("modal").hidden || modalTab !== "groups") return;
   if (dragged) return;  // drawn again once it is dropped
-  const grip = document.activeElement?.matches(".grip") ? document.activeElement.closest(".grouprow").dataset.id : null;
+  const refocus = gripFocus($("groupItems"));
   $("groupHint").hidden = groups.length < 2;
-  $("groupItems").innerHTML = groups.map((g) => `<div class="grouprow" data-id="${g.id}"><button type="button" class="grip" title="Drag, or use the arrow keys" aria-label="Move @${esc(g.name)} up or down">⠿</button><button type="button" class="chanitem${g.id === groupSel ? " active" : ""}" data-id="${g.id}"><span class="n"${g.color ? ` style="color:${esc(g.color)}"` : ""}>@${esc(g.name)}</span><span class="sub">${g.members.length}</span></button></div>`).join("") || '<div class="empty">No groups yet</div>';
+  $("groupItems").innerHTML = groups.map((g) => `<div class="grouprow" data-id="${g.id}">${gripHtml("@" + g.name)}<button type="button" class="chanitem${g.id === groupSel ? " active" : ""}" data-id="${g.id}"><span class="n"${g.color ? ` style="color:${esc(g.color)}"` : ""}>@${esc(g.name)}</span><span class="sub">${g.members.length}</span></button></div>`).join("") || '<div class="empty">No groups yet</div>';
   const g = group();
   $("groupEdit").hidden = !g;
   if (!g) return;
-  if (grip) $("groupItems").querySelector(`.grouprow[data-id="${grip}"] .grip`)?.focus();
+  refocus();
   $("groupTitle").textContent = "@" + g.name; $("groupTitle").style.color = g.color || "";
   if (document.activeElement !== $("groupCustom")) $("groupColors").innerHTML = `<button type="button" class="none${g.color ? "" : " on"}" data-color="">None</button>` + COLORS.map((c) =>
     `<button type="button" data-color="${c}" class="${c === g.color ? "on" : ""}" style="background:${c}" title="${c}" aria-label="${c}" aria-pressed="${c === g.color}">${c === g.color ? "✓" : ""}</button>`).join("")
@@ -1353,41 +1413,11 @@ $("groupColors").addEventListener("click", (e) => { const b = e.target.closest("
 $("groupColors").addEventListener("change", (e) => { if (e.target.id === "groupCustom") { e.target.blur(); setColor(e.target.value); } });
 async function orderGroups(ids) {
   const err = $("groupNewErr"); err.textContent = "";
-  groups = ids.map((id) => groups.find((g) => g.id === id)); renderGroups();
+  ids = ids.map(Number); groups = ids.map((id) => groups.find((g) => g.id === id)); renderGroups();
   try { groups = await api("/ui/group-order", { method: "PUT", body: JSON.stringify({ ids }) }); renderGroups(); }
   catch (e) { await loadGroups(); err.textContent = e.message; }
 }
-// Dragging: a mouse can take a row anywhere, a finger only by its handle, so that the page still scrolls.
-// The rows it passes move around it: moving the dragged row itself would end the browser's touch.
-const rowIds = () => [...$("groupItems").querySelectorAll(".grouprow")].map((r) => Number(r.dataset.id));
-$("groupItems").addEventListener("pointerdown", (e) => {
-  const row = e.target.closest(".grouprow");
-  if (!row || e.button || (e.pointerType !== "mouse" && !e.target.closest(".grip"))) return;
-  const from = e.clientY, stop = new AbortController(), on = { signal: stop.signal };
-  document.addEventListener("pointermove", (m) => {
-    if (m.pointerId !== e.pointerId || (!dragged && (Math.abs(m.clientY - from) < 5 || !row.isConnected))) return;
-    dragged = row; row.classList.add("dragging");
-    for (let up; (up = row.previousElementSibling) && m.clientY < up.getBoundingClientRect().top + up.offsetHeight / 2;) row.after(up);
-    for (let down; (down = row.nextElementSibling) && m.clientY > down.getBoundingClientRect().top + down.offsetHeight / 2;) row.before(down);
-  }, on);
-  const end = (keep) => {
-    stop.abort(); if (!dragged) return;
-    const ids = rowIds(); dragged = null;
-    // The click that ends a drag must not select the group. It comes right after this, or not at all.
-    const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
-    document.addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => document.removeEventListener("click", eat, true));
-    if (keep && ids.join() !== groups.map((g) => g.id).join()) orderGroups(ids); else loadGroups();
-  };
-  document.addEventListener("pointerup", (u) => { if (u.pointerId === e.pointerId) end(true); }, on);
-  document.addEventListener("pointercancel", (u) => { if (u.pointerId === e.pointerId) end(false); }, on);
-});
-$("groupItems").addEventListener("keydown", (e) => {
-  const step = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!step || !e.target.matches(".grip")) return;
-  e.preventDefault();
-  const ids = rowIds(), i = ids.indexOf(Number(e.target.closest(".grouprow").dataset.id)), j = i + step;
-  if (j < 0 || j >= ids.length) return;
-  [ids[i], ids[j]] = [ids[j], ids[i]]; orderGroups(ids);
-});
+sortable($("groupItems"), orderGroups, renderGroups);
 $("groupDelete").addEventListener("click", async () => {
   const err = $("set-group").querySelector(".err"); err.textContent = "";
   try { await api(`/ui/groups/${groupSel}`, { method: "DELETE" }); groupSel = null; await loadGroups(); } catch (e) { err.textContent = e.message; }
@@ -1524,7 +1554,7 @@ function renderOverrides() {
   for (const o of sel.options) { const n = marks.get(o.value); if (n && !o.textContent.includes("(")) o.textContent += ` (${n} override${n === 1 ? "" : "s"})`; }
   $("ovRows").innerHTML = perms.filter((p) => p.channel_scoped).map((p) => {
     const v = set(p.key);
-    return `<div class="permrow${v !== "inherit" ? " changed" : ""}"><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}</span><select data-perm="${esc(p.key)}">${["inherit", "allow", "deny"].map((e) => `<option value="${e}"${e === v ? " selected" : ""}>${e[0].toUpperCase() + e.slice(1)}</option>`).join("")}</select></div>`;
+    return `<div class="permrow${v !== "inherit" ? " changed" : ""}"><span class="key">${esc(p.key)}</span><span class="what">${esc(p.consequence)}</span>${effectSelect(p.key, v)}</div>`;
   }).join("");
 }
 $("ovSubject").addEventListener("change", renderOverrides);

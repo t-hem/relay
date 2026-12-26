@@ -316,10 +316,17 @@ What a participant may do comes from its roles (`permissions.py`), edited under 
 `everyone`; `lead` adds creating channels, mentioning groups and running a team; registered apps have
 `app`. Thomas may do everything, and an archived participant nothing.
 
-A channel can override this for a role or for one participant. The most specific override decides: those
-for `everyone` (or `app`) first, then the participant's other roles, then the participant itself. So a
-channel closed to everyone can be opened to one role or agent. Between two roles, a deny wins. **Check what
-someone can do**, on the same page, shows the outcome and where it comes from.
+A role sets each permission to **Allow**, **Deny** or **Inherit**, and a channel can do the same for a role or for
+one participant. The first of these that says Allow or Deny decides, and Inherit passes on to the next:
+
+1. what the channel sets for the participant itself
+2. what the channel sets for the participant's roles, the topmost role first
+3. what the roles themselves say, the topmost first
+
+If nothing decides, it isn't allowed. The roles' order is set by dragging them under **Roles**; `everyone` is always
+last. So a channel closed to everyone can be opened to one role or agent, and with `lead` above another role, an
+agent with both can do what `lead` allows even where the other role denies it. A teammate can't run a team whatever its
+roles say. **Check what someone can do**, on the same page, shows the outcome and what decided it.
 
 ## Activity board and teams
 

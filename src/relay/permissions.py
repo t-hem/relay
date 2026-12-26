@@ -3,13 +3,13 @@
 Evaluation, for one participant, one permission and optionally one channel:
 1. Thomas (the operator) is allowed everything.
 2. Hard restrictions: an archived participant is allowed nothing.
-3. The union of the grants of the participant's roles. Every agent has `everyone`; apps (kind
-   'app') have only the roles they are given.
-4. In a channel, its overrides for channel-scoped permissions, from the most general to the most
-   specific: those for `everyone` (or `app`), then the participant's other roles, then the
-   participant itself. The most specific one that says allow or deny decides, so a channel denied
-   to everyone can still be opened to a role or to one agent. Between two roles, a deny wins.
-5. Anything not allowed is denied.
+3. In a channel, for channel-scoped permissions: what the channel sets for the participant itself,
+   then what it sets for the participant's roles, the topmost role first.
+4. What the participant's roles themselves say, the topmost first.
+5. Anything still open is denied.
+The first of these that says allow or deny decides; "inherit" passes on to the next. Thomas orders the
+roles in the web page. Every agent has `everyone`, which is always the last; apps (kind 'app') have
+only the roles they are given.
 
 A role grants authority; a mention group (mentions.py) never does. Team operations add an
 ownership check on top of their permission (teams.py).
@@ -42,6 +42,8 @@ PERMISSIONS: dict[str, tuple[str, str, bool]] = {
     "team.resume": ("teams", "Bring back stopped teammates of their own team", False),
     "team.stop": ("teams", "Stop their own team's teammates", False),
 }
+# Until Thomas orders them: lead, their own roles, app. `everyone` stays last.
+ROLE_ORDER = f"roles.id = '{EVERYONE}', roles.position, roles.id = '{APP}', roles.id != '{LEAD}', roles.id"
 GROUPS = ("messages", "channels", "teams", "tasks")
 
 BUILTIN_ROLES: dict[str, tuple[str, list[str]]] = {
@@ -77,10 +79,11 @@ class PermissionsMixin:
     # -- evaluation -----------------------------------------------------------------------------
 
     def _roles_of(self, c: Any, row: Any) -> list[str]:
+        """The participant's roles, the one that counts most first."""
         roles = [r["role_id"] for r in c.execute(
-            "SELECT role_id FROM participant_roles WHERE participant_id = ? ORDER BY role_id", (row["id"],))]
+            f"SELECT role_id FROM participant_roles JOIN roles ON roles.id = role_id WHERE participant_id = ? ORDER BY {ROLE_ORDER}", (row["id"],))]
         if row["kind"] == "agent" and EVERYONE not in roles:
-            roles.insert(0, EVERYONE)
+            roles.append(EVERYONE)
         return roles
 
     def _allowed(self, c: Any, pid: str, permission: str, cid: int | None = None) -> bool:
@@ -100,24 +103,17 @@ class PermissionsMixin:
         if permission in ("team.spawn", "team.resume", "team.stop") and self._is_teammate(c, pid):
             return {"allowed": False, "source": "teammates can't run teams of their own"}
         roles = self._roles_of(c, row)
-        granted = [r["role_id"] for r in c.execute(
-            f"SELECT role_id FROM role_grants WHERE permission = ? AND role_id IN ({','.join('?' * len(roles))})",
-            [permission, *roles])] if roles else []
-        allowed, source = bool(granted), (f"role {granted[0]}" if granted else "no role grants it")
         if cid is not None and PERMISSIONS[permission][2]:
-            overrides = c.execute(
-                "SELECT subject_kind, subject_id, effect FROM channel_overrides WHERE conversation_id = ? AND permission = ?",
-                (cid, permission)).fetchall()
-            by_role = [o for o in overrides if o["subject_kind"] == "role" and o["subject_id"] in roles]
-            general = [o for o in by_role if o["subject_id"] in (EVERYONE, APP)]
-            specific = [o for o in by_role if o["subject_id"] not in (EVERYONE, APP)]
-            mine = [o for o in overrides if o["subject_kind"] == "participant" and o["subject_id"] == pid]
-            for layer in (general, specific, mine):
-                o = next((o for o in layer if o["effect"] == "deny"), None) or next(iter(layer), None)
-                if o is not None:
-                    allowed = o["effect"] == "allow"
-                    source = f"channel override: {o['effect']} for {o['subject_kind']} {o['subject_id']}"
-        return {"allowed": allowed, "source": source}
+            here = {(o["subject_kind"], o["subject_id"]): o["effect"] for o in c.execute(
+                "SELECT subject_kind, subject_id, effect FROM channel_overrides WHERE conversation_id = ? AND permission = ?", (cid, permission))}
+            for kind, who in (("participant", pid), *(("role", r) for r in roles)):
+                if effect := here.get((kind, who)):
+                    return {"allowed": effect == "allow", "source": f"channel override: {effect} for {kind} {who}"}
+        said = {r["role_id"]: r["effect"] for r in c.execute("SELECT role_id, effect FROM role_grants WHERE permission = ?", (permission,))}
+        for role in roles:
+            if effect := said.get(role):
+                return {"allowed": effect == "allow", "source": f"role {role}" + ("" if effect == "allow" else " denies it")}
+        return {"allowed": False, "source": "no role allows it"}
 
     def _require(self, c: Any, pid: str, permission: str, cid: int | None = None, what: str = "") -> None:
         from .store import Forbidden
@@ -158,13 +154,16 @@ class PermissionsMixin:
     # -- roles ----------------------------------------------------------------------------------
 
     def list_roles(self) -> list[dict[str, Any]]:
+        """The one that counts most first."""
         with self.tx() as c:
             out = []
-            for r in c.execute("SELECT * FROM roles ORDER BY builtin DESC, id"):
+            for r in c.execute(f"SELECT * FROM roles ORDER BY {ROLE_ORDER}"):
+                said = {g["permission"]: g["effect"] for g in c.execute(
+                    "SELECT permission, effect FROM role_grants WHERE role_id = ? ORDER BY permission", (r["id"],))}
                 out.append({
                     "id": r["id"], "description": r["description"], "builtin": bool(r["builtin"]),
-                    "grants": sorted(g["permission"] for g in c.execute(
-                        "SELECT permission FROM role_grants WHERE role_id = ?", (r["id"],))),
+                    "grants": [k for k, effect in said.items() if effect == "allow"],
+                    "denies": [k for k, effect in said.items() if effect == "deny"],
                     "members": ("all agents" if r["id"] == EVERYONE else sorted(m["participant_id"] for m in c.execute(
                         "SELECT participant_id FROM participant_roles WHERE role_id = ?", (r["id"],)))),
                 })
@@ -174,28 +173,49 @@ class PermissionsMixin:
         return [{"key": k, "group": g, "consequence": text, "channel_scoped": scoped}
                 for k, (g, text, scoped) in PERMISSIONS.items()]
 
-    def save_role(self, rid: str, description: str, grants: list[str], actor: str) -> dict[str, Any]:
+    def save_role(self, rid: str, description: str, grants: list[str], actor: str, denies: list[str] | None = None) -> dict[str, Any]:
+        """What a role allows (`grants`) and denies; it inherits the rest. A new one goes last, above `everyone`."""
         from .identity import HANDLE
         from .store import RelayError
 
         rid = rid.strip().lower()
         if not HANDLE.match(rid):
             raise RelayError("a role ID is 2-24 letters, digits, _ or -")
-        unknown = [g for g in grants if g not in PERMISSIONS]
+        denies = denies or []
+        unknown = [g for g in [*grants, *denies] if g not in PERMISSIONS]
         if unknown:
             raise RelayError(f"no permission {unknown[0]!r}")
+        if both := set(grants) & set(denies):
+            raise RelayError(f"{min(both)} can't be both allowed and denied")
+        after = {**dict.fromkeys(grants, "allow"), **dict.fromkeys(denies, "deny")}
         with self.tx() as c:
-            before = sorted(g["permission"] for g in c.execute("SELECT permission FROM role_grants WHERE role_id = ?", (rid,)))
+            before = {g["permission"]: g["effect"] for g in c.execute("SELECT permission, effect FROM role_grants WHERE role_id = ?", (rid,))}
             if c.execute("SELECT 1 FROM roles WHERE id = ?", (rid,)).fetchone() is None:
-                c.execute("INSERT INTO roles (id, description, builtin, created_at) VALUES (?, ?, 0, ?)",
+                c.execute("INSERT INTO roles (id, description, builtin, created_at, position)"
+                          " VALUES (?, ?, 0, ?, (SELECT MAX(position) + 1 FROM roles))",
                           (rid, description.strip(), time.time()))
             else:
                 c.execute("UPDATE roles SET description = ? WHERE id = ?", (description.strip(), rid))
             c.execute("DELETE FROM role_grants WHERE role_id = ?", (rid,))
-            c.executemany("INSERT INTO role_grants (role_id, permission) VALUES (?, ?)", [(rid, g) for g in sorted(set(grants))])
-            self._audit(c, actor, "role.saved", {"role": rid, "before": before, "after": sorted(set(grants))})
+            c.executemany("INSERT INTO role_grants (role_id, permission, effect) VALUES (?, ?, ?)", [(rid, k, effect) for k, effect in after.items()])
+            self._audit(c, actor, "role.saved", {"role": rid, "before": before, "after": after})
         self._emit("participants", {})
         return next(r for r in self.list_roles() if r["id"] == rid)
+
+    def order_roles(self, ids: list[str], actor: str) -> list[dict[str, Any]]:
+        """Thomas's order, the one that counts most first. One left out (made meanwhile) goes after the ones named."""
+        from .store import NotFound
+
+        with self.tx() as c:
+            now = [r["id"] for r in c.execute(f"SELECT id FROM roles ORDER BY {ROLE_ORDER}")]
+            ids = [i for i in dict.fromkeys(ids) if i != EVERYONE]
+            if missing := [i for i in ids if i not in now]:
+                raise NotFound(f"no role {missing[0]!r}")
+            order = ids + [i for i in now if i not in ids]
+            c.executemany("UPDATE roles SET position = ? WHERE id = ?", [(n, i) for n, i in enumerate(order)])
+            self._audit(c, actor, "role.ordered", {"before": now, "after": order})
+        self._emit("participants", {})
+        return self.list_roles()
 
     def delete_role(self, rid: str, actor: str) -> None:
         from .store import NotFound, RelayError

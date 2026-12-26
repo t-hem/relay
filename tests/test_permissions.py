@@ -87,7 +87,7 @@ def test_routes(store):
     body = client.get("/ui/roles").json()
     assert {r["id"] for r in body["roles"]} == {"everyone", "app", "lead"}
     assert any(p["key"] == "mention.here" for p in body["permissions"])
-    assert client.put(f"/ui/participants/{a}/roles", json={"roles": ["lead"]}).json()["roles"] == ["everyone", "lead"]
+    assert client.put(f"/ui/participants/{a}/roles", json={"roles": ["lead"]}).json()["roles"] == ["lead", "everyone"]
     assert client.put("/ui/roles/bad id", json={"grants": []}).status_code == 400
     assert client.put("/ui/channels/1/overrides", json={"subject_kind": "role", "subject_id": "lead",
                                                        "permission": "mention.here", "effect": "allow"}).status_code == 200
@@ -117,3 +117,68 @@ def test_a_channel_denied_to_everyone_can_be_opened_to_a_role_and_to_one_agent(s
     store.set_channel_override(ch, "participant", lead, "channel.view", "inherit", actor=HUMAN_ID)
     store.set_channel_override(ch, "role", "lead", "channel.view", "deny", actor=HUMAN_ID)
     assert not can(lead)
+
+
+def can(store, pid, permission, ch=None):
+    return store.effective_permissions(pid, ch)["permissions"][permission]["allowed"]
+
+
+def both(store):
+    """Thomas's example: lead may do everything, system-admin everything but teams, and one agent has both."""
+    a = agent(store, 1)
+    team = ["team.spawn", "team.resume", "team.stop"]
+    store.save_role("system-admin", "", ["channel.create", "mention.here"], actor=HUMAN_ID, denies=team)
+    store.set_participant_roles(a, ["system-admin", "lead"], actor=HUMAN_ID)
+    ch = store.create_channel("reports", created_by=HUMAN_ID)["id"]
+    store.set_channel_override(ch, "role", "everyone", "channel.view", "deny", actor=HUMAN_ID)
+    store.set_channel_override(ch, "role", "lead", "channel.view", "allow", actor=HUMAN_ID)
+    return a, ch
+
+
+def test_the_topmost_role_that_says_something_decides(store):
+    a, ch = both(store)
+    assert store.effective_permissions(a)["roles"] == ["lead", "system-admin", "everyone"]
+    assert can(store, a, "team.spawn") and can(store, a, "mention.here")  # the second only from system-admin
+    store.order_roles(["system-admin", "lead", "app"], actor=HUMAN_ID)
+    assert store.effective_permissions(a)["roles"] == ["system-admin", "lead", "everyone"]
+    assert not can(store, a, "team.spawn")
+    assert store.effective_permissions(a)["permissions"]["team.spawn"]["source"] == "role system-admin denies it"
+    store.save_role("system-admin", "", [], actor=HUMAN_ID)  # inherits now: one step down, to lead
+    assert can(store, a, "team.spawn") and not can(store, a, "mention.here")
+    assert can(store, a, "dm.send")  # and down to everyone
+
+
+def test_a_channel_goes_agent_then_roles_in_order_then_the_roles_themselves(store):
+    a, ch = both(store)
+    assert can(store, a, "channel.view", ch)
+    store.set_channel_override(ch, "role", "system-admin", "channel.view", "deny", actor=HUMAN_ID)
+    assert can(store, a, "channel.view", ch)  # lead is above
+    store.order_roles(["system-admin", "lead"], actor=HUMAN_ID)
+    assert not can(store, a, "channel.view", ch)
+    store.set_channel_override(ch, "role", "system-admin", "channel.view", "inherit", actor=HUMAN_ID)
+    assert can(store, a, "channel.view", ch)  # down to lead, in the channel
+    store.save_role("system-admin", "", [], actor=HUMAN_ID, denies=["channel.view"])
+    assert can(store, a, "channel.view", ch) and not can(store, a, "channel.view")  # the channel comes before any role
+    store.set_channel_override(ch, "participant", a, "channel.view", "deny", actor=HUMAN_ID)
+    assert not can(store, a, "channel.view", ch)
+
+
+def test_everyone_stays_last_and_new_roles_go_above_it(store):
+    ids = lambda: [r["id"] for r in store.list_roles()]  # noqa: E731
+    assert ids() == ["lead", "app", "everyone"]
+    store.save_role("xx", "", [], actor=HUMAN_ID)
+    store.order_roles(["everyone", "xx"], actor=HUMAN_ID)
+    assert ids() == ["xx", "lead", "app", "everyone"]
+    store.save_role("yy", "", [], actor=HUMAN_ID)
+    assert ids() == ["xx", "lead", "app", "yy", "everyone"]
+    with pytest.raises(Exception):
+        store.order_roles(["nope"], actor=HUMAN_ID)
+    with pytest.raises(Exception):
+        store.save_role("yy", "", ["dm.send"], actor=HUMAN_ID, denies=["dm.send"])
+
+
+def test_the_page_saves_denies_and_the_order(store):
+    client = TestClient(create_app(store, sweep_interval=0, switchboard_url=None))
+    r = client.put("/ui/roles/admin", json={"grants": ["dm.send"], "denies": ["team.spawn"]}).json()
+    assert (r["grants"], r["denies"]) == (["dm.send"], ["team.spawn"])
+    assert [r["id"] for r in client.put("/ui/role-order", json={"ids": ["admin", "lead"]}).json()] == ["admin", "lead", "app", "everyone"]

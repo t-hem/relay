@@ -3145,7 +3145,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3208,7 +3208,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3276,7 +3276,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3332,7 +3332,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3386,7 +3386,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3441,7 +3441,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3499,7 +3499,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3577,7 +3577,7 @@ Current activity: Moving billing to the new schema
 
 ## Error from stop_teammate
 
-Agt_46ad180c isn't running in a Switchboard terminal Relay knows of.
+Agt_a9c6546c isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken
@@ -3594,7 +3594,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
@@ -3649,7 +3649,7 @@ Model: opus
 Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
-Roles: everyone, lead
+Roles: lead, everyone
 Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
