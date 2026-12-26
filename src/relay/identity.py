@@ -161,6 +161,8 @@ class IdentityMixin:
                 c.execute("UPDATE participants SET username = NULL WHERE id = ?", (participant_id,))
             else:
                 handle, low = self._check_handle(c, name, participant_id)
+                # His spelling replaces the stored one, so a rename can change only the capitals.
+                c.execute("UPDATE handles SET handle = ? WHERE handle_lower = ?", (handle, low))
                 self._take_handle(c, participant_id, handle, low, "username")
         self._emit("participants", {})
         return self.get_participant(participant_id)

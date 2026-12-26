@@ -107,6 +107,13 @@ def test_operator_reset_keeps_old_handle_reserved(store):
         store.set_username(b, "ASH")
 
 
+def test_operator_can_change_only_the_capitals(store):
+    a = agent(store, "c1")
+    store.set_my_name(me(a), "ash")
+    assert store.set_username(a, "Ash")["username"] == "Ash"
+    assert store.get_participant(a)["username"] == "Ash"
+
+
 def test_resume_keeps_the_name_and_a_new_conversation_starts_unnamed(store):
     a = agent(store, "c1")
     store.set_my_name(me(a), "Ash")
