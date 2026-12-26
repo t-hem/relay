@@ -8,7 +8,7 @@ token, and nothing here creates Switchboard tasks, changes persistence (Switchbo
 teammate on its own, or starts one because a message arrived.
 
 Only launch configurations Thomas approved (host, Switchboard agent, folder; "profiles" in the code)
-can start new teammates, for the leads and applications he approved them for. A roster holds three
+can start new teammates, for the leads and applications they approved them for. A roster holds three
 teammates unless Thomas changes that, stopped ones and hires still under way included. A lead
 manages only its own team (team.spawn / team.resume / team.stop plus ownership), teammates can't
 run teams of their own, and finishing a task never stops anyone.

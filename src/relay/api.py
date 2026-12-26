@@ -3,14 +3,15 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from importlib import resources
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from . import files as file_limits
 from . import agentview, catalog, config, external_api, procs, switchboard
 from .db import Database
 from .identity import IdentityError
@@ -229,11 +230,15 @@ class DirectMessage(BaseModel):
     body: str = Field(min_length=1)
     delivery: str | None = None  # ignored: every DM wakes (older clients still send it)
     reply_to: int | None = None
+    files: list[str] = []  # IDs from uploading them
 
 
 class ChannelPost(BaseModel):
     body: str = Field(min_length=1)
     reply_to: int | None = None
+
+
+    files: list[str] = []  # IDs from uploading them
 
 
 class PinBody(BaseModel):
@@ -534,11 +539,74 @@ def create_app(
 
     @app.post("/v1/dms")
     async def send_dm(body: DirectMessage, me: Me, tool: ToolName = None) -> dict[str, Any]:
-        return await with_wakes(await asyncio.to_thread(store.send_dm, me, body.recipient_id, body.body, body.reply_to), tool)
+        return await with_wakes(await asyncio.to_thread(store.send_dm, me, body.recipient_id, body.body, body.reply_to, body.files), tool)
 
     @app.post("/v1/channels/{channel}/messages")
     async def post_to_channel(channel: str, body: ChannelPost, me: Me, tool: ToolName = None) -> dict[str, Any]:
-        return await with_wakes(await asyncio.to_thread(store.post_to_channel, me, channel, body.body, body.reply_to), tool)
+        return await with_wakes(await asyncio.to_thread(store.post_to_channel, me, channel, body.body, body.reply_to, body.files), tool)
+
+    # -- files (files.py) -----------------------------------------------------------------------
+
+    async def take_file(request: Request, who: str, name: str, size: int | None, sha256: str | None) -> dict[str, Any]:
+        """The request's body is the file, written to disk as it arrives."""
+        up = None
+        try:
+            up = await asyncio.to_thread(store.begin_upload, who, name, size)
+            async for data in request.stream():
+                await asyncio.to_thread(up.write, data)
+            if size is not None and up.size != size:
+                raise RelayError("the file changed or broke off while it was being sent; try again")
+        except BaseException as e:
+            if up is not None:
+                up.drop()
+            if isinstance(e, RelayError):  # take the rest, or the sender never gets to read why
+                with suppress(Exception):
+                    async with asyncio.timeout(20):
+                        async for _ in request.stream():
+                            pass
+            raise
+        return await asyncio.to_thread(store.finish_upload, up, sha256)
+
+    def give_file(who: str, file_id: str, view: bool = False) -> FileResponse:
+        """Only real images and, as plain text, text are ever shown by the browser. Everything else is saved."""
+        f, path = store.open_file(who, file_id)
+        shown = view and (f["image"] or f["text"])
+        kind = "application/octet-stream" if not shown else f["media_type"] if f["image"] else "text/plain; charset=utf-8"
+        return FileResponse(path, media_type=kind, filename=f["name"], content_disposition_type="inline" if shown else "attachment", headers={
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+            "Cache-Control": "private, max-age=3600, immutable"})  # a file never changes
+
+    @app.post("/v1/files")
+    async def upload_file(request: Request, me: Me, name: str, size: int | None = None, sha256: str | None = None) -> dict[str, Any]:
+        return await take_file(request, store._require_bound(me), name, size, sha256)
+
+    @app.get("/v1/files")
+    def list_files(me: Me, where: Annotated[str | None, Query(alias="with")] = None, limit: int = 30) -> list[dict[str, Any]]:
+        return store.list_files(store._require_bound(me), where, limit)
+
+    @app.get("/v1/files/{file_id}")
+    def get_file(file_id: str, me: Me) -> dict[str, Any]:
+        return store.open_file(store._require_bound(me), file_id)[0]
+
+    @app.get("/v1/files/{file_id}/content")
+    def file_content(file_id: str, me: Me) -> FileResponse:
+        return give_file(store._require_bound(me), file_id)
+
+    @app.get("/v1/files/{file_id}/lines")
+    def read_file(file_id: str, me: Me, start_line: int = 1, end_line: int | None = None) -> dict[str, Any]:
+        return store.read_file(store._require_bound(me), file_id, start_line, end_line)
+
+    @app.get("/v1/files/{file_id}/search")
+    def search_file(file_id: str, me: Me, text: str, context: int = 2, start_line: int = 1) -> dict[str, Any]:
+        return store.search_file(store._require_bound(me), file_id, text, context, start_line)
+
+    @app.post("/ui/files")
+    async def ui_upload_file(request: Request, name: str, size: int | None = None) -> dict[str, Any]:
+        return await take_file(request, HUMAN_ID, name, size, None)
+
+    @app.get("/ui/files/{file_id}/content")
+    def ui_file_content(file_id: str, view: bool = False) -> FileResponse:
+        return give_file(HUMAN_ID, file_id, view)
 
     @app.get("/v1/me/unread")
     def unread(me: Me) -> list[dict[str, Any]]:
@@ -631,11 +699,14 @@ def create_app(
             "participants": store.list_participants(),
             "conversations": store.list_conversations(),
             "wake_limits": store.wake_limits(),
+            "files": {"limits": store.file_limits(), "used": store.files_used()},
             "timezone": str(store.timezone()),
         }
 
     @app.put("/ui/settings/{key}")
     def ui_set_setting(key: str, body: SettingValue) -> dict[str, Any]:
+        if key in file_limits.LIMITS:
+            return {"limits": store.set_file_limit(key, body.value), "used": store.files_used()}
         if key == "team_size":
             return {"team_size": store.set_team_size(body.value)}
         if key == "timezone":
@@ -656,11 +727,11 @@ def create_app(
 
     @app.post("/ui/channels/{channel}/messages")
     def ui_post(channel: str, body: ChannelPost) -> dict[str, Any]:
-        return store.post_to_channel(OPERATOR, channel, body.body, body.reply_to)
+        return store.post_to_channel(OPERATOR, channel, body.body, body.reply_to, body.files)
 
     @app.post("/ui/dms")
     def ui_dm(body: DirectMessage) -> dict[str, Any]:
-        return store.send_dm(OPERATOR, body.recipient_id, body.body, body.reply_to)
+        return store.send_dm(OPERATOR, body.recipient_id, body.body, body.reply_to, body.files)
 
     @app.put("/ui/participants/{participant_id}/username")
     def ui_username(participant_id: str, body: Username) -> dict[str, Any]:

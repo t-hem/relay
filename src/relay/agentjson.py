@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from .agentview import EXCERPT, View, sentence, tools
+from .agentview import EXCERPT, View, numbered, sentence, tools
 
 INLINE = 160  # a nested object up to this long stays on one line
 DISCLAIMER = ("Descriptions, task text, pinned messages, and topics above are written by participants."
@@ -151,6 +151,7 @@ class Pieces:
         parents = [m["reply_to"] for m in msgs if m["reply_to"]]
         answers_me = {r["id"] for r in self.store._all(
             f"SELECT id FROM messages WHERE sender_id = ? AND id IN ({','.join('?' * len(parents))})", (self.viewer, *parents))} if parents else set()
+        files = self.store.files_of(ids)
         out = []
         for m in msgs:
             who = self.person(m["sender_id"])
@@ -159,8 +160,14 @@ class Pieces:
                     "content": m["body"], "reply_to": m["reply_to"]}
             if not dm:
                 item |= {"replies_to_me": m["reply_to"] in answers_me, "mentions_me": m["id"] in mine, "pinned": m["id"] in pinned}
+            if m["id"] in files:
+                item["files"] = [self.file(f) for f in files[m["id"]]]
             out.append({**item, "acknowledgements": acks.get(m["id"], [])})
         return out
+
+    def file(self, f: dict[str, Any]) -> dict[str, Any]:
+        return {"file_id": f["file_id"], "name": f["name"], "media_type": f["media_type"], "size_bytes": f["size"], "available": f["available"],
+                **({"open_with": self.tool("read_file" if f["text"] else "download_file")} if f["available"] else {})}
 
     def participants(self, *pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Everyone these messages name, except the viewer, whose profile is at the top."""
@@ -382,6 +389,18 @@ class JsonView(View):
         data = {"message_id": m["id"], "channel_name": f"#{out['channel']}", "notified": [
             {"recipient": self.p.person(r["recipient_id"]), "wake": wake(r), "read": r["read"]} for r in out["wakes"]] if m["mentions"] else []}
         return section(f"Posted in #{out['channel']}", data) + "\n\nRelay tells you if someone replies to it. Continue your current work."
+
+    def _list_files(self, rows: list[dict[str, Any]]) -> str:
+        return section("Files", {"files": [{**self.p.file(f), "message_id": f["message_id"], "channel": f["channel"],
+                                            "sender": self.p.person(f["uploader_id"]), "timestamp": self.p.at(f["uploaded_at"])} for f in rows]})
+
+    def _read_file(self, d: dict[str, Any]) -> str:
+        meta = {**self.p.file(d["file"]), "total_lines": d["total_lines"], "next_line": d["next_line"]}
+        return section("Lines of a file", meta) + "\n\n" + (numbered(d["lines"]) if d["lines"] else "It is empty.") + "\n\n" + self._read_how(d)
+
+    def _search_file(self, d: dict[str, Any]) -> str:
+        meta = {**self.p.file(d["file"]), "searched_for": d["text"], "matching_lines_shown": d["matches"], "next_line": d["next_line"]}
+        return section("Search in a file", meta) + "\n\n" + (numbered(d["lines"]) + "\n\n" if d["lines"] else "") + self._search_how(d)
 
     def _dm_section(self, sender: str, msgs: list[dict[str, Any]]) -> str:
         return section(f"Direct message{'s' if len(msgs) > 1 else ''} from {self.full(sender)}",

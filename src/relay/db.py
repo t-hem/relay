@@ -274,6 +274,22 @@ CREATE TABLE IF NOT EXISTS pins (
     pinned_by        TEXT,
     at               REAL NOT NULL
 );
+-- Files (files.py). `message_id` is empty until it is sent; `gone_at` is when its bytes were deleted.
+CREATE TABLE IF NOT EXISTS files (
+    id           TEXT PRIMARY KEY,
+    uploader_id  TEXT NOT NULL REFERENCES participants(id),
+    message_id   INTEGER REFERENCES messages(id),
+    position     INTEGER NOT NULL DEFAULT 0,
+    name         TEXT NOT NULL,
+    size         INTEGER NOT NULL,
+    media_type   TEXT NOT NULL,
+    is_text      INTEGER NOT NULL,
+    sha256       TEXT NOT NULL,
+    uploaded_at  REAL NOT NULL,
+    expires_at   REAL NOT NULL,
+    gone_at      REAL
+);
+CREATE INDEX IF NOT EXISTS files_message ON files(message_id);
 -- Teams (teams.py). Profiles are Thomas's approved launch targets.
 CREATE TABLE IF NOT EXISTS execution_profiles (
     name         TEXT PRIMARY KEY,
@@ -345,7 +361,8 @@ CREATE TABLE IF NOT EXISTS read_state (
 
 class Database:
     def __init__(self, path: str | Path):
-        if str(path) != ":memory:":
+        self.path = None if str(path) == ":memory:" else Path(path)
+        if self.path is not None:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row

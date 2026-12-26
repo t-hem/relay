@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from . import agentjson, agentview, config
 from .acks import AcksMixin
+from .files import FilesMixin
 from .activity import ActivityMixin
 from .external import ExternalMixin, hashed
 from .db import Database
@@ -175,7 +176,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
+class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -676,6 +677,8 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
                 (cutoff, cutoff),
             )
             dropped += self._expire_activities(c, _now())
+        if self.expire_files():
+            self._emit("ack", {})  # the page shows them as unavailable
         if dropped:
             self._emit("participants", {})
 
@@ -748,7 +751,7 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
 
     def _insert_message(
         self, c: Any, cid: int, sender: str, body: str, requested: str, recipient: str | None = None,
-        reply_to: int | None = None,
+        reply_to: int | None = None, files: list[str] | None = None,
     ) -> dict[str, Any]:
         requested = LEGACY_DELIVERY.get(requested, requested)
         if requested not in DELIVERY_MODES:
@@ -768,6 +771,8 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             (cid, sender, body, requested, granted, reason, self._check_reply_to(c, sender, cid, reply_to), _now()),
         )
         row = c.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+        if files:
+            self._attach_files(c, sender, row["id"], files)
         # The sender has read their own message, but not a DM that came while they were writing it.
         if recipient is None or sender == HUMAN_ID or not self._first_unread_dm(c, sender, cid):
             self._advance_cursor(c, sender, cid, row["id"])
@@ -777,7 +782,7 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
         msg["mentions"] = []
         return msg
 
-    def send_dm(self, caller: Caller, recipient_id: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
+    def send_dm(self, caller: Caller, recipient_id: str, body: str, reply_to: int | None = None, files: list[str] | None = None) -> dict[str, Any]:
         """Every DM asks to wake its recipient; it lands in the inbox instead when the recipient
         can't be woken right now (offline, not listening, or the per-pair limit), and says why."""
         sender = self._require_bound(caller)
@@ -791,23 +796,23 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
         with self.tx() as c:
             self._require(c, sender, "dm.send", what="sending a direct message")
             cid = self._dm(c, sender, recipient_id, create=True)
-            msg = self._insert_message(c, cid, sender, body, "immediate", recipient=recipient_id, reply_to=reply_to)
+            msg = self._insert_message(c, cid, sender, body, "immediate", recipient=recipient_id, reply_to=reply_to, files=files)
         self._emit("message", msg)
         return {"message": msg, "recipient_id": recipient_id}
 
-    def post_to_channel(self, caller: Caller, channel: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
+    def post_to_channel(self, caller: Caller, channel: str, body: str, reply_to: int | None = None, files: list[str] | None = None) -> dict[str, Any]:
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
         try:
-            return self._post(sender, channel, body, reply_to)
+            return self._post(sender, channel, body, reply_to, files)
         except Forbidden as e:
             if getattr(e, "audit", None):
                 with self.tx() as c:
                     self._audit(c, sender, "mention.refused", e.audit)
             raise
 
-    def _post(self, sender: str, channel: str, body: str, reply_to: int | None = None) -> dict[str, Any]:
+    def _post(self, sender: str, channel: str, body: str, reply_to: int | None = None, files: list[str] | None = None) -> dict[str, Any]:
         with self.tx() as c:
             row = self._channel_row(c, channel)
             if row["archived_at"] is not None:
@@ -822,7 +827,7 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
                 if author != sender and author not in targets and self._allowed(c, author, "channel.view", cid):
                     self._require(c, sender, "mention.user", cid, what="a reply to someone's post")
                     targets[author] = "reply"
-            msg = self._insert_message(c, cid, sender, body, "normal", reply_to=reply_to)
+            msg = self._insert_message(c, cid, sender, body, "normal", reply_to=reply_to, files=files)
             for pid, why in targets.items():
                 granted, reason = self._grant(c, pid, "immediate", sender, configured=why in CONFIGURED_REASONS)
                 c.execute(
@@ -895,6 +900,9 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             for table in ("message_acks", "ack_history"):
                 c.execute(f"DELETE FROM {table} WHERE message_id IN ({mmarks}) OR participant_id IN ({marks})", [*msgs, *ids])
             c.execute(f"DELETE FROM pins WHERE message_id IN ({mmarks})", msgs)
+            of = f"FROM files WHERE message_id IN ({mmarks}) OR uploader_id IN ({marks})"
+            files = [r["id"] for r in c.execute(f"SELECT id {of}", [*msgs, *ids])]
+            c.execute(f"DELETE {of}", [*msgs, *ids])
             c.execute(f"DELETE FROM messages WHERE id IN ({mmarks})", msgs)
             c.execute(f"DELETE FROM read_state WHERE participant_id IN ({marks}) OR conversation_id IN ({cmarks})",
                       [*ids, *convs])
@@ -906,6 +914,8 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             c.execute(f"UPDATE handles SET participant_id = NULL WHERE participant_id IN ({marks})", ids)
             self._strip_from_channel_lists(c, ids)
             c.execute(f"DELETE FROM participants WHERE id IN ({marks})", ids)
+        for fid in files:
+            (self.files_dir / fid).unlink(missing_ok=True)
         self._emit("participants", {})
         return {"participants": len(ids), "messages": len(msgs), "conversations": len(convs)}
 
@@ -969,9 +979,11 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
         for r in c.execute(f"SELECT * FROM message_acks WHERE message_id IN ({marks}) ORDER BY at", ids):
             acks.setdefault(r["message_id"], []).append({"participant_id": r["participant_id"], "status": r["status"], "note": r["note"], "at": r["at"],
                                                          "history": past.get((r["message_id"], r["participant_id"]), [])})
+        files = self.files_of(ids)
         for m in msgs:
             m["mentions"] = by_msg.get(m["id"], [])
             m["acks"] = acks.get(m["id"], [])
+            m["files"] = files.get(m["id"], [])
             m["wake_states"] = {pid: st for (mid, pid), st in transport.items() if mid == m["id"]}
             m["sender_name"] = names.get(m["sender_id"], m["sender_id"])
         return msgs
@@ -1354,6 +1366,7 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
 
         shown = [m["id"] for m in [*previous, *new]]
+        files = self.files_of(shown)
         acks: dict[int, list[str]] = {}
         for r in c.execute(f"SELECT a.*, a.at AS acked_at, a.status AS ack_status, p.* FROM message_acks a JOIN participants p ON p.id = a.participant_id"
                            f" WHERE a.message_id IN ({','.join('?' * len(shown))}) ORDER BY a.at", shown):
@@ -1369,7 +1382,7 @@ class Store(AcksMixin, ContactsMixin, ExternalMixin, IdentityMixin, ChannelsMixi
             if m["reply_to"]:
                 head.append(f"replies to your message {m['reply_to']}" if m["reply_to"] in answers_you
                             else f"replies to message {m['reply_to']}")
-            return agentview.message(head, m["body"]) + "".join(acks.get(m["id"], []))
+            return agentview.message(head, m["body"]) + agentview.file_lines(files.get(m["id"], []), me_row["harness"]) + "".join(acks.get(m["id"], []))
 
         out = [f"### #{name} · {others} new message{'s' if others != 1 else ''}"]
         if previous:

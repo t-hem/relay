@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 import httpx
 
+FILES = re.compile(r"^/(v1|ui)/files(/|$)")  # what files hold is never logged, only that they were sent or read
 MAX_BODY = 16_000  # characters kept of each body
 KEEP_POLLING = 3600.0
 KEEP_OTHER = 7 * 86400.0
@@ -164,20 +165,21 @@ class LogMiddleware:
             await self.app(scope, receive, send)
             return
         started = time.monotonic()
+        private = FILES.match(path) is not None
         request_body = bytearray()
         response_body = bytearray()
         status: list[int] = []
 
         async def receive_logged() -> dict:
             message = await receive()
-            if message["type"] == "http.request":
+            if message["type"] == "http.request" and not private:
                 request_body.extend(message.get("body", b""))
             return message
 
         async def send_logged(message: dict) -> None:
             if message["type"] == "http.response.start":
                 status.append(message["status"])
-            elif message["type"] == "http.response.body" and len(response_body) < MAX_BODY * 2:
+            elif message["type"] == "http.response.body" and not private and len(response_body) < MAX_BODY * 2:
                 response_body.extend(message.get("body", b""))
             await send(message)
 

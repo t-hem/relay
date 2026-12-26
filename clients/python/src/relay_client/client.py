@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
+import os
 import random
 import socket
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from websockets.asyncio.client import ClientConnection, connect
@@ -74,12 +77,18 @@ class Wake:
 
     `messages` is for the program: `message_id`, `sender_id`, `sender_username`, `channel` (None for a DM) and
     `reply_to` of each message behind the wake, as Relay recorded them, and `acknowledgements`, everyone's current status
-    on it (`participant_id`, `username`, `status`, `at`). A message of your own is there because of its acknowledgements. Check senders here, not in `text`."""
+    on it (`participant_id`, `username`, `status`, `at`), and `files` (`file_id`, `name`, `size`, `media_type`, `available`). A message of your own is there because of its acknowledgements. Check senders here, not in `text`."""
 
     id: str
     text: str
     message_ids: list[int] = field(default_factory=list)
     messages: list[dict[str, Any]] = field(default_factory=list)
+
+
+async def _chunks(f: Any, size: int) -> AsyncIterator[bytes]:
+    while size > 0 and (data := await asyncio.to_thread(f.read, min(1 << 20, size))):
+        size -= len(data)
+        yield data
 
 
 class RelayClient:
@@ -267,6 +276,51 @@ class RelayClient:
             return r.json()["text"] if r.status_code == 200 else None
         except (httpx.HTTPError, ValueError):
             return None
+
+    # -- files --------------------------------------------------------------------------------
+
+    async def upload(self, source: str | os.PathLike[str] | bytes, name: str | None = None) -> dict[str, Any]:
+        """Uploads a copy of a file (a path, or its bytes with a `name`) and returns its details. Attach it by
+        giving its `file_id` in the `files` of send_dm or post_to_channel, within a day. One upload goes with one message."""
+        if isinstance(source, bytes):
+            if not name:
+                raise ValueError("bytes need a name")
+            size, content = len(source), source
+        else:
+            name = name or os.path.basename(os.fspath(source))
+            with open(source, "rb") as f:  # read only as far as it reaches now
+                size = os.fstat(f.fileno()).st_size
+                return await self._upload(name, size, _chunks(f, size))
+        return await self._upload(name, size, content)
+
+    async def _upload(self, name: str, size: int, content: Any) -> dict[str, Any]:
+        try:
+            r = await self._http.post("/v1/files", params={"name": name, "size": size}, content=content, timeout=httpx.Timeout(30, read=120, write=120))
+        except httpx.HTTPError as e:
+            raise RelayUnavailable(str(e) or type(e).__name__) from e
+        return self._file_answer(r)
+
+    async def download(self, file_id: str) -> bytes:
+        """The whole file, checked against Relay's checksum."""
+        try:
+            meta = self._file_answer(await self._http.get(f"/v1/files/{quote(file_id, safe='')}"))
+            r = await self._http.get(f"/v1/files/{quote(file_id, safe='')}/content", timeout=httpx.Timeout(30, read=120))
+        except httpx.HTTPError as e:
+            raise RelayUnavailable(str(e) or type(e).__name__) from e
+        if r.is_error or hashlib.sha256(r.content).hexdigest() != meta["sha256"]:
+            raise RelayError(f"{meta['name']} didn't arrive complete")
+        return r.content
+
+    @staticmethod
+    def _file_answer(r: httpx.Response) -> dict[str, Any]:
+        if r.status_code == 401:
+            raise RelayAuthError("Relay doesn't accept this token")
+        if r.is_error:
+            try:
+                raise RelayError(str(r.json().get("error") or r.json()))
+            except ValueError:
+                raise RelayError(f"Relay answered {r.status_code}") from None
+        return r.json()
 
     # -- tools --------------------------------------------------------------------------------
 

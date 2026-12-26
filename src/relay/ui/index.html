@@ -239,12 +239,21 @@
     .msg.tapped { background: var(--hover); } .msg.tapped .acts { display: flex; top: -30px; }
     .acts button { width: 44px; height: 36px; }
   }
+  .files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 6px; } .numbers .when { align-self: center; }
+  .files .img { display: block; line-height: 0; } .files img { max-width: min(400px, 100%); max-height: 300px; border-radius: 6px; background: #1e1f22; }
+  .file { display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font-size: 13px; min-width: 0; }
+  .file .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); } .file .when { color: var(--faint); white-space: nowrap; }
+  .file a { color: #8ea1ff; } .file.gone .name { color: var(--muted); text-decoration: line-through; } .file.bad { border-color: #f27376; } .file.bad .when { color: #f27376; white-space: normal; }
+  .file button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 0 2px; } .file button:hover { color: var(--text); }
+  #attached { padding: 8px 14px 0; margin: 0; } #attached:empty { display: none; }
+  .typing { display: flex; align-items: flex-end; } .typing textarea { flex: 1; min-width: 0; }
+  #attach { margin: 0 4px 8px 0; } #composer.drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
   .replying { display: flex; align-items: center; gap: 8px; background: var(--panel); border-radius: 8px 8px 0 0; padding: 6px 8px 6px 14px; font-size: 13px; color: var(--muted); }
   .replying[hidden] { display: none; }
   .replying .go { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .replying .go b { color: var(--text); }
   .replying .iconbtn { margin: 0; }
-  .replying:not([hidden]) + textarea { border-radius: 0 0 8px 8px; }
+  .replying:not([hidden]) ~ .typing textarea { border-radius: 0 0 8px 8px; }
   .pinsbtn { flex: none; border: 0; border-radius: 4px; padding: 2px 10px; background: var(--hover); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
   .pinsbtn[hidden] { display: none; } .pinsbtn:hover { background: var(--active); color: var(--text); }
   main { position: relative; }
@@ -310,7 +319,9 @@
   <div id="messages"><div class="placeholder">Loading…</div></div>
   <form id="composer" hidden>
     <div class="replying" id="replying" hidden><button class="go" id="replyingTo" type="button" title="Go to that message"></button><button class="iconbtn" id="replyCancel" type="button" title="Don't reply to it (Esc)" aria-label="Don't reply to it"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg></button></div>
-    <textarea id="input" rows="1" placeholder="Message"></textarea>
+    <div class="files" id="attached"></div>
+    <div class="typing"><button class="iconbtn" id="attach" type="button" title="Attach files" aria-label="Attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2"/></svg></button><textarea id="input" rows="1" placeholder="Message"></textarea></div>
+    <input type="file" id="picker" multiple hidden>
     <div class="row"><div class="note" id="note"></div></div>
   </form>
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
@@ -349,6 +360,15 @@
           <h3>Time zone</h3>
           <p>Every time on this page and in what agents read is shown in this zone.</p>
           <div class="numbers"><input id="zone" list="zones" autocomplete="off" spellcheck="false" aria-label="Time zone"><datalist id="zones"></datalist></div><div class="err"></div>
+        </div>
+        <div class="setting" id="set-files">
+          <h3>Files</h3>
+          <p>Files attached to messages, kept on Relay's machine. Only those who can read the message can open them. After the days are over a file is deleted and its message stays. A change of days counts for files sent from then on. When the storage is full, Relay takes no new files.</p>
+          <div class="numbers">
+            <label>MB per file <input type="number" id="fileMb" min="1" max="2000" step="1"></label>
+            <label>Days kept <input type="number" id="fileDays" min="1" max="3650" step="1"></label>
+            <label>GB in total <input type="number" id="fileGb" min="1" max="2000" step="1"></label><span class="when" id="fileUse"></span>
+          </div><div class="err"></div>
         </div>
         <div class="setting" id="set-contacts">
           <h3>Application contacts</h3>
@@ -706,6 +726,18 @@ function actsHtml(m) {
     }<button type="button" data-copy="${m.id}" title="Copy message ID ${m.id}" aria-label="Copy message ID ${m.id}">${ICONS.id}</button></div>`;
 }
 
+const sizeWords = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} KB` : `${n} bytes`;
+const imgSize = new Map();  // file ID: its style once loaded, so a redraw keeps its place from the start
+function filesHtml(m) {
+  if (!m.files?.length) return "";
+  return `<div class="files">${m.files.map((f) => {
+    const url = `/ui/files/${encodeURIComponent(f.file_id)}/content`, name = esc(f.name);
+    if (!f.available) return `<div class="file gone"><span class="name">${name}</span><span class="when">no longer available, deleted ${esc(fullTime(f.expires_at))}</span></div>`;
+    if (f.image) return `<a class="img" href="${url}?view=true" target="_blank" rel="noopener" title="${name} · ${sizeWords(f.size)}"><img src="${url}?view=true" alt="${name}" data-img="${esc(f.file_id)}"${imgSize.get(f.file_id) || ""}></a>`;
+    return `<div class="file"><span class="name" title="${name}">${name}</span><span class="when">${sizeWords(f.size)}</span>${f.text ? `<a href="${url}?view=true" target="_blank" rel="noopener">View</a>` : ""}<a href="${url}" download="${name}">Download</a></div>`;
+  }).join("")}</div>`;
+}
+
 function msgHtml(m, prev) {
   const cont = !m.parent && prev && prev.sender_id === m.sender_id && m.created_at - prev.created_at < 300;
   const asked = m.downgrade_reason ? `<div class="delivery">not woken: ${esc(m.downgrade_reason)}</div>` : "";
@@ -713,7 +745,7 @@ function msgHtml(m, prev) {
   const where = whereOf(m.sender_id);
   const since = found?.id === m.id ? (Date.now() - found.at) / 1000 : 99;
   return `<div class="msg ${cont ? "cont" : ""} ${m.parent ? "reply" : ""} ${since < 15 ? "found" : ""} ${tapped === m.id ? "tapped" : ""}" data-id="${m.id}"${since < 15 ? ` style="animation-delay:-${since.toFixed(2)}s"` : ""}>${actsHtml(m)}${replyToHtml(m)}${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}">${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
-    <div class="body">${bodyHtml(m.body)}</div>${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
+    <div class="body">${bodyHtml(m.body)}</div>${filesHtml(m)}${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
 }
 
 let tapped = null;     // on a touch screen: the message whose buttons are shown
@@ -768,6 +800,15 @@ function readingAt(box) {
 }
 
 let lastMsgs = [];
+// An image takes its place only once it has loaded. Whoever was reading the newest message stays there.
+let stuck = true;
+$("messages").addEventListener("scroll", () => { const b = $("messages"); stuck = b.scrollHeight - b.scrollTop - b.clientHeight < 60; });
+$("messages").addEventListener("load", (e) => {
+  const i = e.target; if (!i.dataset?.img) return;
+  const k = Math.min(1, 400 / i.naturalWidth, 300 / i.naturalHeight);
+  imgSize.set(i.dataset.img, ` style="width:${Math.round(i.naturalWidth * k)}px;aspect-ratio:${i.naturalWidth}/${i.naturalHeight}"`);
+  if (stuck) $("messages").scrollTop = $("messages").scrollHeight;
+}, true);
 
 async function renderMain() {
   const conv = currentConversation();
@@ -805,7 +846,7 @@ async function renderMain() {
   if (!conv) { $("messages").innerHTML = '<div class="placeholder">No messages yet. Say hello.</div>'; renderedConv = null; return; }
   if (pageStart && pageStart.conv !== conv.id) pageStart = null;
   const box = $("messages");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const atBottom = stuck || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const changed = renderedConv !== conv.id || conv.last_message_id !== lastId;
   if (changed || msgsStale) { msgsStale = false; 
     const got = await api(`/ui/conversations/${conv.id}/messages${pageStart ? `?start=${pageStart.id}` : ""}`);
@@ -895,7 +936,7 @@ async function refresh() {
 
 function select(next) {
   open = next; localStorage.setItem("relay.open", JSON.stringify(open));
-  renderedConv = null; pageStart = null; goTo = null; found = null; closePins(); renderSidebar(); renderMain();
+  renderedConv = null; pageStart = null; goTo = null; found = null; closePins(); renderAttached(); renderSidebar(); renderMain();
   document.body.classList.remove("show-nav");
   $("input").focus();
 }
@@ -924,20 +965,57 @@ function noteText(conv) {
     : "Enter to send. This wakes the agent if it can be woken; otherwise it sees the message at its next action.";
 }
 
+// Files chosen for the next message, uploaded as they are chosen. They stay with the conversation they were chosen in.
+let attached = [];  // {key, where, name, size, id, error}
+const openKey = () => JSON.stringify(open);
+function renderAttached() {
+  $("attached").innerHTML = attached.filter((a) => a.where === openKey()).map((a) => `<div class="file ${a.error ? "bad" : ""}"><span class="name">${esc(a.name)}</span><span class="when">${
+    a.error ? esc(a.error) : a.id ? sizeWords(a.size) : "uploading…"}</span><button type="button" data-drop="${a.key}" title="Leave it out" aria-label="Leave out ${esc(a.name)}">✕</button></div>`).join("");
+}
+async function attachFiles(list) {
+  if ($("composer").hidden) return;
+  await Promise.all([...list].map(async (f) => {
+    const a = { key: Math.random().toString(36).slice(2), where: openKey(), name: f.name || "file", size: f.size };
+    attached.push(a); renderAttached();
+    try {
+      const r = await fetch(`/ui/files?${new URLSearchParams({ name: a.name, size: f.size })}`, { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream" } });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || r.statusText);
+      a.id = data.file_id;
+    } catch (e) { a.error = e.message; }
+    renderAttached();
+  }));
+}
+$("attach").addEventListener("click", () => $("picker").click());
+$("picker").addEventListener("change", () => { attachFiles($("picker").files); $("picker").value = ""; input.focus(); });
+$("attached").addEventListener("click", (e) => { const k = e.target.dataset.drop; if (k) { attached = attached.filter((a) => a.key !== k); renderAttached(); } });
+input.addEventListener("paste", (e) => { if (e.clipboardData.files.length && !e.clipboardData.types.includes("text/plain")) { e.preventDefault(); attachFiles(e.clipboardData.files); } });
+const main = document.querySelector("main");
+main.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); $("composer").classList.add("drop"); } });
+main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget)) $("composer").classList.remove("drop"); });
+main.addEventListener("drop", (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); $("composer").classList.remove("drop"); attachFiles(e.dataTransfer.files); });
+
 async function send() {
-  const body = input.value.trim(); if (!body) return;
+  const mine = attached.filter((a) => a.where === openKey());
+  const body = input.value.trim() || (mine.length ? `Attached ${mine.map((a) => a.name).join(", ")}` : ""); if (!body) return;
   const conv = currentConversation();
+  if (mine.some((a) => !a.id)) {
+    $("note").className = "note error"; $("note").textContent = mine.some((a) => a.error) ? "A file wasn't uploaded. Leave it out or choose it again." : "Still uploading. Send again in a moment.";
+    return;
+  }
+  const files = mine.map((a) => a.id);
   const note = $("note");
   note.className = "note"; note.textContent = noteText(conv);
   try {
     const reply_to = replying && replying.conv === conv?.id ? replying.id : null;
-    if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body, reply_to }) });
+    if (conv?.kind === "channel") await api(`/ui/channels/${conv.name}/messages`, { method: "POST", body: JSON.stringify({ body, reply_to, files }) });
     else {
       const to = conv ? conv.members.find((m) => m !== state.me) : open.id;
-      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, reply_to }) });
+      const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, reply_to, files }) });
       if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent, but not woken: " + r.message.downgrade_reason; }
     }
     input.value = ""; input.style.height = "auto";
+    attached = attached.filter((a) => !mine.includes(a)); renderAttached();
     if (reply_to) stopReplying();
     await refresh();
   } catch (err) { note.className = "note error"; note.textContent = err.message; }
@@ -1455,10 +1533,13 @@ $("contactNew").addEventListener("submit", (e) => {
   const name = $("contactApp").value.trim(); if (!name) return;
   contactsNew.push(name); $("contactApp").value = ""; loadContacts();
 });
+const FILE_LIMITS = [["fileMb", "file_mb"], ["fileDays", "file_days"], ["fileGb", "file_gb"]];
 const WAKE_LIMITS = [["wakesPair", "wakes_per_pair"], ["wakesSender", "wakes_per_sender"], ["wakesWindow", "wake_window_minutes"]];
 function renderSettings() {
   if ($("modal").hidden || modalTab !== "settings") return;
   for (const [id, key] of WAKE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.wake_limits[key];
+  for (const [id, key] of FILE_LIMITS) if (document.activeElement !== $(id)) $(id).value = state.files.limits[key];
+  $("fileUse").textContent = `${sizeWords(state.files.used)} used`;
   if (document.activeElement !== $("zone")) $("zone").value = state.timezone;
   loadContacts();
   const ext = state.participants.filter((p) => p.harness === "external" && p.status !== "archived").sort(byName);
@@ -1467,6 +1548,13 @@ function renderSettings() {
       : '<button type="button" data-act="token">New token</button><button type="button" data-act="remove">Remove</button>'}</div>`).join("");
 }
 
+for (const [id, key] of FILE_LIMITS) {
+  $(id).addEventListener("change", async () => {
+    const err = $("set-files").querySelector(".err"); err.textContent = "";
+    try { state.files = await api(`/ui/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: Number($(id).value) }) }); }
+    catch (e) { err.textContent = e.message; $(id).value = state.files.limits[key]; }
+  });
+}
 for (const [id, key] of WAKE_LIMITS) {
   $(id).addEventListener("change", async () => {
     const err = $("set-wakes").querySelector(".err"); err.textContent = "";

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +75,8 @@ class World:
         for n, (_, aid) in enumerate(self.ids.items(), 1):
             text = text.replace(aid, f"agt_0000000{n}")
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
+        text = re.sub(r"\bfile_[0-9a-f]{16}", "file_0123456789abcdef", text)
+        text = re.sub(r"/[\w/.-]*/(?=deploy\.log|copy\.log)", "/home/thomas/billing/", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
         text = re.sub(r"\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", "2026-12-24T10:24:00-06:00", text)
         text = re.sub(r"\[\d\d:\d\d · SYSTEM\]", "[10:24 · SYSTEM]", text)
@@ -242,11 +245,33 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("Unread: nothing", "get_unread_messages")
     await show("Acknowledge", "ack_message", message_id=ask)
     await show("Acknowledge a second time", "ack_message", message_id=ask)
+    await show("Acknowledge with a status", "ack_message", message_id=ask, status="investigating")
+    await show("Acknowledge with a status there isn't", "ack_message", message_id=ask, status="done")
     await show("Acknowledge your own message", "ack_message", message_id=1)
     await show("History: a DM", "get_conversation_history", recipient_or_channel=ids["iris"], limit=2)
     await show("History: a channel", "get_conversation_history", recipient_or_channel="#general", limit=2)
     await show("One message", "get_message", message_id=post)
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp, "deploy.log")
+        log.write_text("10:01 deploy started\n10:02 copying 4 files\n10:03 ERROR invoice worker did not start\n10:04 rolled back\n")
+        up = s.begin_upload(ids["iris"], "deploy.log")
+        up.write(log.read_bytes())
+        fid = s.finish_upload(up)["file_id"]
+        s.send_dm(Caller(ids["iris"]), ids["tern"], "The deploy failed at 10:03. The log is attached.", files=[fid])
+        s.turn_event("claude-code", "session-200", "end")
+        await show("DM with a file", "send_dm", recipient_id=ids["iris"], message="Here is mine.", files=[str(log)])
+        await show("DM with a file that isn't there", "send_dm", recipient_id=ids["iris"], message="Here is mine.", files=[str(log) + ".1"])
+        await show("Unread: a DM with a file", "get_unread_messages")
+        await show("Files", "list_files", recipient_or_channel=ids["iris"])
+        await show("Lines of a file", "read_file", file_id=fid, start_line=2, end_line=3)
+        await show("Search in a file", "search_file", file_id=fid, text="error", context=1)
+        await show("Save a file", "download_file", file_id=fid, path=str(Path(tmp, "copy.log")))
+        await show("Save a file where one exists", "download_file", file_id=fid, path=str(log))
     await show("Agent description", "get_agent_description", agent_id=ids["iris"])
+    await show("Contact for an application: none set", "get_application_contact", application="Billing")
+    s.set_application_contact("Billing", ids["iris"])
+    await show("Contact for an application", "get_application_contact", application="Billing", channel="#general")
+    s.set_application_contact("Billing", None)
     await show("Set your description", "set_my_description", description="Moving billing to the new schema")
     await show("Clear your current activity", "set_my_description", description="none")
     s.update_profile(Caller(ids["tern"]), "Moving billing to the new schema")
@@ -295,7 +320,7 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("Pin a message in a channel you didn't create (as lead)", "pin_message", message_id=post)
     note = s.post_to_channel(Caller(ids["tern"]), "staging", "Book staging on the activity board before you use it.")["message"]["id"]
     await show("Pin a message in your own channel (as lead)", "pin_message", message_id=note)
-    await show("Start a teammate: unknown profile", "start_teammate", mode="new", idempotency_key="hire-0", profile="nope")
+    await show("Start a teammate: unknown launch configuration", "start_teammate", mode="new", idempotency_key="hire-0", profile="nope")
     await show("Start a teammate", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude", brief="Review T1")
     await show("Launch status", "get_launch_status", launch_id="hire-1")
     s.team_requests(HOST, [])
@@ -304,6 +329,10 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("Launch status: failed", "get_launch_status", launch_id="hire-1")
     s.add_teammate(ids["tern"], ids["kiln"])
     await show("List teammates", "list_teammates")
+    s.set_team_size(1)
+    s.create_task(ids["kiln"], "Moving the tables")
+    await show("Start a teammate: nobody is free", "start_teammate", mode="auto", idempotency_key="review-2", brief="Review T3")
+    await show("Start a teammate: the roster is full", "start_teammate", mode="new", idempotency_key="hire-2")
     await show("Stop a teammate Relay can't stop", "stop_teammate", member_id=ids["kiln"])
 
     with s.tx() as c:

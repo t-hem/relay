@@ -39,6 +39,7 @@ class InProcess(shim.RelayClient):
     """Calls Relay's own routes without leaving the process, as whoever sent the MCP request."""
 
     structured = True
+    own_disk = False  # this is Relay's machine: a path from the program must never be opened here
 
     def __init__(self, app: Any):
         super().__init__(external.HARNESS, "http://relay", None)

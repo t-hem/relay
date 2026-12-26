@@ -225,7 +225,7 @@ def test_mcp_tool_results_are_what_the_server_wrote(monkeypatch):
         client.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay")
         server = shim.build_server(client)
         names = {t.name for t in await server.list_tools()}
-        assert {"set_my_name", "get_my_identity", "who_is_online", "send_dm"} <= names and len(names) == 25
+        assert {"set_my_name", "get_my_identity", "who_is_online", "send_dm"} <= names and len(names) == 29
 
         r = await server.call_tool("get_unread_messages", {})
         assert r.is_error and r.content[0].text.startswith("## Error from get_unread_messages\n\nThis conversation isn't")
