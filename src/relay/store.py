@@ -148,6 +148,8 @@ HOOK_PRESENCE_HARNESSES = frozenset({"vibe"})
 #
 # Investigation: t-hem/Switchboard@d5dfefbf
 SWITCHBOARD_CONVERSATIONS = {"codex": "codex"}
+# What Switchboard calls each harness -> what Relay does, to find whose conversation a terminal shows.
+SWITCHBOARD_HARNESSES = {"claude": "claude-code", "codex": "codex", "vibe": "vibe", "pi": "pi"}
 
 
 def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
@@ -291,6 +293,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             "responsibilities_source": row["responsibilities_source"] if row["responsibilities"] else None,
             "switchboard_session_id": row["sb_session_id"],
             "host": row["host"],
+            "directory": row["directory"] or None,
             "kind": row["kind"],
             "lifetime": row["lifetime"],
             "status": status,
@@ -476,6 +479,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                     " VALUES (?, ?, ?, ?, ?, ?)",
                     (harness, session_id, pid, parent_session_id, cwd, now),
                 )
+                c.execute("UPDATE participants SET directory = ? WHERE id = ?", (cwd, pid))
             else:
                 pid = row["participant_id"]
                 c.execute("UPDATE participants SET host = ?, archived_at = NULL WHERE id = ?", (host, pid))
@@ -625,9 +629,10 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             self._emit("participants", {})
         return {"participant_id": caller.participant_id}
 
-    def session_heartbeat(self, harness: str, session_id: str) -> dict[str, Any]:
+    def session_heartbeat(self, harness: str, session_id: str, cwd: str | None = None) -> dict[str, Any]:
         """Keep a conversation online from its hook's side. `current` turns false once the
-        session has ended (or was archived), which tells the caller to stop."""
+        session has ended (or was archived), which tells the caller to stop. `cwd` is the
+        folder the harness is in now, if the caller can tell."""
         now = _now()
         with self.tx() as c:
             row = c.execute(
@@ -638,8 +643,9 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             if row is None or row["ended_at"] is not None or row["archived_at"] is not None:
                 return {"current": False}
             came_online = not self._is_online(row, now)
-            c.execute("UPDATE participants SET last_seen = ? WHERE id = ?", (now, row["id"]))
-        if came_online:
+            moved = bool(cwd) and cwd != row["directory"]
+            c.execute("UPDATE participants SET last_seen = ?, directory = ? WHERE id = ?", (now, cwd if moved else row["directory"], row["id"]))
+        if came_online or moved:
             self._emit("participants", {})
         return {"current": True, "participant_id": row["id"]}
 
@@ -1508,10 +1514,11 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Record which Switchboard session, profile and folder each participant runs in.
 
-        A Switchboard session reports the PID it launched. That is the harness PID a
+        The conversation Switchboard says a terminal shows settles it. For the rest, a
+        Switchboard session reports the PID it launched. That is the harness PID a
         bound shim knows, or (when the harness sits behind wrappers, like Vibe under
         Switchboard's delivery adapter) one of the processes above the session-start
-        hook; the nearest one wins. Only online participants are matched, since PIDs
+        hook; the nearest one wins. Only online participants are matched by PID, since PIDs
         get reused. What was recorded stays after it goes offline. Returns how many participants changed.
         """
         by_pid = {s["pid"]: s for s in sessions if s.get("pid") and s.get("status", "running") == "running"}
@@ -1527,6 +1534,15 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                 (host,),
             ).fetchall():
                 if (sb := by_pid.get(r["harness_pid"])) is not None:
+                    matches[r["id"]] = (0, r, sb)
+            for sb in by_pid.values():
+                conv = sb.get("conversation") or {}
+                r = c.execute(
+                    "SELECT p.* FROM harness_sessions h JOIN participants p ON p.id = h.participant_id"
+                    " WHERE h.harness = ? AND h.session_id = ? AND p.host = ?",
+                    (SWITCHBOARD_HARNESSES.get(conv.get("harness") or ""), conv.get("id"), host),
+                ).fetchone()
+                if r is not None:
                     matches[r["id"]] = (0, r, sb)
             for r in c.execute(
                 "SELECT * FROM participants WHERE host = ? AND hook_ancestors IS NOT NULL AND kind = 'agent'", (host,)

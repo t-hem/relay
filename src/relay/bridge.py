@@ -251,7 +251,8 @@ class SessionLink:
         while True:
             try:
                 if self.conversation is not None:
-                    await self._post("/v1/sessions/heartbeat", {"harness": self.harness, "session_id": self.conversation})
+                    await self._post("/v1/sessions/heartbeat", {"harness": self.harness, "session_id": self.conversation,
+                                                                       "cwd": procs.cwd(int(self.record["harnessPid"]))})
                 self._log_unconfirmed()
                 await self._notice()
             except (httpx.HTTPError, BridgeError) as e:

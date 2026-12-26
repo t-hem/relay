@@ -31,6 +31,15 @@ def ancestors(harness: str, depth: int = 6) -> list[int]:
     return out
 
 
+def cwd(pid: int) -> str | None:
+    """The folder a process is in now, or None if that can't be told (it ended, or the folder is gone)."""
+    try:
+        folder = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return None
+    return None if folder.endswith(" (deleted)") else folder
+
+
 def hostname() -> str:
     return socket.gethostname()
 

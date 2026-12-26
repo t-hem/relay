@@ -406,6 +406,8 @@ class Database:
             # Folder Switchboard launched the terminal in: where the harness files the
             # conversation, unlike a hook's cwd, which follows the shell.
             "sb_cwd": "TEXT",
+            # The folder it works in now, as relay-bridge sees it (the harness process's own).
+            "directory": "TEXT NOT NULL DEFAULT ''",
             # Where a lead's new teammates start, if not in its own folder (teams.py). Set by Thomas.
             "team_folder": "TEXT NOT NULL DEFAULT ''",
             "sb_title_user": "TEXT",            # unused, like the two below: labels came from these
@@ -474,6 +476,9 @@ class Database:
                     if (table, name) == ("message_acks", "told_at"):
                         # From before acknowledgements told anyone: old news, not to be announced now.
                         self.conn.execute("UPDATE message_acks SET told_at = at")
+                    if (table, name) == ("participants", "directory"):  # until a live session reports it
+                        self.conn.execute("UPDATE participants SET directory = COALESCE(NULLIF(sb_cwd, ''), (SELECT h.cwd FROM harness_sessions h"
+                                          " WHERE h.participant_id = participants.id ORDER BY h.created_at DESC LIMIT 1), '')")
         self.conn.execute("INSERT INTO ack_history (message_id, participant_id, status, at) SELECT message_id, participant_id, status, at"
                           " FROM message_acks a WHERE NOT EXISTS (SELECT 1 FROM ack_history h WHERE h.message_id = a.message_id"
                           " AND h.participant_id = a.participant_id)")

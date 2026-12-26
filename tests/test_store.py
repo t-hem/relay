@@ -255,6 +255,35 @@ def test_switchboard_sessions_record_the_profile(store):
     assert store.apply_switchboard_sessions(HOST, [sb]) == 0  # nothing changed
 
 
+def test_switchboard_sessions_match_by_conversation(store):
+    """relay-bridge reports the harness's PID, not the launcher's that Switchboard knows."""
+    sb = {"id": "sb1", "agent": "claude 2", "pid": 100, "status": "running", "cwd": "/w", "conversation": {"harness": "claude", "id": "s1"}}
+    pid = start(store, "s1", [142])["participant_id"]
+    other = {**sb, "conversation": {"harness": "claude", "id": "s9"}}
+    assert store.apply_switchboard_sessions(HOST, [other]) == 0
+    assert store.apply_switchboard_sessions("other-host", [sb]) == 0
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 1
+    p = store.get_participant(pid)
+    assert (p["switchboard_session_id"], p["harness_profile"]) == ("sb1", "claude 2")
+    assert store.apply_switchboard_sessions(HOST, [sb]) == 0
+
+
+def test_the_directory_follows_the_harness(store):
+    pid = store.session_start("claude-code", HOST, "s1", "startup", [100], cwd="/home/tom/a")["participant_id"]
+    where = lambda: store.get_participant(pid)["directory"]
+    assert where() == "/home/tom/a"
+    events = []
+    store.subscribe(lambda kind, data: events.append(kind))
+    store.session_heartbeat("claude-code", "s1", "/home/tom/b")
+    assert where() == "/home/tom/b" and "participants" in events  # open pages hear of it
+    events.clear()
+    store.session_heartbeat("claude-code", "s1", "/home/tom/b")
+    store.session_heartbeat("claude-code", "s1")  # can't tell: keeps the last one known
+    assert where() == "/home/tom/b" and events == []
+    store.session_start("claude-code", HOST, "s1", "resume", [100], cwd="/home/tom/a")
+    assert where() == "/home/tom/b"  # only the process itself says where it is now
+
+
 def test_a_model_switch_is_recorded(store):
     shim(store, [100])
     pid = start(store, "s1", [900, 100])["participant_id"]

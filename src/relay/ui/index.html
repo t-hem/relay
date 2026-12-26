@@ -729,7 +729,7 @@ function drawCard() {
   const p = people.get(cardFor);
   if (!p) return closeCard();
   const rows = [["Harness", harnessOf(p)], ["Model", p.model], ["Application", p.application], ["Responsibilities", p.responsibilities],
-    ["Contact for", (p.contact_for || []).join(", ")], ["Activity", p.description], ["Host", p.host], ["ID", p.id]].filter(([k, v]) => v || ["Harness", "Model", "Application", "Responsibilities"].includes(k));
+    ["Contact for", (p.contact_for || []).join(", ")], ["Activity", p.description], ["Host", p.host], ["Directory", p.directory], ["ID", p.id]].filter(([k, v]) => v || ["Harness", "Model", "Application", "Responsibilities"].includes(k));
   const tags = [...(state.roles[p.id] || []).map((r) => `<span class="tag">${esc(r)}</span>`),
     ...groupsOf(p.id).map((g) => `<span class="tag"><i${g.color ? ` style="background:${esc(g.color)}"` : ""}></i>${esc(g.name)}</span>`)];
   const color = colorOf(p.id);

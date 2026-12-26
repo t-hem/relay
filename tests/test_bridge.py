@@ -86,6 +86,8 @@ def store():
 
 async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.1)
+    folder = ["/work/a"]
+    monkeypatch.setattr(bridge.procs, "cwd", lambda pid: folder[0] if pid == 4242 else None)
     binding = FakeBinding(str(tmp_path / "s1.sock"))
     await binding.start()
     app = create_app(store, sweep_interval=0, switchboard_url=None)
@@ -105,6 +107,10 @@ async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path,
 
         binding.event("model.changed", {"model": "opus-next"})
         await until(lambda: store.get_participant(pid)["model"] == "opus-next")
+
+        await until(lambda: store.get_participant(pid)["directory"] == "/work/a")
+        folder[0] = "/work/b"
+        await until(lambda: store.get_participant(pid)["directory"] == "/work/b")
 
         # A turn holds wakes; its end releases them, delivered through the binding.
         binding.event("turn.started")

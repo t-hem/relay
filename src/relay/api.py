@@ -54,6 +54,10 @@ class SessionRef(BaseModel):
     session_id: str
 
 
+class Heartbeat(SessionRef):
+    cwd: str | None = None
+
+
 class ModelReport(SessionRef):
     model: str
 
@@ -432,8 +436,8 @@ def create_app(
         return store.session_end(body.harness, body.session_id, body.reason, body.had_activity)
 
     @app.post("/v1/sessions/heartbeat")
-    def session_heartbeat(body: SessionRef) -> dict[str, Any]:
-        return store.session_heartbeat(body.harness, body.session_id)
+    def session_heartbeat(body: Heartbeat) -> dict[str, Any]:
+        return store.session_heartbeat(body.harness, body.session_id, body.cwd)
 
     @app.post("/v1/sessions/inbox")
     def session_inbox(body: InboxRequest) -> dict[str, Any]:
