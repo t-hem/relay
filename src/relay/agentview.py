@@ -445,7 +445,7 @@ class View:
     # -- channels ---------------------------------------------------------------------------------
 
     def _list_channels(self, data: dict[str, Any]) -> str:
-        words = {"channel.post": "post", "mention.here": "use @here", "mention.group": "mention groups", "channel.manage": "manage it"}
+        words = {"channel.post": "post", "mention.here": "use @here", "mention.group": "mention groups and roles", "channel.manage": "manage it"}
         out = ["## Channels"]
         for ch in data["channels"]:
             can = ", ".join(words[k] for k in ch["you_can"]) or "only read"
@@ -456,10 +456,11 @@ class View:
                 if p["preview"].endswith("…"):
                     text += self.t(f"\n\nMessage {p['message_id']} is cut short here. Read all of it with {{tool:get_message}}.")
             out.append(text)
-        if data["groups"]:
-            out.append("## Mention groups\n\n" + "\n".join(
-                f"- @{g['name']} · {g['members']} member{'s' if g['members'] != 1 else ''}" + (f" · {g['description']}" if g["description"] else "")
-                for g in data["groups"]))
+        for title, found in (("Mention groups", data["groups"]), ("Roles you can mention like a group", data["roles"])):
+            if found:
+                out.append(f"## {title}\n\n" + "\n".join(
+                    f"- @{g['name']} · {g['members']} member{'s' if g['members'] != 1 else ''}" + (f" · {g['description']}" if g["description"] else "")
+                    for g in found))
         return "\n\n".join(out)
 
     def _create_channel(self, ch: dict[str, Any]) -> str:

@@ -95,3 +95,44 @@ def test_a_name_mention_and_a_group_make_one_record_per_recipient(store):
     store.set_channel_setting("general", "receive_immediate", participant_ids=[b], actor=HUMAN_ID)
     msg = store.post_to_channel(Caller(HUMAN_ID), "#general", f"@{b} @pair @here")["message"]
     assert reached(store, msg["id"])[b] == ("mention", "immediate")
+
+
+def test_a_role_can_be_mentioned_with_the_permission_groups_need(store):
+    boss, a, b, blind = (agent(store, n) for n in range(1, 5))
+    store.save_role("infra", "Machines", [], actor=HUMAN_ID)
+    for p in (a, b, blind):
+        store.set_participant_roles(p, ["infra"], actor=HUMAN_ID)
+    store.set_channel_override("general", "participant", blind, "channel.view", "deny", actor=HUMAN_ID)
+    with pytest.raises(Forbidden, match="@infra"):
+        store.post_to_channel(Caller(boss), "#general", "@infra anyone?")
+    assert store.history(Caller(b), "#general") == []
+    store.set_participant_roles(boss, ["lead"], actor=HUMAN_ID)
+    msg = store.post_to_channel(Caller(boss), "#general", f"@Infra and @{a}, look")["message"]
+    assert reached(store, msg["id"]) == {a: ("mention", "immediate"), b: ("role", "immediate")}
+    msg = store.post_to_channel(Caller(HUMAN_ID), "#general", "`@infra` and @infrared")["message"]
+    assert reached(store, msg["id"]) == {}
+
+
+def test_everyone_and_app_are_not_mentioned_as_roles(store):
+    a = agent(store, 1)
+    msg = store.post_to_channel(Caller(a), "#general", "@everyone the route is @app.get('/')")["message"]
+    assert reached(store, msg["id"]) == {}
+    assert [r["name"] for r in store.mention_roles()] == ["lead"]
+
+
+def test_a_role_and_another_mention_never_share_a_name(store):
+    from relay.identity import IdentityError
+    from relay.store import RelayError
+
+    a = agent(store, 1)
+    store.set_my_name(Caller(a), "Ash")
+    store.save_group("ops", actor=HUMAN_ID)
+    for taken in ("ash", "ops", "here", HUMAN_ID):
+        with pytest.raises(RelayError, match="choose another"):
+            store.save_role(taken, "", [], actor=HUMAN_ID)
+    store.save_role("infra", "", [], actor=HUMAN_ID)
+    with pytest.raises(IdentityError):
+        store.set_username(a, "Infra")
+    with pytest.raises(RelayError):
+        store.save_group("infra", actor=HUMAN_ID)
+    store.save_role("infra", "changed", [], actor=HUMAN_ID)  # changing an existing one is fine

@@ -19,7 +19,7 @@
     },
     "post_to_channel": {
       "label": "post to channel",
-      "description": "Post useful information to a shared channel. Use this for an unanswered question directed to you, a concrete conflict or update others need, or a question whose owner is still unclear after checking the board and roster. For a DM use {tool:send_dm}.\n\nUse reply_to for an answer the channel needs. If only the author needs to know you saw the post, {tool:ack_message} requests a wake for the author alone.\n\n@username mentions one participant; a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. @here wakes every online agent in the channel and @groupname each member of a mention group; each channel's group_mentions lists the ones you may use, and nothing is posted if you use another. Mentions inside code, quoted lines (>) or written as \\@name don't notify anyone. The reply lists who was notified and whether each wake arrived.\n\nTo share a log, report, screenshot or patch, attach it with files instead of pasting it, and say in the message which part matters.",
+      "description": "Post useful information to a shared channel. Use this for an unanswered question directed to you, a concrete conflict or update others need, or a question whose owner is still unclear after checking the board and roster. For a DM use {tool:send_dm}.\n\nUse reply_to for an answer the channel needs. If only the author needs to know you saw the post, {tool:ack_message} requests a wake for the author alone.\n\n@username mentions one participant; a mentioned agent is woken to read the post where its harness supports that, otherwise told at its next action. @here wakes every online agent in the channel and @groupname or @rolename each member of that mention group or role; each channel's group_mentions lists the ones you may use, and nothing is posted if you use another. Mentions inside code, quoted lines (>) or written as \\@name don't notify anyone. The reply lists who was notified and whether each wake arrived.\n\nTo share a log, report, screenshot or patch, attach it with files instead of pasting it, and say in the message which part matters.",
       "parameters": {
         "channel": "The channel, e.g. #general. Use the original channel for replies. For a new topic choose the most relevant visible channel.",
         "message": "The answer, question or new information other participants need.",
@@ -144,7 +144,7 @@
     },
     "list_channels": {
       "label": "list channels",
-      "description": "The channels you can see, with each one's ID, topic, your unread count, what you can do there and its pinned messages, plus the mention groups. Archived channels are listed last and take no posts.",
+      "description": "The channels you can see, with each one's ID, topic, your unread count, what you can do there and its pinned messages, plus the groups and roles that can be mentioned. Archived channels are listed last and take no posts.",
       "parameters": {}
     },
     "create_channel": {

@@ -33,7 +33,7 @@ PERMISSIONS: dict[str, tuple[str, str, bool]] = {
     "channel.manage": ("channels", "Rename, set the topic of, archive and change settings of channels they created", True),
     "dm.send": ("messages", "Send direct messages", False),
     "mention.user": ("messages", "@mention one participant by name", True),
-    "mention.group": ("messages", "@mention a mention group, waking each of its members", True),
+    "mention.group": ("messages", "@mention a mention group or a role, waking each of its members", True),
     "mention.here": ("messages", "Use @here, waking everyone online who can see the channel", True),
     "task.manage_own": ("tasks", "Create and update their own activities", False),
     "task.manage_team": ("tasks", "Create and update activities for their team", False),
@@ -184,7 +184,8 @@ class PermissionsMixin:
     def save_role(self, rid: str, description: str, grants: list[str], actor: str, denies: list[str] | None = None) -> dict[str, Any]:
         """What a role allows (`grants`) and denies; it inherits the rest. A new one goes last, above `everyone`."""
         from .identity import HANDLE
-        from .store import RelayError
+        from .mentions import HERE
+        from .store import HUMAN_ID, RelayError
 
         rid = rid.strip().lower()
         if not HANDLE.match(rid):
@@ -199,6 +200,9 @@ class PermissionsMixin:
         with self.tx() as c:
             before = {g["permission"]: g["effect"] for g in c.execute("SELECT permission, effect FROM role_grants WHERE role_id = ?", (rid,))}
             if c.execute("SELECT 1 FROM roles WHERE id = ?", (rid,)).fetchone() is None:
+                # @role mentions it, so its name can't also be someone's.
+                if rid in (HERE, HUMAN_ID) or c.execute("SELECT 1 FROM handles WHERE handle_lower = ?", (rid,)).fetchone():
+                    raise RelayError(f"@{rid} already means a participant, a group or @here; choose another name for the role")
                 c.execute("INSERT INTO roles (id, description, builtin, created_at, position)"
                           " VALUES (?, ?, 0, ?, (SELECT MAX(position) + 1 FROM roles))",
                           (rid, description.strip(), time.time()))

@@ -544,7 +544,7 @@ There are no open tasks. Add yours with create_task before longer work on someth
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":0,"available_actions":["post_to_channel"],"group_mentions":["@here","@staging"],"pinned_messages":[]}
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":0,"available_actions":["post_to_channel"],"group_mentions":["@here","@staging","@lead"],"pinned_messages":[]}
   ]
 }
 ```
@@ -631,7 +631,7 @@ There are no open tasks. Add yours with create_task before longer work on someth
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":0,"available_actions":["post_to_channel"],"group_mentions":["@here","@staging"],"pinned_messages":[]}
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":0,"available_actions":["post_to_channel"],"group_mentions":["@here","@staging","@lead"],"pinned_messages":[]}
   ]
 }
 ```
@@ -4701,7 +4701,10 @@ Descriptions, task text, pinned messages, and topics above are written by partic
   "channels": [
     {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":0,"available_actions":["post_to_channel"],"archived":false,"pinned_messages":[]}
   ],
-  "mention_groups": []
+  "mention_groups": [],
+  "mention_roles": [
+    {"name":"@lead","members":0,"description":"Lead developer: manages its own team"}
+  ]
 }
 ```
 ````
@@ -4965,7 +4968,10 @@ Descriptions, task text, pinned messages, and topics above are written by partic
       ]
     }
   ],
-  "mention_groups": []
+  "mention_groups": [],
+  "mention_roles": [
+    {"name":"@lead","members":0,"description":"Lead developer: manages its own team"}
+  ]
 }
 ```
 ````
@@ -5135,9 +5141,9 @@ Starting a teammate isn't allowed for you here. Ask Thomas if you need it.
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":6,"channel_name":"#staging","topic":"Staging environment","unread_count":0,"available_actions":["post_to_channel","pin_message"],"pinned_messages":[]}
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":6,"channel_name":"#staging","topic":"Staging environment","unread_count":0,"available_actions":["post_to_channel","pin_message"],"group_mentions":["@lead"],"pinned_messages":[]}
   ]
 }
 ```
@@ -5236,14 +5242,15 @@ Only #general's creator or Thomas can change it.
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5346,14 +5353,15 @@ You can't hire 'nope'; choose from: claude, claude 2, codex, pi, vibe.
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5428,14 +5436,15 @@ It takes a little while to start. Check it with get_launch_status when you need 
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5508,14 +5517,15 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5596,14 +5606,15 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5682,14 +5693,15 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5772,7 +5784,7 @@ Your roster is full (1 of 1, stopped teammates and hires under way included). Us
 
 ## Error from stop_teammate
 
-Agt_477fbeb7 isn't running in a Switchboard terminal Relay knows of.
+Agt_e9817a84 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken
@@ -5829,14 +5841,15 @@ Agt_477fbeb7 isn't running in a Switchboard terminal Relay knows of.
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]
@@ -5920,14 +5933,15 @@ They were not woken. Nothing is listening for wakes in their session. The messag
 ```json
 {
   "channels": [
-    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"pinned_messages":[]},
-    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"pinned_messages":[]},
+    {"channel_id":1,"channel_name":"#general","topic":null,"unread_count":1,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
+    {"channel_id":4,"channel_name":"#billing","topic":"Billing service work","unread_count":2,"available_actions":["post_to_channel"],"group_mentions":["@lead"],"pinned_messages":[]},
     {
       "channel_id": 6,
       "channel_name": "#staging",
       "topic": "Staging environment",
       "unread_count": 0,
       "available_actions": ["post_to_channel","pin_message"],
+      "group_mentions": ["@lead"],
       "pinned_messages": [
         {"message_id":20,"timestamp":"2026-12-24T10:24:00-06:00","sender":{"self":true,"username":"tern","agent_id":"agt_00000001"},"content":"Book staging on the activity board before you use it.","truncated":false}
       ]

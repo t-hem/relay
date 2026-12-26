@@ -45,7 +45,7 @@ MAX_ANCESTOR_DEPTH = 4
 
 # Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
 # settings, so the sender's overall wake limit doesn't apply to them.
-MENTION_REASONS = ("mention", "reply", "group", "here")
+MENTION_REASONS = ("mention", "reply", "group", "role", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
 CONFIGURED_REASONS = ("always_receive", "always_send")
 # The Bridge calls a wake "uncertain" from the moment it hands it to the harness until the agent
@@ -843,7 +843,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
 
     def _channel_targets(self, c: Any, cid: int, body: str, sender: str, channel_name: str = "") -> dict[str, str]:
         """Who a channel post reaches beyond the channel itself, with one reason each (the
-        first that applies): an @mention by name, an @group, @here, the channel's
+        first that applies): an @mention by name, an @group, an @role, @here, the channel's
         always-receive agents, then, for an always-send sender, every online agent. Only
         participants who can see the channel. Each gets it as immediate where it can, else
         in its inbox. Mentions in code, quotes or escaped (\\@name) don't count."""
@@ -1350,7 +1350,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         hidden = max(0, len(new) - NEW_CAP)
         new = new[hidden:]
         addressed = {r["message_id"] for r in c.execute(
-            "SELECT message_id FROM mentions WHERE participant_id = ? AND reason IN ('mention', 'group', 'here')"
+            "SELECT message_id FROM mentions WHERE participant_id = ? AND reason IN ('mention', 'group', 'role', 'here')"
             " AND message_id >= ?",
             (me, first_id))}
         others = sum(1 for m in new if m["sender_id"] != me) + hidden

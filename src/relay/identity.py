@@ -115,6 +115,8 @@ class IdentityMixin:
             raise IdentityError("name_taken", f"{handle!r} is a channel name; choose another")
         if c.execute("SELECT 1 FROM participants WHERE lower(app_key) = ? AND id != ?", (low, owner)).fetchone():
             raise IdentityError("name_taken", f"{handle!r} belongs to an app; choose another")
+        if c.execute("SELECT 1 FROM roles WHERE id = ?", (low,)).fetchone():
+            raise IdentityError("name_taken", f"{handle!r} is a role; choose another")
         held = c.execute("SELECT participant_id FROM handles WHERE handle_lower = ?", (low,)).fetchone()
         if held is not None and held["participant_id"] != owner:
             raise IdentityError("name_taken", f"{handle!r} is taken; choose another")

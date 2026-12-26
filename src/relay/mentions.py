@@ -1,9 +1,9 @@
-"""Mention groups, @here, and which parts of a post can mention anyone.
+"""Mention groups, @role, @here, and which parts of a post can mention anyone.
 
 A group is a named set of participants that can be @mentioned together. Including someone in a
-group grants them nothing (permissions.py). `@here` reaches every online agent that can see the
-channel. Both need a permission (mention.group, mention.here), checked before the post is stored;
-a refused broad mention is recorded in the audit log.
+group grants them nothing (permissions.py). `@role` reaches the agents a role was given to, and
+`@here` every online agent that can see the channel. All need a permission (mention.group for groups
+and roles, mention.here), checked before the post is stored; a refused broad mention is recorded in the audit log.
 
 Mentions inside code (fenced blocks or `inline`), quoted lines (starting with >) and escaped
 mentions (\\@name) are text, not mentions: a pasted transcript must never wake anyone.
@@ -132,10 +132,27 @@ class MentionsMixin:
             self._audit(c, actor, "group.deleted", {"group": gid, "name": row["name"]})
         self._emit("participants", {})
 
+    # -- roles ----------------------------------------------------------------------------------
+
+    def _mention_roles(self, c: Any) -> list[dict[str, Any]]:
+        """The roles a post can mention, topmost first. Not `everyone` (that is what @here is for), nor
+        `app`: it is the same for every app, and a word that posts about code use after an @. A name
+        that a group or participant had before roles could be mentioned stays theirs."""
+        from .permissions import APP, EVERYONE, ROLE_ORDER
+
+        return [{"name": r["id"], "description": r["description"], "members": [m["participant_id"] for m in c.execute(
+                    "SELECT participant_id FROM participant_roles WHERE role_id = ? ORDER BY participant_id", (r["id"],))]}
+                for r in c.execute(f"SELECT * FROM roles WHERE id NOT IN (?, ?) AND id NOT IN (SELECT handle_lower FROM handles)"
+                                   f" ORDER BY {ROLE_ORDER}", (EVERYONE, APP)).fetchall()]
+
+    def mention_roles(self) -> list[dict[str, Any]]:
+        with self.tx() as c:
+            return self._mention_roles(c)
+
     # -- broad mentions in a post ---------------------------------------------------------------
 
     def _broad_targets(self, c: Any, cid: int, text: str, sender: str, channel_name: str) -> dict[str, str]:
-        """Who a post's @group and @here mentions reach (`text` is live_text of the post),
+        """Who a post's @group, @role and @here mentions reach (`text` is live_text of the post),
         after checking the sender may use them; refused uses raise Forbidden and are audited."""
         from .store import Forbidden
 
@@ -143,8 +160,9 @@ class MentionsMixin:
         if "@" not in text:
             return out
         groups = [g for g in c.execute("SELECT * FROM mention_groups") if has_token(text, g["name"])]
+        roles = [r for r in self._mention_roles(c) if has_token(text, r["name"])]
         here = has_token(text, HERE)
-        for permission, used, what in (("mention.group", groups, "@" + ", @".join(g["name"] for g in groups)),
+        for permission, used, what in (("mention.group", groups + roles, "@" + ", @".join(g["name"] for g in groups + roles)),
                                        ("mention.here", here, "@here")):
             if used and not self._allowed(c, sender, permission, cid):
                 err = Forbidden(
@@ -156,6 +174,9 @@ class MentionsMixin:
         for g in groups:
             for m in c.execute("SELECT participant_id FROM mention_group_members WHERE group_id = ?", (g["id"],)):
                 out.setdefault(m["participant_id"], "group")
+        for r in roles:
+            for pid in r["members"]:
+                out.setdefault(pid, "role")
         if here:
             now = time.time()
             for r in c.execute("SELECT * FROM participants WHERE kind = 'agent' AND archived_at IS NULL"):

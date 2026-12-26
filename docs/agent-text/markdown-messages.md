@@ -329,7 +329,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Reviewing open changes
 Roles: everyone
-Permissions: post in #general, send DMs, mention groups @staging, use @here in #general
+Permissions: post in #general, send DMs, mention groups @staging, mention roles @lead, use @here in #general
 Unread: 0 messages
 
 ### Activity board
@@ -380,7 +380,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Reviewing open changes
 Roles: everyone
-Permissions: post in #general, send DMs, mention groups @staging, use @here in #general
+Permissions: post in #general, send DMs, mention groups @staging, mention roles @lead, use @here in #general
 Unread: 0 messages
 
 ### Activity board
@@ -2874,6 +2874,10 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ### #general
 
 You can: post
+
+## Roles you can mention like a group
+
+- @lead · 0 members · Lead developer: manages its own team
 ````
 
 ### Pins: in #general, in a project channel, one cut short; #payroll isn't visible to tern
@@ -3049,6 +3053,10 @@ You can: post
 > Schema migration checklist. Step 1: announce the migration in this channel. Step 2: take a snapshot of the billing data…
 
 Message 19 is cut short here. Read all of it with get_message.
+
+## Roles you can mention like a group
+
+- @lead · 0 members · Lead developer: manages its own team
 ````
 
 ### Pins: a message in a channel you can't see
@@ -3146,7 +3154,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Activity board
@@ -3209,7 +3217,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3277,7 +3285,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3333,7 +3341,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3387,7 +3395,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3442,7 +3450,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3500,7 +3508,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3577,7 +3585,7 @@ Current activity: Moving billing to the new schema
 
 ## Error from stop_teammate
 
-Agt_a9c6546c isn't running in a Switchboard terminal Relay knows of.
+Agt_707e131e isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken
@@ -3595,7 +3603,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages
@@ -3650,7 +3658,7 @@ Harness: claude-code
 Host: tom-ai-machine
 Current activity: Moving billing to the new schema
 Roles: lead, everyone
-Permissions: post in #general, #billing, #staging, send DMs, create channels, start teammates, create and update tasks for your team
+Permissions: post in #general, #billing, #staging, send DMs, mention roles @lead, create channels, start teammates, create and update tasks for your team
 Unread: 0 messages
 
 ### Pinned messages

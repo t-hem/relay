@@ -58,6 +58,7 @@ class ContextMixin:
             postable = [r["name"] for r in channels if self._allowed(c, viewer, "channel.post", r["id"])]
             here_in = [r["name"] for r in channels if self._allowed(c, viewer, "mention.here", r["id"])]
             groups = [g["name"] for g in c.execute("SELECT name FROM mention_groups ORDER BY name")]
+            roles = [r["name"] for r in self._mention_roles(c)]
             unread_total = len(self._unread_rows(c, viewer))
             pins = {r["id"]: c.execute(
                 "SELECT m.id, m.body, m.sender_id FROM pins JOIN messages m ON m.id = pins.message_id"
@@ -83,6 +84,8 @@ class ContextMixin:
             can.append("send DMs")
         if "mention.group" in allowed and groups:
             can.append("mention groups " + ", ".join(f"@{g}" for g in groups))
+        if "mention.group" in allowed and roles:
+            can.append("mention roles " + ", ".join(f"@{r}" for r in roles))
         if here_in:
             can.append("use @here in " + ", ".join(f"#{n}" for n in here_in))
         if "channel.create" in allowed:
@@ -207,7 +210,8 @@ class ContextMixin:
             groups = [{"name": g["name"], "description": g["description"] or None,
                        "members": c.execute("SELECT COUNT(*) FROM mention_group_members WHERE group_id = ?", (g["id"],)).fetchone()[0]}
                       for g in c.execute("SELECT * FROM mention_groups ORDER BY name")]
-        return {"channels": out, "groups": groups}
+            roles = [{"name": r["name"], "description": r["description"] or None, "members": len(r["members"])} for r in self._mention_roles(c)]
+        return {"channels": out, "groups": groups, "roles": roles}
 
     # -- single messages and pins ---------------------------------------------------------------
 

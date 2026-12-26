@@ -245,8 +245,18 @@
   .msg .when { color: var(--faint); font-size: 12px; }
   .msg .body { white-space: pre-wrap; word-wrap: break-word; }
   .msg .delivery { font-size: 12px; color: var(--warn); }
-  .msg .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
-  .msg .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
+  .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
+  .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
+  /* who can be mentioned, while an @ is typed */
+  #complete { position: fixed; z-index: 9; overflow-y: auto; padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  #complete[hidden] { display: none; }
+  #complete h4 { margin: 4px 8px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  #complete .part + .part { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  #complete .opt { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 4px; cursor: pointer; }
+  #complete .opt.on { background: var(--active); }
+  #complete .opt .n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #complete .opt .about { flex: 1 1 0; min-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; color: var(--muted); }
+  #complete .rest { padding: 4px 8px 2px; font-size: 12px; color: var(--faint); }
   .msg .reached { font-size: 12px; color: var(--faint); }
   .msg .ack { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 13px; color: var(--muted); }
   .msg .ack svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -376,6 +386,7 @@
   <div id="cardInfo"></div>
   <div class="in" style="padding-top:0"><form id="cardForm"><textarea id="cardInput" rows="1"></textarea><div class="note error" id="cardNote"></div></form></div>
 </div>
+<div id="complete" role="listbox" aria-label="Who to mention" hidden></div>
 <div class="overlay" id="modal" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <aside>
@@ -596,7 +607,7 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-let state = { me: "thomas", participants: [], conversations: [] };
+let state = { me: "thomas", participants: [], conversations: [], groups: [], mention_roles: [], channel_viewers: {}, roles: {} };
 let people = new Map();
 // What is open: {kind: "conv", id} or {kind: "person", id} (a DM with Thomas that may not exist yet).
 let open = JSON.parse(localStorage.getItem("relay.open") || "null");
@@ -703,6 +714,7 @@ function renderMembers() {
   };
   $("members").innerHTML = list("online", "Online", "Nobody") + list("offline", "Offline") + list("archived", "Archived");
   if (cardFor) drawCard();
+  if (completing) complete(completing.box);
 }
 
 // The card beside an agent's name in that list. It opens under the mouse, and stays while a message is typed in it.
@@ -783,32 +795,144 @@ async function sendCard() {
 let renderedConv = null, lastId = 0;
 let msgsStale = false;  // an acknowledgement or a wake changed a message already shown
 
-// Every name an @mention can use: usernames and IDs, longest first.
-function mentionNames() {
+// The parts of a post that can mention anyone, as mentions.py has it: code, quotes and escaped @s are blanked out.
+const liveText = (body) => [/(```|~~~)[\s\S]*?(\1|$)/g, /`[^`\n]*`/g, /^[ \t]*>.*$/gm, /\\@/g]
+  .reduce((text, pattern) => text.replace(pattern, (m) => m.replace(/[^\n]/g, " ")), body);
+const GROUP_TEXT = (color) => `color-mix(in srgb, ${color} 65%, #fff)`;  // readable on dark, whatever the color
+
+// Every name an @mention can use, longest first: usernames and IDs, and in a channel also groups, roles and @here.
+function mentionNames(inChannel) {
   const names = [];
   for (const p of state.participants) {
     if (p.status === "archived") continue;
-    for (const n of [p.id, p.username]) if (n && n.length >= 2) names.push([n.toLowerCase(), p.id]);
+    for (const n of [p.id, p.username]) if (n && n.length >= 2) names.push({ name: n.toLowerCase(), title: p.id, me: p.id === state.me });
   }
-  return names.sort((a, b) => b[0].length - a[0].length);
+  if (inChannel) {
+    const who = (ids) => ids.map(nameOf).join("\n") || "Nobody";
+    for (const g of state.groups) names.push({ name: g.name.toLowerCase(), title: `Group\n${who(g.members)}`, color: g.color });
+    for (const r of state.mention_roles) names.push({ name: r.name.toLowerCase(), title: `Role\n${who(r.members)}` });
+    names.push({ name: "here", title: "Every online agent who can see this channel" });
+  }
+  return names.sort((a, b) => b.name.length - a.name.length);
 }
 
-function bodyHtml(body) {
+function bodyHtml(body, inChannel) {
   if (!body.includes("@")) return esc(body);
-  const names = mentionNames(), low = body.toLowerCase(), word = /[\w-]/;
+  const names = mentionNames(inChannel), live = liveText(body), low = live.toLowerCase(), word = /[\w-]/;
   let out = "", i = 0;
   while (i < body.length) {
-    const at = body.indexOf("@", i);
+    const at = live.indexOf("@", i);
     if (at < 0) break;
-    const hit = (at === 0 || !word.test(body[at - 1])) && names.find(([n]) =>
-      low.startsWith(n, at + 1) && !word.test(body[at + 1 + n.length] || " "));
+    const hit = (at === 0 || !word.test(live[at - 1])) && names.find(({ name }) =>
+      low.startsWith(name, at + 1) && !word.test(live[at + 1 + name.length] || " "));
     if (!hit) { out += esc(body.slice(i, at + 1)); i = at + 1; continue; }
-    const end = at + 1 + hit[0].length;
-    out += esc(body.slice(i, at)) + `<span class="mention ${hit[1] === state.me ? "me" : ""}" title="${esc(hit[1])}">${esc(body.slice(at, end))}</span>`;
+    const end = at + 1 + hit.name.length;
+    out += esc(body.slice(i, at)) + `<span class="mention ${hit.me ? "me" : ""}" title="${esc(hit.title)}"${
+      hit.color ? ` style="background:${esc(hit.color)}40;color:${esc(GROUP_TEXT(hit.color))}"` : ""}>${esc(body.slice(at, end))}</span>`;
     i = end;
   }
   return out + esc(body.slice(i));
 }
+
+// -- the list that opens while an @ is typed ------------------------------------------
+
+const AGENTS_SHOWN = 8;
+let completing = null;    // {box, at, end, options, on}: the text box, where its @word starts and ends, what is listed, which is marked
+let completeClosed = -1;  // the @ whose list Esc closed: it stays closed until another @ is typed
+
+function completeFor(box) {
+  const end = box.selectionStart, before = box.value.slice(0, end);
+  const typed = end === box.selectionEnd && /(?:^|[^\w-])@([\w-]*)$/.exec(before);
+  if (!typed) { completeClosed = -1; return null; }
+  const at = end - typed[1].length - 1, q = typed[1].toLowerCase();
+  if (at === completeClosed || liveText(before)[at] !== "@") return null;
+  const conv = box === $("input") ? currentConversation() : null, channel = conv?.kind === "channel" ? conv : null;
+  const sees = channel && new Set(state.channel_viewers[channel.id]);
+  // Names that start with what was typed, then names that hold it, then agents with it in their application.
+  const fit = (name, more = "") => { const n = name.toLowerCase(); return n.startsWith(q) ? 0 : n.includes(q) ? 1 : more.toLowerCase().includes(q) ? 2 : 3; };
+  const pick = (list) => list.filter((o) => o.fit < 3).sort((a, b) => a.fit - b.fit);
+  const agents = pick(state.participants.filter((p) => p.id !== state.me && p.status !== "archived" && (!sees || sees.has(p.id)))
+    .sort((a, b) => (b.status === "online") - (a.status === "online") || nameOf(a.id).localeCompare(nameOf(b.id)))
+    .map((p) => ({ name: p.username || p.id, status: p.status, color: colorOf(p.id), about: [p.application, whereOf(p.id)].filter(Boolean).join(" • "), fit: fit(p.username || p.id, p.application || "") })));
+  const parts = [{ title: "Agents", options: agents.slice(0, AGENTS_SHOWN), rest: Math.max(0, agents.length - AGENTS_SHOWN) }];
+  if (channel) {
+    const count = (ids) => { const n = ids.filter((id) => sees.has(id)).length; return `${n} agent${n === 1 ? "" : "s"}`; };
+    parts.push({ options: pick([{ name: "here", about: "Every online agent who can see this channel", fit: fit("here") }]) },
+      { title: "Groups", options: pick(state.groups.map((g) => ({ name: g.name, color: g.color, about: [g.description, count(g.members)].filter(Boolean).join(" • "), fit: fit(g.name) }))) },
+      { title: "Roles", options: pick(state.mention_roles.map((r) => ({ name: r.name, about: [r.description, count(r.members)].filter(Boolean).join(" • "), fit: fit(r.name) }))) });
+  }
+  const options = parts.flatMap((p) => p.options);
+  if (!options.length) return null;
+  // The best match is marked first, wherever it is listed.
+  const best = Math.min(...options.map((o) => o.fit));
+  return { box, at, end, q, parts: parts.filter((p) => p.options.length), options, on: options.findIndex((o) => o.fit === best) };
+}
+
+function complete(box) {
+  const next = completeFor(box);
+  if (!next) return closeComplete();
+  // The same word, drawn again: what was marked stays marked.
+  if (completing && completing.box === box && completing.at === next.at && completing.q === next.q) {
+    const kept = next.options.findIndex((o) => o.name === completing.options[completing.on].name);
+    if (kept >= 0) next.on = kept;
+  }
+  completing = next;
+  let n = 0;
+  $("complete").innerHTML = next.parts.map((p) => `<div class="part">${p.title ? `<h4>${p.title}</h4>` : ""}${p.options.map((o) => `<div class="opt" role="option" id="opt${n}" data-n="${n++}">${
+    o.status ? `<span class="dot ${o.status}"></span>` : ""}<span class="n"${o.color ? ` style="color:${esc(GROUP_TEXT(o.color))}"` : ""}>${o.status ? "" : "@"}${esc(o.name)}</span><span class="about">${esc(o.about)}</span></div>`).join("")}${
+    p.rest ? `<div class="rest">${p.rest} more. Type to find ${p.rest === 1 ? "it" : "them"}.</div>` : ""}</div>`).join("");
+  $("complete").hidden = false; box.setAttribute("aria-controls", "complete");
+  placeComplete(); markOption(next.on);
+}
+function closeComplete() {
+  if (!completing) return;
+  completing.box.removeAttribute("aria-activedescendant"); completing.box.removeAttribute("aria-controls");
+  completing = null; $("complete").hidden = true;
+}
+// Above the text box, or below it where that has more room.
+function placeComplete() {
+  const r = completing.box.getBoundingClientRect(), el = $("complete"), above = r.top - 14, below = innerHeight - r.bottom - 14, up = above >= Math.min(300, below);
+  const width = Math.min(Math.max(r.width, 340), innerWidth - 16);
+  el.style.width = width + "px"; el.style.left = Math.max(8, Math.min(r.left, innerWidth - width - 8)) + "px";
+  el.style.maxHeight = Math.min(up ? above : below, 460) + "px";
+  el.style.top = up ? "auto" : r.bottom + 6 + "px"; el.style.bottom = up ? innerHeight - r.top + 6 + "px" : "auto";
+}
+function markOption(n, scroll = true) {
+  completing.on = n;
+  for (const o of $("complete").querySelectorAll(".opt")) { const on = Number(o.dataset.n) === n; o.classList.toggle("on", on); o.setAttribute("aria-selected", on); if (on && scroll) o.scrollIntoView({ block: "nearest" }); }
+  completing.box.setAttribute("aria-activedescendant", "opt" + n);
+}
+function chooseOption(n) {
+  const { box, at, options } = completing, rest = box.value.slice(box.selectionStart), typed = /^[\w-]*/.exec(rest)[0].length;
+  const text = `@${options[n].name}`, spaced = /^\s/.test(rest.slice(typed));
+  box.focus(); box.setSelectionRange(at, box.selectionStart + typed);
+  if (!document.execCommand("insertText", false, text + (spaced ? "" : " "))) box.setRangeText(text + (spaced ? "" : " "), at, box.selectionEnd, "end");  // execCommand keeps Ctrl+Z working
+  if (spaced) box.setSelectionRange(at + text.length + 1, at + text.length + 1);
+  closeComplete();
+}
+function completes(box) {
+  box.setAttribute("aria-autocomplete", "list");
+  box.addEventListener("input", () => complete(box));
+  box.addEventListener("blur", closeComplete);
+  box.addEventListener("keydown", (e) => {
+    if (!completing || completing.box !== box || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+    const n = completing.options.length;
+    if (e.key === "ArrowDown") markOption((completing.on + 1) % n);
+    else if (e.key === "ArrowUp") markOption((completing.on + n - 1) % n);
+    else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) chooseOption(completing.on);
+    else if (e.key === "Escape") { completeClosed = completing.at; closeComplete(); }
+    else return;
+    e.preventDefault(); e.stopImmediatePropagation();  // it neither sends the message nor closes what is behind the list
+  }, true);
+}
+completes($("input")); completes($("cardInput"));
+// The caret moved without typing: with an arrow key or a click.
+document.addEventListener("selectionchange", () => { const box = document.activeElement; if (completing ? completing.box === box : box === $("input") || box === $("cardInput")) complete(box); });
+$("complete").addEventListener("pointerdown", (e) => e.preventDefault());  // the text box keeps the focus
+$("complete").addEventListener("mousedown", (e) => e.preventDefault());
+$("complete").addEventListener("pointermove", (e) => { const o = e.target.closest(".opt"); if (o && completing && Number(o.dataset.n) !== completing.on) markOption(Number(o.dataset.n), false); });
+$("complete").addEventListener("click", (e) => { const o = e.target.closest(".opt"); if (o && completing) chooseOption(Number(o.dataset.n)); });
+addEventListener("resize", () => { if (completing) placeComplete(); });
 
 const ACK_WORDS = { ack: "Acknowledged", lgtm: "Looks good", approved: "Approved", blocked: "Blocked", investigating: "Investigating", in_progress: "In progress",
   confirmed: "Confirmed", false_positive: "False positive", expected: "Expected", duplicate: "Duplicate", resolved: "Resolved" };
@@ -846,7 +970,7 @@ function reachedHtml(m) {
   // Posts that settings sent to many agents: counts, not a name each.
   let agents = all.filter((x) => !x.reason || x.reason === "mention" || x.reason === "reply");
   const summaries = [];
-  for (const [reasons, label] of [[["here"], "@here"], [["group"], "groups"], [["always_receive", "always_send"], "settings"]]) {
+  for (const [reasons, label] of [[["here"], "@here"], [["group"], "groups"], [["role"], "roles"], [["always_receive", "always_send"], "settings"]]) {
     const some = all.filter((x) => reasons.includes(x.reason));
     if (!some.length) continue;
     if (some.length <= 3) { agents = agents.concat(some); continue; }
@@ -905,7 +1029,7 @@ function msgHtml(m, prev) {
   const where = whereOf(m.sender_id);
   const since = found?.id === m.id ? (Date.now() - found.at) / 1000 : 99;
   return `<div class="msg ${cont ? "cont" : ""} ${m.parent ? "reply" : ""} ${since < 15 ? "found" : ""} ${tapped === m.id ? "tapped" : ""}" data-id="${m.id}"${since < 15 ? ` style="animation-delay:-${since.toFixed(2)}s"` : ""}>${actsHtml(m)}${replyToHtml(m)}${cont ? "" : `<div class="meta"><span class="who ${human ? "human" : ""}" title="${esc(m.sender_id)}"${tint(m.sender_id)}>${esc(nameOf(m.sender_id))}</span>${where ? `<span class="where">${esc(where)}</span>` : ""}<span class="when">${time(m.created_at)}</span></div>`}
-    <div class="body">${bodyHtml(m.body)}</div>${filesHtml(m)}${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
+    <div class="body">${bodyHtml(m.body, currentConversation()?.kind === "channel")}</div>${filesHtml(m)}${m.pinned ? `<div class="pinned">${ICONS.pin} Pinned</div>` : ""}${asked}${reachedHtml(m)}${acksHtml(m)}${repliesHtml(m)}</div>`;
 }
 
 let tapped = null;     // on a touch screen: the message whose buttons are shown
@@ -950,7 +1074,7 @@ async function renderPins() {
   try { pins = await api(`/ui/conversations/${conv.id}/pins`); } catch (e) { console.error(e); return; }
   if (currentConversation()?.id !== conv.id) return;
   $("pinsPanel").innerHTML = pins.map((m) => `<div class="pin"><span class="who"${tint(m.sender_id)}>${esc(nameOf(m.sender_id))}</span><span class="when">${time(m.created_at)}</span>
-    <div class="body">${bodyHtml(m.body)}</div><div class="btns"><button type="button" data-jump="${m.id}">Go to message</button><button type="button" data-unpin="${m.id}">Unpin</button></div></div>`).join("");
+    <div class="body">${bodyHtml(m.body, currentConversation()?.kind === "channel")}</div><div class="btns"><button type="button" data-jump="${m.id}">Go to message</button><button type="button" data-unpin="${m.id}">Unpin</button></div></div>`).join("");
 }
 // Where the reader is, by message rather than pixels: older messages may be added above.
 function readingAt(box) {
@@ -1136,7 +1260,7 @@ $("membersBtn").addEventListener("click", () => {
   showsMembers();
 });
 document.addEventListener("click", (e) => {
-  if (document.body.classList.contains("show-members") && !e.target.closest("#members, #membersBtn, #card")) { document.body.classList.remove("show-members"); showsMembers(); }
+  if (document.body.classList.contains("show-members") && !e.target.closest("#members, #membersBtn, #card, #complete")) { document.body.classList.remove("show-members"); showsMembers(); }
 }, true);
 
 const input = $("input");
@@ -1146,7 +1270,7 @@ $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); })
 
 function noteText(conv) {
   return conv?.kind === "channel"
-    ? "Enter to send. @name wakes that agent where its harness allows; others see it at their next action."
+    ? "Enter to send. Type @ to mention agents, a group, a role or everyone online: it wakes them where their harness allows. Others see it at their next action."
     : "Enter to send. This wakes the agent if it can be woken; otherwise it sees the message at its next action.";
 }
 
@@ -1199,7 +1323,7 @@ async function send() {
       const r = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body, reply_to, files }) });
       if (r.message.downgrade_reason) { note.className = "note error"; note.textContent = "Sent, but not woken: " + r.message.downgrade_reason; }
     }
-    input.value = ""; input.style.height = "auto";
+    input.value = ""; input.style.height = "auto"; closeComplete();
     attached = attached.filter((a) => !mine.includes(a)); renderAttached();
     if (reply_to) stopReplying();
     await refresh();

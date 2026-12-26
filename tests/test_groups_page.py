@@ -76,6 +76,7 @@ def test_the_page_gets_viewers_and_groups_in_order(store):
     assert [g["name"] for g in http.put("/ui/group-order", json={"ids": [two["id"], one["id"]]}).json()] == ["two", "one"]
     state = http.get("/ui/state").json()
     assert [(g["name"], g["color"]) for g in state["groups"]] == [("two", ""), ("one", "#e91e63")]
+    assert [(r["name"], r["members"]) for r in state["mention_roles"]] == [("lead", [])]  # what @ offers and highlights
     general = next(c for c in state["conversations"] if c["name"] == "general")
     assert a in state["channel_viewers"][str(general["id"])]
 
