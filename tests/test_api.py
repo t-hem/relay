@@ -94,8 +94,8 @@ def test_another_machine_pushes_its_switchboard_sessions():
         ).json()["participant_id"]
         session = {"id": "sb1", "pid": 200, "status": "running", "agent": "claude",
                    "titles": {"user": "Debt-Management Claude"}, "env": {"SECRET": "x"}}
-        assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0, "launches": [], "stops": []}
-        assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1, "launches": [], "stops": []}
+        assert http.post("/v1/switchboard/sessions", json={"host": "near", "sessions": [session]}).json() == {"changed": 0, "launches": [], "stops": [], "prompts": []}
+        assert http.post("/v1/switchboard/sessions", json={"host": "far", "sessions": [session]}).json() == {"changed": 1, "launches": [], "stops": [], "prompts": []}
         p = store.get_participant(pid)
         assert (p["switchboard_session_id"], p["harness_profile"], p["display_name"]) == ("sb1", "claude", "Temp • Unassigned")
 

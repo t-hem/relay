@@ -345,6 +345,8 @@ one by itself.
 - A new teammate starts on its lead's machine and in its lead's folder, which Relay knows from Switchboard. **Teams**
   shows each lead's folder and can set another one.
 - Relay doesn't choose the model: the harness starts with its own default.
+- A new session joins Relay only once something was said in it, so Relay sends a short first prompt through Switchboard.
+  The brief follows as a direct message from the lead.
 - A roster holds three teammates unless Thomas changes that under **Teams**. Stopped teammates and hires still under
   way count. Retiring one frees its place. A roster that is already bigger stays as it is and can't grow.
 - `start_teammate` with mode `auto` hires while there is room and then picks an idle teammate at random. If nobody is

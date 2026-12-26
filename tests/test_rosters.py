@@ -281,3 +281,38 @@ def test_a_session_from_before_can_still_name_a_harness(store):
     r = TestClient(create_app(store, switchboard_url=None)).post("/v1/team/launches", headers={"Authorization": f"Bearer {token}"},
                                                                 json={"mode": "auto", "idempotency_key": "a", "profile": "pi"})
     assert r.status_code == 200 and launched(store, {"launch_id": store.get_launch_status(lead, "a")["launch_id"]})[1] == "pi"
+
+
+def test_a_hire_gets_a_first_prompt_until_it_has_joined(store):
+    lead = lead_of(store)
+    launch = store.start_teammate(lead, "auto", "a", brief="Task A")
+    assert store.team_requests(HOST, [])["prompts"] == []  # no terminal yet
+    store.launch_result(launch["launch_id"], True, "sb5")
+    first, again = (store.team_requests(HOST, running("sb5"))["prompts"] for _ in range(2))
+    assert first == again and [(p["launch_id"], p["session_id"]) for p in first] == [(launch["launch_id"], "sb5")]
+    assert lead in first[0]["text"] and "Task A" not in first[0]["text"]
+    pid = agent(store, 5, "sb5")
+    assert store.team_requests(HOST, running("sb5"))["prompts"] == []
+    # One that is resumed has a conversation already.
+    offline(store, pid)
+    ago(store, 700)
+    back = store.start_teammate(lead, "existing", "b", member_id=pid)
+    store.team_requests(HOST, [])
+    store.launch_result(back["launch_id"], True, "sb6")
+    assert store.team_requests(HOST, running("sb6"))["prompts"] == []
+
+
+def test_the_first_prompt_goes_through_switchboards_delivery_route():
+    import asyncio
+    import json
+
+    seen = []
+
+    def answer(request):
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(202 if len(seen) == 1 else 503, json={"error": "not connected"})
+
+    sb = switchboard.SwitchboardClient("http://sb", "t", transport=httpx.MockTransport(answer))
+    req = {"launch_id": "lch_1", "session_id": "s1", "text": "hi"}
+    assert asyncio.run(sb.prompt(req)) is None and "503" in asyncio.run(sb.prompt(req))
+    assert seen[0] == seen[1] == ("/sessions/s1/deliveries", {"content": "hi", "idempotencyKey": "relay-first-lch_1"})

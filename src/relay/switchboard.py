@@ -125,6 +125,17 @@ class SwitchboardClient:
             error = r.text
         return {"ok": False, "error": f"Switchboard refused the launch: {error}"[:500]}
 
+    async def prompt(self, req: dict[str, Any]) -> str | None:
+        """Send a hire's first prompt, and return what went wrong, if anything. Its binding queues it until the
+        harness can take it, and the key makes a repeat the same delivery."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        try:
+            r = await self.http.post(f"/sessions/{req['session_id']}/deliveries", headers=headers, timeout=15,
+                                     json={"content": req["text"], "idempotencyKey": f"relay-first-{req['launch_id']}"})
+        except httpx.HTTPError as e:
+            return str(e) or type(e).__name__
+        return None if r.is_success else f"{r.status_code} {r.text[:200]}"
+
     async def stop(self, session_id: str) -> bool:
         """Close one terminal (a teammate's). Its conversation stays resumable."""
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
@@ -147,6 +158,9 @@ async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> No
         if not outcome["ok"]:
             log.warning("teammate launch %s failed: %s", req["launch_id"], outcome["error"])
         await report(req["launch_id"], outcome)
+    for req in result.get("prompts", []):  # again at the next inventory until it has joined
+        if problem := await sb.prompt(req):
+            log.warning("first prompt of teammate launch %s not sent: %s", req["launch_id"], problem)
     for req in result.get("stops", []):
         log.info("stopping teammate %s for Relay", req["member_id"])
         await sb.stop(req["session_id"])

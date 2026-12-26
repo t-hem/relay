@@ -428,7 +428,7 @@ class TeamsMixin:
         now = time.time()
         running = {s.get("id"): s for s in sessions if s.get("status", "running") == "running"}
         by_key = {s["idempotencyKey"]: s.get("id") for s in sessions if s.get("idempotencyKey")}
-        launches, stops, briefs = [], [], []
+        launches, stops, briefs, prompts = [], [], [], []
         with self.tx() as c:
             self._expire_launches(c)
             # A launch whose answer got lost: Switchboard keeps the launch ID with the session.
@@ -453,6 +453,8 @@ class TeamsMixin:
                     c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE id = ?",
                               ("the session exited before it reached Relay", now, r["id"]))
                 elif r["sb_session_id"] in running:
+                    if r["member_id"] is None:
+                        prompts.append({"launch_id": r["id"], "session_id": r["sb_session_id"], "text": self._first_prompt(c, r)})
                     if now - r["updated_at"] > LAUNCH_STALE and not r["detail"]:  # it may still join, so its place stays taken
                         c.execute("UPDATE team_launches SET detail = ? WHERE id = ?",
                                   ("its terminal is open but hasn't joined Relay yet; it may be waiting for an answer there", r["id"]))
@@ -482,7 +484,16 @@ class TeamsMixin:
         self._flush_emits()
         if briefs or launches or stops:
             self._emit("participants", {})
-        return {"launches": launches, "stops": stops}
+        return {"launches": launches, "stops": stops, "prompts": prompts}
+
+    def _first_prompt(self, c: Any, launch: Any) -> str:
+        """What starts a hire's conversation. A new session isn't one until its first prompt (Harness Bridge),
+        and only a conversation can join Relay, so the brief itself can't be the first thing it hears. Asked
+        for at every inventory until it has joined; the same launch gives the same prompt, delivered once."""
+        lead = c.execute("SELECT username FROM participants WHERE id = ?", (launch["lead_id"],)).fetchone()["username"]
+        who = f"@{lead} ({launch['lead_id']})" if lead else launch["lead_id"]
+        return (f"Relay started this session because {who} hired you as a teammate. Your assignment comes from them as a direct message"
+                " in Relay within about a minute. There is nothing to do before that, so end this turn now.")
 
     def launch_result(self, launch_id: str, ok: bool, session_id: str | None = None, error: str | None = None,
                       uncertain: bool = False) -> dict[str, Any]:
