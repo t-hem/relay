@@ -1488,7 +1488,11 @@ async function loadTeams() {
 }
 function renderTeams() {
   if ($("modal").hidden || modalTab !== "teams") return;
-  $("teamRows").innerHTML = teamData.members.map((m) => `<tr class="${m.availability === "retired" ? "finished" : ""}">
+  // Each lead's team together, whoever can work now first. Retired ones come after every team, also by lead.
+  const ready = ["live", "starting", "stopping", "offline", "stopped", "missing"];
+  const place = (m) => [m.availability === "retired" ? 1 : 0, nameOf(m.lead_id).toLowerCase(), m.lead_id, ready.indexOf(m.availability), nameOf(m.member_id).toLowerCase()];
+  const members = [...teamData.members].sort((a, b) => { const x = place(a), y = place(b), i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : x[i] < y[i] ? -1 : 1; });
+  $("teamRows").innerHTML = members.map((m) => `<tr class="${m.availability === "retired" ? "finished" : ""}">
     <td>${esc(nameOf(m.member_id))}<span class="sub">${esc(m.member_id)}</span></td><td>${esc(nameOf(m.lead_id))}</td>
     <td>${esc(m.availability)}</td><td>${esc([m.application, m.responsibilities].filter(Boolean).join(" · "))}</td>
     <td>${esc(m.host || "")}</td><td>${esc(m.open_tasks.join(", "))}</td>
