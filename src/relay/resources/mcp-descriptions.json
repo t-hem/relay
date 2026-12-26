@@ -208,7 +208,7 @@
     },
     "list_teammates": {
       "label": "list teammates",
-      "description": "Your team's roster, kept by Relay even while teammates are stopped, with each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host and open tasks. For a lead also how many places are taken and the launch configurations it can hire from. A teammate sees its own team.",
+      "description": "Your team's roster, kept by Relay even while teammates are stopped, with each teammate's ID, availability (live, starting, offline and resumable, stopping, stopped, missing, retired), application, responsibilities, host and open tasks. For a lead also how many places are taken and the harnesses it can hire, with the host and folder new teammates start in. A teammate sees its own team.",
       "parameters": {
         "application": "Only teammates for this application.",
         "availability": "Only teammates with this availability, e.g. offline."
@@ -216,12 +216,12 @@
     },
     "start_teammate": {
       "label": "start teammate",
-      "description": "Give work to a teammate, starting one if needed. Use mode auto for ordinary delegation. While your roster has room it hires a new teammate from a launch configuration Thomas approved, and once it is full it picks an idle one. If everyone is busy it says so and starts nobody. Use mode existing for a particular teammate. A running teammate is reused and a stopped one continues its own conversation. The brief arrives as a DM from you. New teammates share the folder they are launched in, so check {tool:list_tasks} for overlapping edits. Check progress with {tool:get_launch_status}. Leads only; teammates can't start teammates.",
+      "description": "Give work to a teammate, starting one if needed. Use mode auto for ordinary delegation. While your roster has room it hires a new teammate, and once it is full it picks an idle one. If everyone is busy it says so and starts nobody. Use mode existing for a particular teammate. A running teammate is reused and a stopped one continues its own conversation. The brief arrives as a DM from you. New teammates start on your machine and in your folder, so check {tool:list_tasks} for overlapping edits. Check progress with {tool:get_launch_status}. Leads only; teammates can't start teammates.",
       "parameters": {
         "mode": "auto (recommended) hires while there is room and otherwise picks an idle teammate. existing is the teammate named in member_id. random picks an idle teammate and never hires. new always hires, and fails if the roster is full.",
         "idempotency_key": "Any unique string for this request, e.g. \"parser-review-1\". Retrying with the same key returns the same launch instead of starting another teammate.",
         "member_id": "For mode existing: the teammate's ID.",
-        "profile": "When hiring, the launch configuration to use. Leave it out for your default. {tool:list_teammates} lists the ones you may use.",
+        "harness": "When hiring, what the new teammate runs in, e.g. claude, claude 2 (a second Claude account), codex, pi or vibe. Leave it out for the same as yours. {tool:list_teammates} lists the ones you can use.",
         "brief": "The assignment: what to do, with task IDs (T42) and message IDs it needs.",
         "application": "When picking an idle teammate, only ones for this application. When hiring, the new teammate's application."
       }

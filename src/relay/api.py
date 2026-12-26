@@ -158,30 +158,25 @@ class StartTeammate(BaseModel):
     mode: str
     idempotency_key: str
     member_id: str | None = None
-    profile: str | None = None
+    harness: str | None = None
+    profile: str | None = None  # what sessions started before 2026-12-26 call it
     brief: str = ""
     application: str | None = None
 
 
-class ProfileDef(BaseModel):
-    host: str
-    agent: str
-    cwd: str
-    description: str = ""
-    allowed_leads: list[str] = []         # with allowed_applications: both empty means every lead
-    allowed_applications: list[str] = []
-    is_default: bool = False
+class TeamFolder(BaseModel):
+    folder: str = ""
 
 
 class TeamMemberBody(BaseModel):
     lead_id: str
-    profile: str | None = None
 
 
 class SettingValue(BaseModel):
     participant_ids: list[str] | None = None  # list settings
     value: int | None = None                  # number settings
     text: str | None = None                   # the time zone
+    names: list[str] | None = None            # the harnesses leads can hire
 
 
 class NameClaim(BaseModel):
@@ -628,7 +623,7 @@ def create_app(
     @app.post("/v1/team/launches")
     def start_teammate(body: StartTeammate, me: Me) -> dict[str, Any]:
         return store.start_teammate(store._require_bound(me), body.mode, body.idempotency_key, body.member_id,
-                                    body.profile, body.brief, body.application)
+                                    body.harness or body.profile, body.brief, body.application)
 
     @app.get("/v1/team/launches/{launch_id}")
     def launch_status(launch_id: str, me: Me) -> dict[str, Any]:
@@ -716,6 +711,8 @@ def create_app(
             return {"limits": store.set_file_limit(key, body.value), "used": store.files_used()}
         if key == "team_size":
             return {"team_size": store.set_team_size(body.value)}
+        if key == "team_harnesses":
+            return {"team_harnesses": store.set_team_harnesses(body.names)}
         if key == "timezone":
             return {"timezone": store.set_timezone(body.text)}
         return store.set_wake_limit(key, body.value)
@@ -821,11 +818,11 @@ def create_app(
 
     @app.get("/ui/teams")
     def ui_teams() -> dict[str, Any]:
-        return {"members": store.list_teammates(HUMAN_ID), "profiles": store.list_profiles(), "rosters": store.rosters()}
+        return {"members": store.list_teammates(HUMAN_ID), "rosters": store.rosters()}
 
     @app.put("/ui/teams/members/{member_id}")
     def ui_add_teammate(member_id: str, body: TeamMemberBody) -> dict[str, Any]:
-        return store.add_teammate(body.lead_id, member_id, body.profile)
+        return store.add_teammate(body.lead_id, member_id)
 
     @app.post("/ui/teams/members/{member_id}/retire")
     def ui_retire_teammate(member_id: str) -> dict[str, Any]:
@@ -836,14 +833,9 @@ def create_app(
     def ui_stop_teammate(member_id: str) -> dict[str, Any]:
         return store.stop_teammate(HUMAN_ID, member_id)
 
-    @app.put("/ui/profiles/{name}")
-    def ui_save_profile(name: str, body: ProfileDef) -> dict[str, Any]:
-        return store.save_profile(name, **body.model_dump())
-
-    @app.delete("/ui/profiles/{name}")
-    def ui_delete_profile(name: str) -> dict[str, Any]:
-        store.delete_profile(name)
-        return {"ok": True}
+    @app.put("/ui/teams/leads/{lead_id}/folder")
+    def ui_team_folder(lead_id: str, body: TeamFolder) -> dict[str, Any]:
+        return store.set_team_folder(lead_id, body.folder)
 
     @app.get("/ui/groups")
     def ui_groups() -> list[dict[str, Any]]:

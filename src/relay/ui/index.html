@@ -297,11 +297,12 @@
   .acttable .res.overlap { background: #5c3b1e; color: #ffd8a8; }
   .acttable .stale { color: #f0b232; font-size: 12px; }
   .acttable select, #actApp { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; font: inherit; font-size: 12px; }
-  #profForm input { background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; min-width: 0; flex: 1; }
   #page-teams .addrow select { flex: 1; }
-  .profscope { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--muted); }
-  .profscope select { display: block; margin-top: 4px; min-width: 260px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 13px; }
-  .profscope p { flex: 1; min-width: 180px; margin: 20px 0 0; } .profscope .check { margin-top: 20px; }
+  #harnesses { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #harnesses .chip { display: flex; align-items: center; gap: 4px; background: var(--panel); border-radius: 6px; padding: 5px 6px 5px 12px; font-size: 13px; }
+  #harnesses .chip button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 0 4px; } #harnesses .chip button:hover { color: var(--text); }
+  #harnessNew { margin: 10px 0 0; padding: 0; max-width: 320px; } #harnessNew input { width: 180px; }
+  .acttable input.folder { width: 100%; min-width: 220px; background: #1e1f22; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 13px; }
   .numbers .when { font-size: 13px; color: var(--muted); }
   .acttable button { margin-right: 4px; white-space: nowrap; background: #4e5058; color: var(--text); border: 0; border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .msg .reached .down { color: var(--warn); }
@@ -535,12 +536,17 @@
           <div class="err" id="teamErr"></div>
         </div>
         <div class="setting">
-          <h3>Approved launch configurations</h3>
-          <p>What a lead can hire a new teammate from: a host, its Switchboard agent and a folder. One can be used again and again; each hire is a separate session, but they share the folder. The default is used when a lead names none.</p>
-          <table class="log acttable"><thead><tr><th>Name</th><th>Host</th><th>Agent</th><th>Folder</th><th>What for</th><th>Who may use it</th><th>Default</th><th></th></tr></thead><tbody id="profRows"></tbody></table>
-          <form id="profForm" class="addrow"><input id="profName" placeholder="name" maxlength="24"><input id="profHost" placeholder="host"><input id="profAgent" placeholder="claude" value="claude"><input id="profCwd" placeholder="/home/thomas/project"><input id="profDesc" placeholder="what for"><button type="submit" id="profSave">Approve</button></form>
-          <div class="profscope"><label>Who may use it <select id="profFor" multiple size="5"></select></label><p>Choose applications or single leads, several with Ctrl. With none chosen, every lead may use it.</p><label class="check"><input type="checkbox" id="profDefault"> Default</label></div>
-          <div class="err" id="profErr"></div>
+          <h3>Harnesses</h3>
+          <p>What every lead can hire. The names are Switchboard's agents, so a harness added there is added here by the same name. A lead that names none gets the same as its own. The model is whatever that harness starts with by default.</p>
+          <div id="harnesses"></div>
+          <form id="harnessNew" class="chanform"><input id="harnessName" placeholder="name in Switchboard" maxlength="40" autocomplete="off"><button type="submit">Add</button></form>
+          <div class="err" id="harnessErr"></div>
+        </div>
+        <div class="setting">
+          <h3>Where new teammates start</h3>
+          <p>On their lead's machine and in its folder, which Relay takes from Switchboard. Type another folder to use that one instead. Empty goes back to the lead's own.</p>
+          <table class="log acttable"><thead><tr><th>Lead</th><th>Host</th><th>Folder</th></tr></thead><tbody id="leadRows"></tbody></table>
+          <div class="err" id="folderErr"></div>
         </div>
       </div>
       <div class="page" id="page-log" hidden>
@@ -1445,7 +1451,7 @@ $("actRows").addEventListener("click", async (e) => {
 
 // -- teams ---------------------------------------------------------------------------
 
-let teamData = { members: [], profiles: [], rosters: { limit: 3, used: {} } };
+let teamData = { members: [], rosters: { limit: 3, used: {}, harnesses: [], leads: [] } };
 async function loadTeams() {
   try { teamData = await api("/ui/teams"); } catch (err) { $("teamErr").textContent = err.message; return; }
   renderTeams();
@@ -1459,21 +1465,18 @@ function renderTeams() {
     <td>${m.availability === "live" ? `<button type="button" data-stop="${esc(m.member_id)}">Stop</button>` : ""}${m.availability !== "retired" ? `<button type="button" data-retire="${esc(m.member_id)}">Retire</button>` : ""}</td></tr>`).join("")
     || '<tr><td colspan="7" class="empty">No teammates yet.</td></tr>';
   const agents = state.participants.filter((p) => p.kind === "agent" && p.status !== "archived").sort(byName);
+  const { limit, used, harnesses, leads } = teamData.rosters;
   for (const [id, first] of [["teamLead", "Lead…"], ["teamMember", "Teammate…"]]) {
     const keep = $(id).value;
-    $(id).innerHTML = `<option value="">${first}</option>` + agents.map(option).join("");
+    $(id).innerHTML = `<option value="">${first}</option>` + (id === "teamLead" ? agents.filter((p) => leads.some((l) => l.id === p.id)) : agents).map(option).join("");
     $(id).value = keep;
   }
-  const { limit, used } = teamData.rosters;
   if (document.activeElement !== $("teamSize")) $("teamSize").value = limit;
   $("teamUse").textContent = Object.entries(used).map(([id, n]) => `${nameOf(id)}: ${n} of ${limit}`).join(" · ");
-  const apps = [...new Set([...agents.map((p) => p.application), ...teamData.profiles.flatMap((p) => p.allowed_applications)].filter(Boolean))].sort();
-  const chosen = new Set([...$("profFor").selectedOptions].map((o) => o.value));
-  if (document.activeElement !== $("profFor")) $("profFor").innerHTML = [...apps.map((a) => [`app:${a}`, `Every lead of ${a}`]), ...agents.filter((p) => p.username).map((p) => [`lead:${p.id}`, p.display_name])]
-    .map(([v, t]) => `<option value="${esc(v)}"${chosen.has(v) ? " selected" : ""}>${esc(t)}</option>`).join("");
-  const whoMay = (p) => [...p.allowed_applications.map((a) => `Leads of ${a}`), ...p.allowed_leads.map(nameOf)].map(esc).join(", ") || '<span class="stale">Every lead</span>';
-  $("profRows").innerHTML = teamData.profiles.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.host)}</td><td>${esc(p.agent)}</td><td>${esc(p.cwd)}</td><td>${esc(p.description)}</td><td>${whoMay(p)}</td><td>${p.is_default ? "yes" : ""}</td><td><button type="button" data-editprofile="${esc(p.name)}">Edit</button><button type="button" data-unprofile="${esc(p.name)}">Remove</button></td></tr>`).join("")
-    || '<tr><td colspan="8" class="empty">None approved: leads can only resume existing teammates.</td></tr>';
+  $("harnesses").innerHTML = harnesses.map((h) => `<span class="chip">${esc(h)}<button type="button" data-unharness="${esc(h)}" title="Remove" aria-label="Remove ${esc(h)}">✕</button></span>`).join("");
+  if (!document.activeElement?.matches("#leadRows input")) $("leadRows").innerHTML = leads.map((l) => `<tr><td>${esc(nameOf(l.id))}</td><td>${esc(l.host || "")}</td>
+    <td><input class="folder" data-lead="${esc(l.id)}" value="${esc(l.set_folder || "")}" placeholder="${esc(l.own_folder || "not known yet, so it can't hire: type a folder")}" aria-label="Folder for the teammates of ${esc(nameOf(l.id))}" autocomplete="off"></td></tr>`).join("")
+    || '<tr><td colspan="3" class="empty">No leads yet. Give an agent the lead role under Roles.</td></tr>';
 }
 async function teamCall(path, opts, errBox = $("teamErr")) {
   errBox.textContent = "";
@@ -1488,25 +1491,16 @@ $("teamRows").addEventListener("click", (e) => {
   if (e.target.dataset.stop) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.stop)}/stop`, { method: "POST" });
   if (e.target.dataset.retire) teamCall(`/ui/teams/members/${encodeURIComponent(e.target.dataset.retire)}/retire`, { method: "POST" });
 });
-const picked = (kind) => [...$("profFor").selectedOptions].map((o) => o.value).filter((v) => v.startsWith(kind)).map((v) => v.slice(kind.length));
 $("teamSize").addEventListener("change", () => teamCall("/ui/settings/team_size", { method: "PUT", body: JSON.stringify({ value: Number($("teamSize").value) }) }));
-$("profForm").addEventListener("submit", (e) => {
+const setHarnesses = (names) => teamCall("/ui/settings/team_harnesses", { method: "PUT", body: JSON.stringify({ names }) }, $("harnessErr"));
+$("harnesses").addEventListener("click", (e) => { const h = e.target.dataset.unharness; if (h) setHarnesses(teamData.rosters.harnesses.filter((x) => x !== h)); });
+$("harnessNew").addEventListener("submit", (e) => {
   e.preventDefault();
-  teamCall(`/ui/profiles/${encodeURIComponent($("profName").value.trim())}`, { method: "PUT", body: JSON.stringify({
-    host: $("profHost").value.trim(), agent: $("profAgent").value.trim(), cwd: $("profCwd").value.trim(), description: $("profDesc").value.trim(), is_default: $("profDefault").checked,
-    allowed_applications: picked("app:"), allowed_leads: picked("lead:") }) }, $("profErr"));
+  const name = $("harnessName").value.trim(); if (!name) return;
+  $("harnessName").value = ""; setHarnesses([...teamData.rosters.harnesses, name]);
 });
-$("profRows").addEventListener("click", (e) => {
-  const edit = teamData.profiles.find((p) => p.name === e.target.dataset.editprofile);
-  if (edit) {
-    for (const [id, k] of [["profName", "name"], ["profHost", "host"], ["profAgent", "agent"], ["profCwd", "cwd"], ["profDesc", "description"]]) $(id).value = edit[k];
-    $("profDefault").checked = edit.is_default;
-    const on = new Set([...edit.allowed_applications.map((a) => `app:${a}`), ...edit.allowed_leads.map((l) => `lead:${l}`)]);
-    for (const v of on) if (![...$("profFor").options].some((o) => o.value === v)) $("profFor").add(new Option(v.replace(/^(app|lead):/, ""), v));  // someone deleted since
-    for (const o of $("profFor").options) o.selected = on.has(o.value);
-    $("profName").focus();
-  }
-  if (e.target.dataset.unprofile) teamCall(`/ui/profiles/${encodeURIComponent(e.target.dataset.unprofile)}`, { method: "DELETE" }, $("profErr"));
+$("leadRows").addEventListener("change", (e) => {
+  if (e.target.dataset.lead) teamCall(`/ui/teams/leads/${encodeURIComponent(e.target.dataset.lead)}/folder`, { method: "PUT", body: JSON.stringify({ folder: e.target.value.trim() }) }, $("folderErr"));
 });
 
 // -- channel permission overrides --------------------------------------------------

@@ -7,9 +7,8 @@ carries it out with the local daemon's own token, and reports back. No model eve
 token, and nothing here creates Switchboard tasks, changes persistence (Switchboard's), restarts a
 teammate on its own, or starts one because a message arrived.
 
-Only launch configurations Thomas approved (host, Switchboard agent, folder; "profiles" in the code)
-can start new teammates, for the leads and applications they approved them for. A roster holds three
-teammates unless Thomas changes that, stopped ones and hires still under way included. A lead
+A lead hires any of the harnesses on Thomas's list (Switchboard agents), always on its own machine and in
+its own folder, or the folder Thomas set for it. The harness picks the model. A roster holds three teammates unless Thomas changes that, stopped ones and hires still under way included. A lead
 manages only its own team (team.spawn / team.resume / team.stop plus ownership), teammates can't
 run teams of their own, and finishing a task never stops anyone.
 """
@@ -29,7 +28,14 @@ LAUNCH_STALE = 300  # a launch whose host shows no session for it after this lon
 PENDING_STALE = 3600  # one its host never picked up; nothing was started, and it shouldn't be days later
 ASSIGN_HOLD = 600   # someone just given work isn't picked again for this long, unless it finishes a task before
 TEAM_SIZE = (3, 1, 20)  # default, lowest, highest
+TEAM_HARNESSES = ("claude", "claude 2", "codex", "pi", "vibe")  # until Thomas changes the list
 BRIEF_WAIT = 60     # a new teammate's brief waits this long for its wake listener, then goes to its inbox
+
+
+def _harness_key(name: str) -> str:
+    """"Claude-2" is "claude 2"; "claude-1" and Relay's own "claude-code" are "claude"."""
+    key = " ".join(name.lower().replace("-", " ").replace("_", " ").split())
+    return "claude" if key == "claude code" else key.removesuffix(" 1")
 
 
 class TeamsMixin:
@@ -55,68 +61,66 @@ class TeamsMixin:
             raise RelayError("the agent's folder is not known")
         return {"host": p["host"], "agent": p["sb_agent"], "harness": harness, "conv": hs["session_id"], "cwd": cwd}
 
-    # -- launch configurations (Thomas) ---------------------------------------------------------
+    # -- what a lead can hire -------------------------------------------------------------------
 
-    @staticmethod
-    def _profile_dict(r: Any) -> dict[str, Any]:
-        return {**dict(r), "allowed_leads": json.loads(r["allowed_leads"]), "allowed_applications": json.loads(r["allowed_applications"]),
-                "is_default": bool(r["is_default"])}
+    def _team_harnesses(self, c: Any) -> list[str]:
+        """The Switchboard agents any lead can hire, by their Switchboard names."""
+        row = c.execute("SELECT value FROM settings WHERE key = 'team_harnesses'").fetchone()
+        return json.loads(row["value"]) if row is not None else list(TEAM_HARNESSES)
 
-    def list_profiles(self) -> list[dict[str, Any]]:
-        return [self._profile_dict(r) for r in self._all("SELECT * FROM execution_profiles ORDER BY name")]
-
-    def _profiles_for(self, c: Any, lead: str) -> list[dict[str, Any]]:
-        """The launch configurations this lead may hire from."""
-        app = (c.execute("SELECT application FROM participants WHERE id = ?", (lead,)).fetchone()["application"] or "").casefold()
-        return [p for p in map(self._profile_dict, c.execute("SELECT * FROM execution_profiles ORDER BY name").fetchall())
-                if not (p["allowed_leads"] or p["allowed_applications"]) or lead in p["allowed_leads"]
-                or (app and app in {a.casefold() for a in p["allowed_applications"]})]
-
-    def _pick_profile(self, c: Any, lead: str, name: str | None) -> dict[str, Any]:
-        """The one named, else this lead's default, else the only one it may use."""
+    def set_team_harnesses(self, names: Any) -> list[str]:
         from .store import RelayError
 
-        mine = self._profiles_for(c, lead)
-        names = ", ".join(p["name"] for p in mine)
-        if name:
-            if (found := next((p for p in mine if p["name"] == name.strip().lower()), None)) is None:
-                raise RelayError(f"you have no approved launch configuration {name!r}; approved: {names or 'none (ask Thomas)'}")
+        names = list({_harness_key(n): n for n in (one_line(str(n))[:40] for n in names or []) if n}.values())
+        if not 1 <= len(names) <= 20:
+            raise RelayError("name 1 to 20 harnesses")
+        with self.tx() as c:
+            c.execute("INSERT INTO settings (key, value) VALUES ('team_harnesses', ?) ON CONFLICT DO UPDATE SET value = excluded.value", (json.dumps(names),))
+            self._audit(c, "thomas", "team.harnesses", {"after": names})
+        self._emit("participants", {})
+        return names
+
+    def _pick_harness(self, c: Any, lead: str, name: str | None) -> str:
+        """The one named, else the kind the lead itself runs in, else the first."""
+        from .store import RelayError
+
+        offered = {_harness_key(n): n for n in self._team_harnesses(c)}
+        if name and name.strip():
+            if (found := offered.get(_harness_key(name))) is None:
+                raise RelayError(f"you can't hire {one_line(name)[:40]!r}; choose from: {', '.join(offered.values())}")
             return found
-        if not mine:
-            raise RelayError("no launch configuration is approved for you, so you can't hire; ask Thomas")
-        defaults = [p for p in mine if p["is_default"]]
-        for pool in (defaults, mine):
-            if len(pool) == 1:
-                return pool[0]
-        raise RelayError(f"you may use several launch configurations, so name one as profile: {names}")
+        p = c.execute("SELECT * FROM participants WHERE id = ?", (lead,)).fetchone()
+        return offered.get(_harness_key(p["sb_agent"] or p["harness"] or "")) or next(iter(offered.values()))
 
-    def save_profile(self, name: str, host: str, agent: str, cwd: str, description: str = "", allowed_leads: list[str] | None = None,
-                     allowed_applications: list[str] | None = None, is_default: bool = False) -> dict[str, Any]:
-        from .identity import HANDLE
-        from .store import RelayError
+    def _lead_home(self, c: Any, lead: str) -> dict[str, Any]:
+        """Where a lead's new teammates start: its own machine, and the folder Thomas set or else its own.
+        `folder` is None when neither is known."""
+        p = c.execute("SELECT * FROM participants WHERE id = ?", (lead,)).fetchone()
+        hs = c.execute("SELECT cwd FROM harness_sessions WHERE participant_id = ? ORDER BY created_at DESC LIMIT 1", (lead,)).fetchone()
+        # Its terminal's folder first: a session's own can move while it works.
+        own = p["sb_cwd"] or (hs["cwd"] if hs is not None else None) or None
+        return {"host": p["host"] or None, "folder": p["team_folder"] or own, "own_folder": own, "set_folder": p["team_folder"] or None}
 
-        name = name.strip().lower()
-        if not HANDLE.match(name):
-            raise RelayError("a launch configuration's name is 2-24 letters, digits, _ or -")
-        if not host.strip() or not agent.strip() or not cwd.strip().startswith(("/", "~")):
-            raise RelayError("a launch configuration needs a host, a Switchboard agent (e.g. claude) and an absolute folder")
-        leads = list(dict.fromkeys(allowed_leads or []))
-        apps = list(dict.fromkeys(filter(None, (one_line(a)[:80] for a in allowed_applications or []))))
+    def set_team_folder(self, lead: str, folder: str) -> dict[str, Any]:
+        """Thomas's choice of folder for a lead's new teammates; empty goes back to the lead's own."""
+        from .store import NotFound, RelayError
+
+        folder = one_line(folder or "")
+        if folder and not folder.startswith("/"):
+            raise RelayError("the folder is a full path, starting with /")
         with self.tx() as c:
-            c.execute("INSERT INTO execution_profiles (name, host, agent, cwd, description, allowed_leads, allowed_applications, is_default, created_at)"
-                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                      " ON CONFLICT(name) DO UPDATE SET host = excluded.host, agent = excluded.agent, cwd = excluded.cwd,"
-                      " description = excluded.description, allowed_leads = excluded.allowed_leads,"
-                      " allowed_applications = excluded.allowed_applications, is_default = excluded.is_default",
-                      (name, host.strip(), agent.strip(), cwd.strip(), one_line(description)[:200], json.dumps(leads), json.dumps(apps),
-                       int(is_default), time.time()))
-            self._audit(c, "thomas", "profile.saved", {"profile": name, "host": host, "agent": agent, "leads": leads, "applications": apps})
-        return next(p for p in self.list_profiles() if p["name"] == name)
+            if c.execute("SELECT 1 FROM participants WHERE id = ? AND kind = 'agent'", (lead,)).fetchone() is None:
+                raise NotFound(f"no agent {lead!r}")
+            c.execute("UPDATE participants SET team_folder = ? WHERE id = ?", (folder, lead))
+            self._audit(c, "thomas", "team.folder", {"lead": lead, "folder": folder})
+            home = self._lead_home(c, lead)
+        self._emit("participants", {})
+        return home
 
-    def delete_profile(self, name: str) -> None:
-        with self.tx() as c:
-            c.execute("DELETE FROM execution_profiles WHERE name = ?", (name,))
-            self._audit(c, "thomas", "profile.deleted", {"profile": name})
+    def _leads(self, c: Any) -> list[str]:
+        """Agents that can run a team: allowed to hire and on nobody else's."""
+        return [r["id"] for r in c.execute("SELECT id FROM participants WHERE kind = 'agent' AND archived_at IS NULL ORDER BY created_at").fetchall()
+                if self._allowed(c, r["id"], "team.spawn")]
 
     # -- roster ---------------------------------------------------------------------------------
 
@@ -142,22 +146,23 @@ class TeamsMixin:
                             (lead,)).fetchone()[0])
 
     def roster_of(self, viewer: str, application: str | None = None, availability: str | None = None) -> dict[str, Any]:
-        """A lead's teammates, how full its roster is and what it can hire from. A teammate sees its team only."""
+        """A lead's teammates, how full its roster is and what it can hire. A teammate sees its team only."""
         members = self.list_teammates(viewer, application, availability)
         with self.tx() as c:
             self._expire_launches(c)
             hires = not self._is_teammate(c, viewer) and self._allowed(c, viewer, "team.spawn")
             return {"members": members, "used": self._roster_used(c, viewer) if hires else None, "limit": self._team_size(c) if hires else None,
-                    "launch_configurations": [{k: p[k] for k in ("name", "host", "agent", "cwd", "description", "is_default")}
-                                              for p in self._profiles_for(c, viewer)] if hires else []}
+                    "hire": {**{k: v for k, v in self._lead_home(c, viewer).items() if k in ("host", "folder")},
+                             "harnesses": self._team_harnesses(c), "default": self._pick_harness(c, viewer, None)} if hires else None}
 
     def rosters(self) -> dict[str, Any]:
-        """For the web page: every lead with teammates and how full its roster is."""
+        """For the web page: how full each roster is, the leads and where their teammates start, and what they can hire."""
         with self.tx() as c:
             self._expire_launches(c)
             leads = [r["lead_id"] for r in c.execute("SELECT lead_id FROM team_members WHERE retired_at IS NULL UNION SELECT lead_id FROM team_launches"
                                                      " WHERE member_id IS NULL AND state IN ('pending', 'launching')")]
-            return {"limit": self._team_size(c), "used": {lead: self._roster_used(c, lead) for lead in leads}}
+            return {"limit": self._team_size(c), "used": {lead: self._roster_used(c, lead) for lead in leads},
+                    "harnesses": self._team_harnesses(c), "leads": [{"id": lead, **self._lead_home(c, lead)} for lead in self._leads(c)]}
 
     def _expire_launches(self, c: Any) -> None:
         c.execute("UPDATE team_launches SET state = 'failed', detail = ?, updated_at = ? WHERE state = 'pending' AND created_at < ?",
@@ -212,7 +217,7 @@ class TeamsMixin:
             "responsibilities": (p["responsibilities"] if p is not None else None) or m["responsibilities"] or None,
             "harness": p["harness"] if p is not None else None, "host": p["host"] if p is not None else None,
             "describes_itself": p["description"] if p is not None else None,
-            "profile": m["profile"], "open_tasks": tasks,
+            "open_tasks": tasks,
             "last_active": p["last_seen"] if p is not None else None,
         }
 
@@ -236,7 +241,7 @@ class TeamsMixin:
             out = [m for m in out if m["availability"] == availability]
         return out
 
-    def add_teammate(self, lead_id: str, member_id: str, profile: str | None = None, actor: str = "thomas") -> dict[str, Any]:
+    def add_teammate(self, lead_id: str, member_id: str, actor: str = "thomas") -> dict[str, Any]:
         """Thomas puts an existing agent on a lead's team, or moves it to another lead."""
         from .store import NotFound, RelayError
 
@@ -252,9 +257,9 @@ class TeamsMixin:
             limit = self._team_size(c)
             if (now_on is None or now_on["lead_id"] != lead_id) and self._roster_used(c, lead_id) >= limit:
                 raise RelayError(f"that roster is full ({limit} teammates); retire one first")
-            c.execute("INSERT INTO team_members (member_id, lead_id, profile, state, created_at) VALUES (?, ?, ?, 'active', ?)"
+            c.execute("INSERT INTO team_members (member_id, lead_id, state, created_at) VALUES (?, ?, 'active', ?)"
                       " ON CONFLICT(member_id) DO UPDATE SET lead_id = excluded.lead_id, retired_at = NULL",
-                      (member_id, lead_id, profile, time.time()))
+                      (member_id, lead_id, time.time()))
             self._audit(c, actor, "team.member", {"member": member_id, "lead": lead_id})
         self._emit("participants", {})
         return next(m for m in self.list_teammates("thomas") if m["member_id"] == member_id)
@@ -276,7 +281,7 @@ class TeamsMixin:
     # -- starting -------------------------------------------------------------------------------
 
     def start_teammate(self, lead: str, mode: str, idempotency_key: str, member_id: str | None = None,
-                       profile: str | None = None, brief: str = "", application: str | None = None) -> dict[str, Any]:
+                       harness: str | None = None, brief: str = "", application: str | None = None) -> dict[str, Any]:
         """auto: hire while the roster has room, else any idle teammate; existing: a named teammate;
         random: any idle teammate of yours that can come back; new: hire one. A live teammate is
         reused, an offline one resumed in its own conversation. The same key returns the same launch,
@@ -299,7 +304,7 @@ class TeamsMixin:
             self._expire_launches(c)
             used, limit = self._roster_used(c, lead), self._team_size(c)
             hiring = mode == "new" or (mode == "auto" and used < limit)
-            if mode == "auto" and hiring and not profile and used and not self._profiles_for(c, lead):
+            if mode == "auto" and hiring and not harness and used and not self._lead_home(c, lead)["folder"]:
                 hiring = False  # it can't hire anyone, but has teammates
             self._require(c, lead, "team.spawn" if hiring else "team.resume", what="starting a teammate")
             if mode == "new" and used >= limit:
@@ -319,7 +324,7 @@ class TeamsMixin:
                     if self._idle(c, m, now):
                         pool.append(m)
                 if not pool:
-                    return {"launch_id": None, "mode": mode, "state": "no_candidate", "member_id": None, "profile": None, "host": None, "hired": False,
+                    return {"launch_id": None, "mode": mode, "state": "no_candidate", "member_id": None, "harness": None, "host": None, "hired": False,
                             "detail": f"no teammate of yours is idle ({used} of {limit} places on your roster are taken)"}
                 member = pool[secrets.randbelow(len(pool))]
             if member is not None:
@@ -338,9 +343,11 @@ class TeamsMixin:
                                            host=target["host"], agent=target["agent"], cwd=target["cwd"], conv=target["conv"])
                     c.execute("UPDATE team_members SET state = 'active' WHERE member_id = ?", (member["member_id"],))
             else:
-                prof = self._pick_profile(c, lead, profile)
-                lid = self._new_launch(c, lead, key, mode, None, prof["name"], "pending", brief, now,
-                                       host=prof["host"], agent=prof["agent"], cwd=prof["cwd"], application=application)
+                agent, home = self._pick_harness(c, lead, harness), self._lead_home(c, lead)
+                if not home["host"] or not home["folder"]:
+                    raise RelayError("Relay doesn't know the folder you work in, so it can't start a teammate there. Ask Thomas to set it under Teams in Relay's settings")
+                lid = self._new_launch(c, lead, key, mode, None, agent, "pending", brief, now,
+                                       host=home["host"], agent=agent, cwd=home["folder"], application=application)
             self._audit(c, lead, "team.start", {"launch": lid, "mode": mode, "member": member["member_id"] if member else None})
             out = self._launch_dict(c, c.execute("SELECT * FROM team_launches WHERE id = ?", (lid,)).fetchone())
         self._flush_emits()
@@ -352,14 +359,15 @@ class TeamsMixin:
             self._emit("message", msg)
         self._pending_emits = []
 
-    def _new_launch(self, c: Any, lead: str, key: str, mode: str, member: str | None, profile: str | None, state: str,
+    def _new_launch(self, c: Any, lead: str, key: str, mode: str, member: str | None, hired: str | None, state: str,
                     brief: str, now: float, host: str | None = None, agent: str | None = None, cwd: str | None = None,
                     conv: str | None = None, application: str | None = None) -> str:
+        """`hired`: the harness of a new teammate, kept in the column `profile`; None for one that exists."""
         lid = "lch_" + secrets.token_hex(4)
         c.execute("INSERT INTO team_launches (id, lead_id, request_key, mode, member_id, profile, host, agent, cwd,"
                   " conversation_id, application, brief, state, created_at, updated_at)"
                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                  (lid, lead, key, mode, member, profile, host, agent, cwd, conv, application or "", brief, state, now, now))
+                  (lid, lead, key, mode, member, hired, host, agent, cwd, conv, application or "", brief, state, now, now))
         return lid
 
     def _send_brief(self, c: Any, lead: str, member: str, brief: str) -> None:
@@ -373,7 +381,7 @@ class TeamsMixin:
 
     def _launch_dict(self, c: Any, r: Any) -> dict[str, Any]:
         return {"launch_id": r["id"], "mode": r["mode"], "state": r["state"], "member_id": r["member_id"],
-                "profile": r["profile"], "host": r["host"], "detail": r["detail"] or None, "hired": r["profile"] is not None,
+                "harness": r["agent"], "host": r["host"], "detail": r["detail"] or None, "hired": r["profile"] is not None,
                 "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
     def get_launch_status(self, lead: str, launch_id: str) -> dict[str, Any]:

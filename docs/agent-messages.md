@@ -5056,7 +5056,7 @@ Changing #general isn't allowed for you here. Ask Thomas if you need it.
 
 ### Start a teammate without permission
 
-`start_teammate(mode='new', idempotency_key='hire-1', profile='billing-claude')`
+`start_teammate(mode='new', idempotency_key='hire-1', harness='codex')`
 
 ````text
 (error) ## Relay context
@@ -5265,9 +5265,9 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ```
 ````
 
-### Start a teammate: unknown launch configuration
+### Start a teammate: unknown harness
 
-`start_teammate(mode='new', idempotency_key='hire-0', profile='nope')`
+`start_teammate(mode='new', idempotency_key='hire-0', harness='nope')`
 
 ````text
 (error) ## Relay context
@@ -5290,12 +5290,12 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ## Error from start_teammate
 
-You have no approved launch configuration 'nope'; approved: billing-claude.
+You can't hire 'nope'; choose from: claude, claude 2, codex, pi, vibe.
 ````
 
 ### Start a teammate
 
-`start_teammate(mode='new', idempotency_key='hire-1', profile='billing-claude', brief='Review T1')`
+`start_teammate(mode='new', idempotency_key='hire-1', harness='codex', brief='Review T1')`
 
 ````text
 ## Relay context
@@ -5368,7 +5368,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ```json
 {
-  "launch": {"launch_id":"lch_00000001","state":"pending","teammate":null,"hired":true,"profile":"billing-claude","host":"tom-ai-machine","reason":null}
+  "launch": {"launch_id":"lch_00000001","state":"pending","teammate":null,"hired":true,"harness":"codex","host":"tom-ai-machine","reason":null}
 }
 ```
 
@@ -5450,7 +5450,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ```json
 {
-  "launch": {"launch_id":"lch_00000001","state":"pending","teammate":null,"hired":true,"profile":"billing-claude","host":"tom-ai-machine","reason":null}
+  "launch": {"launch_id":"lch_00000001","state":"pending","teammate":null,"hired":true,"harness":"codex","host":"tom-ai-machine","reason":null}
 }
 ```
 ````
@@ -5535,7 +5535,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
     "state": "failed",
     "teammate": null,
     "hired": true,
-    "profile": "billing-claude",
+    "harness": "codex",
     "host": "tom-ai-machine",
     "reason": "Switchboard refused the launch: unknown agent"
   }
@@ -5623,9 +5623,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
   ],
   "places_taken": 1,
   "places": 3,
-  "launch_configurations": [
-    {"profile":"billing-claude","agent":"claude","host":"tom-ai-machine","folder":"/home/thomas/billing","purpose":"Billing work","default":false}
-  ]
+  "new_teammates": {"harnesses":["claude","claude 2","codex","pi","vibe"],"default_harness":"claude","host":"tom-ai-machine","folder":"/home/thomas/billing"}
 }
 ```
 ````
@@ -5711,7 +5709,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
     "state": "no_candidate",
     "teammate": null,
     "hired": false,
-    "profile": null,
+    "harness": null,
     "host": null,
     "reason": "no teammate of yours is idle (1 of 1 places on your roster are taken)"
   }
@@ -5774,7 +5772,7 @@ Your roster is full (1 of 1, stopped teammates and hires under way included). Us
 
 ## Error from stop_teammate
 
-Agt_cc2c7924 isn't running in a Switchboard terminal Relay knows of.
+Agt_5bfa9f51 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

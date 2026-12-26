@@ -486,16 +486,15 @@ class JsonView(View):
 
     def _list_teammates(self, data: dict[str, Any]) -> str:
         more = {} if data["limit"] is None else {
-            "places_taken": data["used"], "places": data["limit"], "launch_configurations": [
-                {"profile": x["name"], "agent": x["agent"], "host": x["host"], "folder": x["cwd"], "purpose": x["description"] or None, "default": x["is_default"]}
-                for x in data["launch_configurations"]]}
+            "places_taken": data["used"], "places": data["limit"],
+            "new_teammates": {"harnesses": data["hire"]["harnesses"], "default_harness": data["hire"]["default"], "host": data["hire"]["host"], "folder": data["hire"]["folder"]}}
         return section("Teammates", {"teammates": [{
             **self.p.person(m["member_id"]), "availability": m["availability"], "application": m["application"] or None,
             "responsibilities": m["responsibilities"] or None, "harness": m["harness"], "host": m["host"], "open_tasks": m["open_tasks"]} for m in data["members"]], **more})
 
     def _launch_data(self, r: dict[str, Any]) -> dict[str, Any]:
         return {"launch": {"launch_id": r["launch_id"], "state": r["state"], "teammate": self.p.person(r["member_id"]),
-                           "hired": r["hired"], "profile": r["profile"], "host": r["host"], "reason": r["detail"] or None}}
+                           "hired": r["hired"], "harness": r["harness"], "host": r["host"], "reason": r["detail"] or None}}
 
     def _start_teammate(self, r: dict[str, Any]) -> str:
         return section(self._launch_title(r), self._launch_data(r)) + "\n\n" + self._launch_guide(r)

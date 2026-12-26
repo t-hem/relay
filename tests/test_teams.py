@@ -27,17 +27,13 @@ def lead_of(store, n=1):
     return lead
 
 
-def test_hiring_needs_an_approved_profile_and_correlates_the_new_session(store):
+def test_a_hire_starts_in_its_leads_folder_and_is_matched_to_the_new_session(store):
     lead = lead_of(store)
-    with pytest.raises(RelayError) as err:
-        store.start_teammate(lead, "new", "hire-1", profile="lumi-claude")
-    assert "approved: none" in str(err.value)
-    store.save_profile("lumi-claude", HOST, "claude", "/home/thomas/lumi", "Lumi work")
-    launch = store.start_teammate(lead, "new", "hire-1", profile="lumi-claude", brief="Review T1", application="Lumi")
-    assert launch["state"] == "pending" and store.start_teammate(lead, "new", "hire-1", profile="lumi-claude")["launch_id"] == launch["launch_id"]
+    launch = store.start_teammate(lead, "new", "hire-1", harness="codex", brief="Review T1", application="Lumi")
+    assert launch["state"] == "pending" and store.start_teammate(lead, "new", "hire-1", harness="codex")["launch_id"] == launch["launch_id"]
 
     out = store.team_requests(HOST, [])
-    assert out["launches"] == [{"launch_id": launch["launch_id"], "agent": "claude", "cwd": "/home/thomas/lumi", "conversation_id": None}]
+    assert out["launches"] == [{"launch_id": launch["launch_id"], "agent": "codex", "cwd": "/work", "conversation_id": None}]
     assert store.team_requests(HOST, [])["launches"] == []  # handed out once
     store.launch_result(launch["launch_id"], True, "sb-new")
     assert store.get_launch_status(lead, "hire-1")["state"] == "launching"
@@ -122,8 +118,7 @@ def test_only_leads_manage_only_their_own_team_and_teams_dont_nest(store):
 
 def test_a_launch_whose_session_dies_is_reported_failed(store):
     lead = lead_of(store)
-    store.save_profile("pp", HOST, "claude", "/w")
-    launch = store.start_teammate(lead, "new", "k", profile="pp")
+    launch = store.start_teammate(lead, "new", "k")
     store.team_requests(HOST, [])
     store.launch_result(launch["launch_id"], False, error="Switchboard refused the launch: unknown agent")
     assert store.get_launch_status(lead, "k")["state"] == "failed"

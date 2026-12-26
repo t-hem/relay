@@ -471,9 +471,9 @@ class View:
         said = "## Teammates\n\n" + (self._teammates(data["members"]) or "You have none.")
         if data["limit"] is not None:
             said += f"\n\nPlaces taken: {data['used']} of {data['limit']}"
-            said += "\n\n### Launch configurations\n\n" + ("\n".join("- " + " · ".join(p for p in (
-                x["name"], x["agent"], x["host"], x["cwd"], x["description"], "default" if x["is_default"] else "") if p) for x in data["launch_configurations"])
-                or "None is approved for you, so you can only use the teammates you have.")
+            h = data["hire"]
+            said += "\n\n### New teammates\n\n" + fields(("Harness", ", ".join(f"{x} (default)" if x == h["default"] else x for x in h["harnesses"])),
+                                                       ("Host", h["host"]), ("Folder", h["folder"] or "not known; ask Thomas to set it under Teams in Relay's settings"))
         return said
 
     def _teammates(self, rows: list[dict[str, Any]]) -> str:
@@ -483,7 +483,7 @@ class View:
 
     def _launch(self, r: dict[str, Any]) -> str:
         return fields(("Launch ID", r["launch_id"]), ("State", r["state"]), ("Teammate", self.full(r["member_id"]) if r["member_id"] else ""),
-                      ("Hired new", "yes" if r["hired"] else "no"), ("Launch configuration", r["profile"]), ("Host", r["host"]), ("Reason", r["detail"]))
+                      ("Hired new", "yes" if r["hired"] else "no"), ("Harness", r["harness"]), ("Host", r["host"]), ("Reason", r["detail"]))
 
     def _start_teammate(self, r: dict[str, Any]) -> str:
         return f"## {self._launch_title(r)}\n\n{self._launch(r)}\n\n{self._launch_guide(r)}"

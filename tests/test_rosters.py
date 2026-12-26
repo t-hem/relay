@@ -14,9 +14,7 @@ from test_teams import HOST, agent, lead_of
 
 @pytest.fixture
 def store():
-    s = Store(Database(":memory:"))
-    s.save_profile("relay-pi", HOST, "pi", "/work")
-    return s
+    return Store(Database(":memory:"))
 
 
 def running(*ids, **keys):
@@ -70,7 +68,6 @@ def test_one_stopped_teammate_two_hires_then_reuse(store):
 
 def test_four_requests_at_once_fill_three_places(tmp_path):
     store = Store(Database(str(tmp_path / "r.db")))
-    store.save_profile("relay-pi", HOST, "pi", "/work")
     lead, gate, got = lead_of(store), threading.Barrier(4), []
 
     def go(i):
@@ -112,29 +109,54 @@ def test_retiring_frees_a_place_and_a_bigger_roster_only_stops_growing(store):
             store.set_team_size(bad)
 
 
-def test_which_configuration(store):
-    lead, other = lead_of(store, 1), lead_of(store, 2)
-    store.set_profile(lead, application="Lumi")
-    store.save_profile("lumi-a", HOST, "claude", "/lumi", allowed_applications=["lumi"])
-    store.save_profile("mine", HOST, "claude", "/x", allowed_leads=[lead])
-    names = lambda who: [p["name"] for p in store.roster_of(who)["launch_configurations"]]  # noqa: E731
-    assert names(lead) == ["lumi-a", "mine", "relay-pi"] and names(other) == ["relay-pi"]
-    with pytest.raises(RelayError, match="lumi-a, mine, relay-pi"):
-        store.start_teammate(lead, "auto", "a")
-    assert store.start_teammate(other, "auto", "a")["profile"] == "relay-pi"  # the only one
-    with pytest.raises(RelayError, match="no approved launch configuration 'mine'"):
-        store.start_teammate(other, "new", "b", profile="mine")
-    store.save_profile("mine", HOST, "claude", "/x", allowed_leads=[lead], is_default=True)
-    assert store.start_teammate(lead, "auto", "c")["profile"] == "mine"
-    assert store.start_teammate(lead, "auto", "d", profile="lumi-a")["profile"] == "lumi-a"
-    store.save_profile("relay-pi", HOST, "pi", "/work", allowed_leads=["agt_gone"])  # whoever it was for is gone: still nobody else's
-    assert names(other) == []
-    with pytest.raises(RelayError, match="ask Thomas"):
-        lone = lead_of(store, 3)
-        store.start_teammate(lone, "auto", "e")
+def launched(store, launch):
+    with store.tx() as c:
+        r = c.execute("SELECT host, agent, cwd FROM team_launches WHERE id = ?", (launch["launch_id"],)).fetchone()
+    return tuple(r)
+
+
+def test_every_lead_can_hire_every_harness_in_its_own_folder(store):
+    lead = lead_of(store)
+    store.set_team_size(10)
+    assert store.roster_of(lead)["hire"] == {"host": HOST, "folder": "/work", "harnesses": ["claude", "claude 2", "codex", "pi", "vibe"], "default": "claude"}
+    named = {"claude-1": "claude", "claude-code": "claude", "Claude-2": "claude 2", "claude 2": "claude 2", "codex": "codex", "pi": "pi", "vibe": "vibe"}
+    for said, agent_name in named.items():
+        assert launched(store, store.start_teammate(lead, "new", said, harness=said)) == (HOST, agent_name, "/work")
+    with pytest.raises(RelayError, match="choose from: claude, claude 2, codex, pi, vibe"):
+        store.start_teammate(lead, "new", "x", harness="relay-pi")
+    with store.tx() as c:
+        c.execute("UPDATE participants SET sb_agent = 'claude 2' WHERE id = ?", (lead,))
+    assert launched(store, store.start_teammate(lead, "auto", "own"))[1] == "claude 2"  # the same as its own
+
+
+def test_the_list_of_harnesses_can_change(store):
+    lead = lead_of(store)
+    assert store.set_team_harnesses(["codex", "newone", "Codex", " "]) == ["Codex", "newone"]
+    assert store.start_teammate(lead, "auto", "a")["harness"] == "Codex"  # the lead's own isn't offered
+    assert store.start_teammate(lead, "auto", "b", harness="newone")["harness"] == "newone"
+    for bad in ([], [""], None):
+        with pytest.raises(RelayError):
+            store.set_team_harnesses(bad)
+
+
+def test_the_folder_can_be_set_and_an_unknown_one_stops_a_hire(store):
+    lead = lead_of(store)
+    assert store.set_team_folder(lead, "/elsewhere")["own_folder"] == "/work"
+    assert launched(store, store.start_teammate(lead, "auto", "a"))[2] == "/elsewhere"
+    with pytest.raises(RelayError, match="full path"):
+        store.set_team_folder(lead, "elsewhere")
+    assert store.set_team_folder(lead, "")["folder"] == "/work"
+    with store.tx() as c:  # outside Switchboard: the session's own folder
+        c.execute("UPDATE participants SET sb_cwd = NULL, sb_agent = NULL WHERE id = ?", (lead,))
+    assert launched(store, store.start_teammate(lead, "auto", "b")) == (HOST, "claude", "/x")
+    with store.tx() as c:
+        c.execute("UPDATE harness_sessions SET cwd = '' WHERE participant_id = ?", (lead,))
+        c.execute("DELETE FROM team_launches")
+    with pytest.raises(RelayError, match="ask Thomas|Ask Thomas"):
+        store.start_teammate(lead, "auto", "c")
     mate = agent(store, 7, "sb-m")
-    store.add_teammate(lone, mate)
-    assert store.start_teammate(lone, "auto", "f")["member_id"] == mate
+    store.add_teammate(lead, mate)
+    assert store.start_teammate(lead, "auto", "d")["member_id"] == mate
 
 
 def test_a_teammate_cannot_hire_and_an_empty_roster_has_no_random_choice(store):
@@ -145,7 +167,7 @@ def test_a_teammate_cannot_hire_and_an_empty_roster_has_no_random_choice(store):
     store.set_participant_roles(mate, ["lead"], actor=HUMAN_ID)
     with pytest.raises(Forbidden):
         store.start_teammate(mate, "auto", "b")
-    assert store.roster_of(mate)["limit"] is None and store.roster_of(mate)["launch_configurations"] == []
+    assert store.roster_of(mate)["limit"] is None and store.roster_of(mate)["hire"] is None
 
 
 def test_a_named_teammate_that_is_starting_isnt_started_twice(store):
@@ -180,7 +202,6 @@ def test_a_confirmed_failure_frees_the_place_and_an_unknown_one_waits_for_the_ho
 def test_a_relay_restart_during_a_launch(tmp_path):
     path = str(tmp_path / "r.db")
     store = Store(Database(path))
-    store.save_profile("relay-pi", HOST, "pi", "/work")
     lead = lead_of(store)
     launch = store.start_teammate(lead, "auto", "a")
     store.team_requests(HOST, [])
@@ -227,20 +248,36 @@ def test_markdown(store):
     lead = lead_of(store)
     view = agentview.view(store, lead)
     said = view._list_teammates(store.roster_of(lead))
-    assert "Places taken: 0 of 3" in said and "- relay-pi · pi · h · /work" in said
+    assert "Places taken: 0 of 3" in said and "claude (default), claude 2, codex" in said and "/work" in said
     assert "Nobody was started" in view._start_teammate(store.start_teammate(lead, "random", "a"))
     assert "Hired new: yes" in view._start_teammate(store.start_teammate(lead, "auto", "b"))
 
 
-def test_the_page_saves_who_may_use_a_configuration(store):
+def test_the_page_lists_only_leads_and_sets_folders_and_harnesses(store):
+    from fastapi.testclient import TestClient
+
+    from relay.api import create_app
+
+    lead, other = lead_of(store), agent(store, 2, "sb2")
+    http = TestClient(create_app(store, switchboard_url=None))
+    assert http.put(f"/ui/teams/leads/{lead}/folder", json={"folder": "/w"}).json()["folder"] == "/w"
+    assert http.put("/ui/settings/team_harnesses", json={"names": ["pi", "codex"]}).json() == {"team_harnesses": ["pi", "codex"]}
+    rosters = http.get("/ui/teams").json()["rosters"]
+    assert rosters["leads"] == [{"id": lead, "host": HOST, "folder": "/w", "own_folder": "/work", "set_folder": "/w"}]
+    assert rosters["harnesses"] == ["pi", "codex"]
+    store.set_participant_roles(other, ["lead"], actor=HUMAN_ID)
+    assert [x["id"] for x in store.rosters()["leads"]] == [lead, other]
+    store.add_teammate(lead, other)  # a teammate can't have a team
+    assert [x["id"] for x in store.rosters()["leads"]] == [lead]
+
+
+def test_a_session_from_before_can_still_name_a_harness(store):
     from fastapi.testclient import TestClient
 
     from relay.api import create_app
 
     lead = lead_of(store)
-    http = TestClient(create_app(store, switchboard_url=None))
-    r = http.put("/ui/profiles/mine", json={"host": HOST, "agent": "pi", "cwd": "/w", "allowed_leads": [lead],
-                                            "allowed_applications": ["Lumi"], "is_default": True})
-    assert r.status_code == 200, r.text
-    saved = next(p for p in http.get("/ui/teams").json()["profiles"] if p["name"] == "mine")
-    assert (saved["allowed_leads"], saved["allowed_applications"], saved["is_default"]) == ([lead], ["Lumi"], True)
+    token = store._one("SELECT token FROM shims WHERE participant_id = ?", (lead,))["token"]
+    r = TestClient(create_app(store, switchboard_url=None)).post("/v1/team/launches", headers={"Authorization": f"Bearer {token}"},
+                                                                json={"mode": "auto", "idempotency_key": "a", "profile": "pi"})
+    assert r.status_code == 200 and launched(store, {"launch_id": store.get_launch_status(lead, "a")["launch_id"]})[1] == "pi"

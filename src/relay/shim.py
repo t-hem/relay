@@ -462,11 +462,11 @@ def build_server(client: RelayClient) -> MCPServer:
         mode: Annotated[str, arg("start_teammate", "mode")],
         idempotency_key: Annotated[str, arg("start_teammate", "idempotency_key")],
         member_id: Annotated[str | None, arg("start_teammate", "member_id")] = None,
-        profile: Annotated[str | None, arg("start_teammate", "profile")] = None,
+        harness: Annotated[str | None, arg("start_teammate", "harness")] = None,
         brief: Annotated[str, arg("start_teammate", "brief")] = "",
         application: Annotated[str | None, arg("start_teammate", "application")] = None,
     ) -> str:
-        body = {k: v for k, v in dict(mode=mode, idempotency_key=idempotency_key, member_id=member_id, profile=profile,
+        body = {k: v for k, v in dict(mode=mode, idempotency_key=idempotency_key, member_id=member_id, harness=harness,
                                       brief=brief, application=application).items() if v not in (None, "")}
         return as_text(await client.call("POST", "/v1/team/launches", tool="start_teammate", json=body))
 

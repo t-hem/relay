@@ -332,9 +332,12 @@ task whose owner is offline is shown as stale, never closed.
 as ordinary sessions through their host's Switchboard. A teammate can't have a team, and Relay never restarts
 one by itself.
 
-- New ones start only from **launch configurations** Thomas approved: a host, a Switchboard agent and a folder, for
-  the leads and applications chosen with it, or for every lead. A lead that names none gets its default, or the only
-  one it may use.
+- Every lead can hire any harness on the list under **Teams**: `claude`, `claude 2`, `codex`, `pi` and `vibe` unless
+  Thomas changes it. The names are Switchboard's agents, so a new harness is added by its name there. A lead that
+  names none gets the same as its own.
+- A new teammate starts on its lead's machine and in its lead's folder, which Relay knows from Switchboard. **Teams**
+  shows each lead's folder and can set another one.
+- Relay doesn't choose the model: the harness starts with its own default.
 - A roster holds three teammates unless Thomas changes that under **Teams**. Stopped teammates and hires still under
   way count. Retiring one frees its place. A roster that is already bigger stays as it is and can't grow.
 - `start_teammate` with mode `auto` hires while there is room and then picks an idle teammate at random. If nobody is

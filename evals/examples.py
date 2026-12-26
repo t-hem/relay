@@ -312,16 +312,16 @@ async def returned() -> list[tuple[str, str, str]]:
         s.pin_message(HUMAN_ID, m, pinned=False)
     await show("Create a channel without permission", "create_channel", name="staging", topic="Staging environment")
     await show("Pin without permission", "pin_message", message_id=post)
-    await show("Start a teammate without permission", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude")
+    await show("Start a teammate without permission", "start_teammate", mode="new", idempotency_key="hire-1", harness="codex")
 
     s.set_participant_roles(ids["tern"], ["lead"], actor=HUMAN_ID)
-    s.save_profile("billing-claude", HOST, "claude", "/home/thomas/billing", "Billing work")
+    s.set_team_folder(ids["tern"], "/home/thomas/billing")
     await show("Create a channel (as lead)", "create_channel", name="staging", topic="Staging environment")
     await show("Pin a message in a channel you didn't create (as lead)", "pin_message", message_id=post)
     note = s.post_to_channel(Caller(ids["tern"]), "staging", "Book staging on the activity board before you use it.")["message"]["id"]
     await show("Pin a message in your own channel (as lead)", "pin_message", message_id=note)
-    await show("Start a teammate: unknown launch configuration", "start_teammate", mode="new", idempotency_key="hire-0", profile="nope")
-    await show("Start a teammate", "start_teammate", mode="new", idempotency_key="hire-1", profile="billing-claude", brief="Review T1")
+    await show("Start a teammate: unknown harness", "start_teammate", mode="new", idempotency_key="hire-0", harness="nope")
+    await show("Start a teammate", "start_teammate", mode="new", idempotency_key="hire-1", harness="codex", brief="Review T1")
     await show("Launch status", "get_launch_status", launch_id="hire-1")
     s.team_requests(HOST, [])
     launch = s.get_launch_status(ids["tern"], "hire-1")["launch_id"]

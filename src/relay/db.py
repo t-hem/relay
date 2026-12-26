@@ -290,15 +290,7 @@ CREATE TABLE IF NOT EXISTS files (
     gone_at      REAL
 );
 CREATE INDEX IF NOT EXISTS files_message ON files(message_id);
--- Teams (teams.py). Profiles are Thomas's approved launch targets.
-CREATE TABLE IF NOT EXISTS execution_profiles (
-    name         TEXT PRIMARY KEY,
-    host         TEXT NOT NULL,
-    agent        TEXT NOT NULL,      -- Switchboard agent, e.g. claude
-    cwd          TEXT NOT NULL,
-    description  TEXT NOT NULL DEFAULT '',
-    created_at   REAL NOT NULL
-);
+-- Teams (teams.py). A database from before 2026-12-26 also has execution_profiles, no longer used.
 CREATE TABLE IF NOT EXISTS team_members (
     member_id          TEXT PRIMARY KEY REFERENCES participants(id),
     lead_id            TEXT NOT NULL REFERENCES participants(id),
@@ -414,6 +406,8 @@ class Database:
             # Folder Switchboard launched the terminal in: where the harness files the
             # conversation, unlike a hook's cwd, which follows the shell.
             "sb_cwd": "TEXT",
+            # Where a lead's new teammates start, if not in its own folder (teams.py). Set by Thomas.
+            "team_folder": "TEXT NOT NULL DEFAULT ''",
             "sb_title_user": "TEXT",            # unused, like the two below: labels came from these
             "sb_title_external": "TEXT",
             "sb_title_harness": "TEXT",
@@ -446,12 +440,6 @@ class Database:
             # When the message's author was shown this acknowledgement. NULL: still to be told.
             "told_at": "REAL",
             "status": "TEXT NOT NULL DEFAULT 'ack'",  # acks.STATUSES; the older ones only said "seen"
-        },
-        "execution_profiles": {
-            # Who may hire from it: JSON lists of participant IDs and applications. Both empty: every lead.
-            "allowed_leads": "TEXT NOT NULL DEFAULT '[]'",
-            "allowed_applications": "TEXT NOT NULL DEFAULT '[]'",
-            "is_default": "INTEGER NOT NULL DEFAULT 0",
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves

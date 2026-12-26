@@ -3113,7 +3113,7 @@ Changing #general isn't allowed for you here. Ask Thomas if you need it.
 
 ### Start a teammate without permission
 
-`start_teammate(mode='new', idempotency_key='hire-1', profile='billing-claude')`
+`start_teammate(mode='new', idempotency_key='hire-1', harness='codex')`
 
 ````text
 (error) ## Relay context
@@ -3242,9 +3242,9 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 ## Message 20 pinned in #staging
 ````
 
-### Start a teammate: unknown launch configuration
+### Start a teammate: unknown harness
 
-`start_teammate(mode='new', idempotency_key='hire-0', profile='nope')`
+`start_teammate(mode='new', idempotency_key='hire-0', harness='nope')`
 
 ````text
 (error) ## Relay context
@@ -3259,12 +3259,12 @@ Current activity: Moving billing to the new schema
 
 ## Error from start_teammate
 
-You have no approved launch configuration 'nope'; approved: billing-claude.
+You can't hire 'nope'; choose from: claude, claude 2, codex, pi, vibe.
 ````
 
 ### Start a teammate
 
-`start_teammate(mode='new', idempotency_key='hire-1', profile='billing-claude', brief='Review T1')`
+`start_teammate(mode='new', idempotency_key='hire-1', harness='codex', brief='Review T1')`
 
 ````text
 ## Relay context
@@ -3312,7 +3312,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 Launch ID: lch_00000001
 State: pending
 Hired new: yes
-Launch configuration: billing-claude
+Harness: codex
 Host: tom-ai-machine
 
 It takes a little while to start. Check it with get_launch_status when you need the outcome, and continue independent work until then.
@@ -3368,7 +3368,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 Launch ID: lch_00000001
 State: pending
 Hired new: yes
-Launch configuration: billing-claude
+Harness: codex
 Host: tom-ai-machine
 ````
 
@@ -3422,7 +3422,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 Launch ID: lch_00000001
 State: failed
 Hired new: yes
-Launch configuration: billing-claude
+Harness: codex
 Host: tom-ai-machine
 Reason: Switchboard refused the launch: unknown agent
 ````
@@ -3478,9 +3478,11 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 Places taken: 1 of 3
 
-### Launch configurations
+### New teammates
 
-- billing-claude · claude · tom-ai-machine · /home/thomas/billing · Billing work
+Harness: claude (default), claude 2, codex, pi, vibe
+Host: tom-ai-machine
+Folder: /home/thomas/billing
 ````
 
 ### Start a teammate: nobody is free
@@ -3575,7 +3577,7 @@ Current activity: Moving billing to the new schema
 
 ## Error from stop_teammate
 
-Agt_3e9d7772 isn't running in a Switchboard terminal Relay knows of.
+Agt_46ad180c isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

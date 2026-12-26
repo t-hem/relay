@@ -439,7 +439,7 @@ export default function (pi: ExtensionAPI) {
 
   tool("start_teammate", (d) => Type.Object({
       mode: Type.String({ description: d("mode") }), idempotency_key: Type.String({ description: d("idempotency_key") }),
-      member_id: optStr(d("member_id")), profile: optStr(d("profile")), brief: optStr(d("brief")), application: optStr(d("application")),
+      member_id: optStr(d("member_id")), harness: optStr(d("harness")), brief: optStr(d("brief")), application: optStr(d("application")),
     }),
     (p, call) => call("POST", "/v1/team/launches", defined(p)));
 
