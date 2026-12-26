@@ -153,6 +153,14 @@ class PermissionsMixin:
 
     # -- roles ----------------------------------------------------------------------------------
 
+    def roles_by_participant(self) -> dict[str, list[str]]:
+        """The roles given to each participant that has any, the one that counts most first. Everyone's isn't named."""
+        out: dict[str, list[str]] = {}
+        for r in self._all("SELECT participant_id, role_id FROM participant_roles JOIN roles ON roles.id = role_id"
+                           f" WHERE role_id != ? ORDER BY {ROLE_ORDER}", (EVERYONE,)):
+            out.setdefault(r["participant_id"], []).append(r["role_id"])
+        return out
+
     def list_roles(self) -> list[dict[str, Any]]:
         """The one that counts most first."""
         with self.tx() as c:

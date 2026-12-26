@@ -705,6 +705,7 @@ def create_app(
             "conversations": store.list_conversations(),
             "channel_viewers": store.channel_viewers(),
             "groups": store.list_groups(),
+            "roles": store.roles_by_participant(),
             "wake_limits": store.wake_limits(),
             "files": {"limits": store.file_limits(), "used": store.files_used()},
             "timezone": str(store.timezone()),

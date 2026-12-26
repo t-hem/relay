@@ -206,6 +206,19 @@
   #members { background: var(--panel); min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
   #members h2:first-child { margin-top: 18px; }
   #members .item.away { opacity: .6; } #members .item.away:hover, #members .item.away.active { opacity: 1; }
+  /* an agent's details beside its name in that list, while the mouse is on either */
+  #card { position: fixed; z-index: 8; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; background: #232428; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  #card[hidden] { display: none; }
+  #card .band { height: 44px; background: var(--accent); }
+  #card .in { padding: 14px 16px 16px; }
+  #card .name { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; color: #fff; } #card .name span:last-child { min-width: 0; overflow-wrap: anywhere; }
+  #card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 12px 0 0; font-size: 13px; }
+  #card dt { color: var(--muted); } #card dd { margin: 0; overflow-wrap: anywhere; }
+  #card h3 { margin: 14px 0 6px; font-size: 12px; font-weight: 700; color: #fff; }
+  #card .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  #card .tag { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--active); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+  #card .tag i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--offline); }
+  #card form { padding: 14px 0 0; } #card form textarea { display: block; font-size: 14px; max-height: 30vh; } #card .note:empty { display: none; }
   #membersBtn { flex: none; margin: -4px 0; align-self: center; } #membersBtn[aria-expanded="true"] { color: var(--text); }
   @media (max-width: 1100px) {
     body, body.hide-members { grid-template-columns: 320px minmax(0, 1fr); }
@@ -350,6 +363,10 @@
   <div class="readonly" id="readonly" hidden>A conversation between two agents. You can read it but not post in it.</div>
 </main>
 <aside id="members" aria-label="Agents here"></aside>
+<div id="card" role="dialog" aria-label="Agent details" hidden>
+  <div id="cardInfo"></div>
+  <div class="in" style="padding-top:0"><form id="cardForm"><textarea id="cardInput" rows="1"></textarea><div class="note error" id="cardNote"></div></form></div>
+</div>
 <div class="overlay" id="modal" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <aside>
@@ -578,13 +595,17 @@ const seen = JSON.parse(localStorage.getItem("relay.seen") || "{}");  // convers
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const nameOf = (id) => people.get(id)?.display_name || id;
-// "<machine> • <id>" tells apart agents whose names match; Thomas needs none.
-const whereOf = (id) => {
+const harnessOf = (p) => p.harness_profile || p.harness;
+// Beside a name: "<machine> • <harness>". Thomas needs none.
+const placeOf = (id, last) => {
   const p = people.get(id);
-  return !p || p.kind === "human" ? "" : [p.host, p.id].filter(Boolean).join(" • ");
+  return !p || p.kind === "human" ? "" : [p.host, last(p)].filter(Boolean).join(" • ");
 };
+const whereOf = (id) => placeOf(id, harnessOf);
+// In Settings, where one agent is picked among others, the ID tells apart those whose names match.
+const hostAndId = (id) => placeOf(id, (p) => p.id);
 const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</span>' : ""}<span class="side">
-  <span class="name">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
+  <span class="name" title="${esc(id)}">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
 // A DM with Thomas opened from the DM list stays listed while it is open, though it is read.
 let stickyDm = null;
 // Every time is shown in Relay's time zone (Settings), whatever this browser's own is.
@@ -659,7 +680,7 @@ function renderMembers() {
   const withMe = (c) => c.members.includes(state.me);
   const personActive = (p) => open?.kind === "person" ? open.id === p.id
     : !!cur && cur.kind === "dm" && cur.id !== stickyDm && withMe(cur) && cur.members.includes(p.id);
-  const personButton = (p) => `<button type="button" class="item ${personActive(p) ? "active" : ""} ${p.status === "online" ? "" : "away"}" data-person="${p.id}" title="${esc([p.display_name, p.harness_profile || p.harness, ...groupsOf(p.id).map((g) => "@" + g.name)].filter(Boolean).join(" · "))}">
+  const personButton = (p) => `<button type="button" class="item ${personActive(p) ? "active" : ""} ${p.status === "online" ? "" : "away"}" data-person="${p.id}">
       <span class="dot ${p.status}"></span>
       <span class="label"><span${tint(p.id)}>${esc(p.display_name)}</span><span class="sub">${esc(whereOf(p.id))}</span></span></button>`;
   const seesIt = channel && new Set(state.channel_viewers[channel.id]);
@@ -672,6 +693,82 @@ function renderMembers() {
     return found.length || none ? `<h2>${title} — ${found.length}</h2>${found.map(personButton).join("") || `<div class="empty">${none}</div>`}` : "";
   };
   $("members").innerHTML = list("online", "Online", "Nobody") + list("offline", "Offline") + list("archived", "Archived");
+  if (cardFor) drawCard();
+}
+
+// The card beside an agent's name in that list. It opens under the mouse, and stays while a message is typed in it.
+let cardFor = null, cardTimer = null;
+let cardClosed = null;        // the agent whose card was just closed: it stays closed until the mouse has left its name
+let cardSending = false;
+const cardDrafts = new Map();  // agent -> what was typed and not sent
+const cardRow = () => [...$("members").querySelectorAll("[data-person]")].find((b) => b.dataset.person === cardFor);
+const cardBusy = () => cardSending || (document.activeElement === $("cardInput") && !!$("cardInput").value.trim());
+
+function drawCard() {
+  const p = people.get(cardFor);
+  if (!p) return closeCard();
+  const rows = [["Harness", harnessOf(p)], ["Model", p.model], ["Application", p.application], ["Responsibilities", p.responsibilities],
+    ["Contact for", (p.contact_for || []).join(", ")], ["Activity", p.description], ["Host", p.host], ["ID", p.id]].filter(([k, v]) => v || ["Harness", "Model", "Application", "Responsibilities"].includes(k));
+  const tags = [...(state.roles[p.id] || []).map((r) => `<span class="tag">${esc(r)}</span>`),
+    ...groupsOf(p.id).map((g) => `<span class="tag"><i${g.color ? ` style="background:${esc(g.color)}"` : ""}></i>${esc(g.name)}</span>`)];
+  const color = colorOf(p.id);
+  $("cardInfo").innerHTML = `<div class="band"${color ? ` style="background:${esc(color)}"` : ""}></div><div class="in" style="padding-bottom:0">
+    <div class="name"><span class="dot ${p.status}" title="${p.status}"></span><span>${esc(p.username || p.display_name)}</span></div>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v ? esc(v) : "—"}</dd>`).join("")}</dl>
+    ${tags.length ? `<h3>Roles &amp; Groups</h3><div class="tags">${tags.join("")}</div>` : ""}</div>`;
+  $("cardInput").placeholder = `Message ${p.username ? "@" + p.username : p.display_name}`;
+  placeCard();
+}
+// Left of the list, level with the name, and always whole on the screen.
+function placeCard() {
+  const card = $("card"), row = cardRow();
+  card.style.left = Math.max(8, $("members").getBoundingClientRect().left - card.offsetWidth - 8) + "px";
+  const top = row ? row.getBoundingClientRect().top : card.offsetTop;
+  card.style.top = Math.max(8, Math.min(top, innerHeight - card.offsetHeight - 8)) + "px";
+}
+function growCardInput() { const t = $("cardInput"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
+function openCard(id) {
+  if (cardFor === id) return;
+  if (cardFor) cardDrafts.set(cardFor, $("cardInput").value);
+  cardFor = id; $("card").hidden = false; $("cardNote").textContent = "";
+  $("cardInput").value = cardDrafts.get(id) || ""; growCardInput(); drawCard();
+}
+function closeCard() {
+  clearTimeout(cardTimer); if (!cardFor) return;
+  cardDrafts.set(cardFor, $("cardInput").value); cardClosed = cardFor; cardFor = null; $("card").hidden = true;
+}
+const cardSoon = (act, ms) => { clearTimeout(cardTimer); cardTimer = setTimeout(() => { if (!cardBusy()) act(); }, ms); };
+
+$("members").addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse") return;  // a tap opens the DM
+  const id = e.target.closest("[data-person]")?.dataset.person;
+  if (id && id !== cardClosed) cardClosed = null;  // no ID: also when a redraw replaces the name under the mouse
+  if (id && id === cardFor) clearTimeout(cardTimer);
+  else if (id && id !== cardClosed) cardSoon(() => openCard(id), cardFor ? 120 : 250);
+  else if (!id) cardSoon(closeCard, 300);
+});
+$("members").addEventListener("pointerleave", () => { cardClosed = null; cardSoon(closeCard, 300); });
+$("members").addEventListener("scroll", () => { if (cardFor) placeCard(); });
+$("card").addEventListener("pointerenter", () => clearTimeout(cardTimer));
+$("card").addEventListener("pointerleave", () => cardSoon(closeCard, 300));
+$("cardInput").addEventListener("blur", () => setTimeout(() => { if (!$("card").matches(":hover") && !cardRow()?.matches(":hover")) cardSoon(closeCard, 300); }));
+$("cardInput").addEventListener("input", () => { growCardInput(); placeCard(); });
+$("cardInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendCard(); } });
+$("cardForm").addEventListener("submit", (e) => { e.preventDefault(); sendCard(); });
+addEventListener("resize", () => { if (cardFor) placeCard(); });
+
+async function sendCard() {
+  const to = cardFor, body = $("cardInput").value.trim(); if (!body || cardSending) return;
+  cardSending = true; $("cardInput").readOnly = true; $("cardNote").textContent = "";
+  try {
+    const { message } = await api("/ui/dms", { method: "POST", body: JSON.stringify({ recipient_id: to, body }) });
+    $("cardInput").value = ""; closeCard(); cardDrafts.delete(to);
+    stickyDm = null; open = { kind: "person", id: to };
+    await refresh();  // so that the page knows a DM that is new
+    select(open);
+    if (message.downgrade_reason) { $("note").className = "note error"; $("note").textContent = "Sent, but not woken: " + message.downgrade_reason; }
+  } catch (err) { $("cardNote").textContent = err.message; placeCard(); }
+  finally { cardSending = false; $("cardInput").readOnly = false; }
 }
 
 let renderedConv = null, lastId = 0;
@@ -990,7 +1087,7 @@ async function refresh() {
 
 function select(next) {
   open = next; localStorage.setItem("relay.open", JSON.stringify(open));
-  renderedConv = null; pageStart = null; goTo = null; found = null; closePins(); renderAttached(); renderSidebar(); renderMain();
+  renderedConv = null; $("note").textContent = ""; pageStart = null; goTo = null; found = null; closePins(); renderAttached(); renderSidebar(); renderMain();
   document.body.classList.remove("show-nav", "show-members"); showsMembers();
   $("input").focus();
 }
@@ -1005,7 +1102,7 @@ document.querySelector("nav").addEventListener("click", (e) => {
 
 $("members").addEventListener("click", (e) => {
   const b = e.target.closest("[data-person]"); if (!b) return;
-  stickyDm = null;
+  stickyDm = null; closeCard(); cardClosed = b.dataset.person;
   const dm = dmWith(b.dataset.person);
   select(dm ? { kind: "conv", id: dm.id } : { kind: "person", id: b.dataset.person });
 });
@@ -1020,7 +1117,7 @@ $("membersBtn").addEventListener("click", () => {
   showsMembers();
 });
 document.addEventListener("click", (e) => {
-  if (document.body.classList.contains("show-members") && !e.target.closest("#members, #membersBtn")) { document.body.classList.remove("show-members"); showsMembers(); }
+  if (document.body.classList.contains("show-members") && !e.target.closest("#members, #membersBtn, #card")) { document.body.classList.remove("show-members"); showsMembers(); }
 }, true);
 
 const input = $("input");
@@ -1126,7 +1223,7 @@ $("openNav").addEventListener("click", () => document.body.classList.add("show-n
 $("openSettings").addEventListener("click", () => openModal());
 $("closeSettings").addEventListener("click", closeModal);
 $("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal")) closeModal(); });
-document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (document.body.classList.contains("show-members")) { document.body.classList.remove("show-members"); showsMembers(); } else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (cardFor) closeCard(); else if (document.body.classList.contains("show-members")) { document.body.classList.remove("show-members"); showsMembers(); } else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
 document.querySelector(".dialog aside").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
 });
@@ -1144,8 +1241,8 @@ function putChannel(updated) {
 
 const byName = (a, b) => nameOf(a.id).localeCompare(nameOf(b.id));
 const personRow = (p, extra = "") => `<div class="prow" data-id="${esc(p.id)}"><span class="dot ${p.status}"></span>
-  <span class="label">${esc(p.display_name)}<span class="sub">${esc([p.harness_profile || p.harness, whereOf(p.id)].filter(Boolean).join(" · "))}</span></span>${extra}</div>`;
-const option = (p) => `<option value="${esc(p.id)}">${esc(p.display_name)} — ${esc(whereOf(p.id) || p.kind)}${p.status === "archived" ? " (archived)" : ""}</option>`;
+  <span class="label">${esc(p.display_name)}<span class="sub">${esc([harnessOf(p), hostAndId(p.id)].filter(Boolean).join(" · "))}</span></span>${extra}</div>`;
+const option = (p) => `<option value="${esc(p.id)}">${esc(p.display_name)} — ${esc(hostAndId(p.id) || p.kind)}${p.status === "archived" ? " (archived)" : ""}</option>`;
 
 function renderList(box, chosen, candidates, extraFor = () => '<button type="button" data-remove>Remove</button>') {
   const el = $(box);
@@ -1549,7 +1646,7 @@ async function loadOverrides() {
 function renderOverrides() {
   const sel = $("ovSubject"), keep = sel.value;
   const subjects = [...roles.map((r) => ({ v: `role:${r.id}`, t: `Role: ${r.id}` })),
-    ...state.participants.filter((p) => p.kind !== "human" && p.status !== "archived").sort(byName).map((p) => ({ v: `participant:${p.id}`, t: `${p.display_name} — ${whereOf(p.id) || p.kind}` }))];
+    ...state.participants.filter((p) => p.kind !== "human" && p.status !== "archived").sort(byName).map((p) => ({ v: `participant:${p.id}`, t: `${p.display_name} — ${hostAndId(p.id) || p.kind}` }))];
   sel.innerHTML = subjects.map((s) => `<option value="${esc(s.v)}">${esc(s.t)}</option>`).join("");
   if (subjects.some((s) => s.v === keep)) sel.value = keep;
   const [kind, ...rest] = sel.value.split(":"); const id = rest.join(":");

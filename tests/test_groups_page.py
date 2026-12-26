@@ -78,3 +78,13 @@ def test_the_page_gets_viewers_and_groups_in_order(store):
     assert [(g["name"], g["color"]) for g in state["groups"]] == [("two", ""), ("one", "#e91e63")]
     general = next(c for c in state["conversations"] if c["name"] == "general")
     assert a in state["channel_viewers"][str(general["id"])]
+
+
+def test_the_page_gets_each_agents_roles_in_order(store):
+    a, b = agent(store, 1), agent(store, 2)
+    for r in ("writer", "tester"):
+        store.save_role(r, "", [], actor=HUMAN_ID)
+    store.order_roles(["tester", "lead", "writer"], actor=HUMAN_ID)
+    store.set_participant_roles(a, ["writer", "lead", "tester"], actor=HUMAN_ID)
+    roles = TestClient(create_app(store, switchboard_url=None)).get("/ui/state").json()["roles"]
+    assert roles[a] == ["tester", "lead", "writer"] and b not in roles  # "everyone" isn't named
