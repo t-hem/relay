@@ -451,6 +451,7 @@ class Database:
         },
         "shims": {
             "harness_pid": "INTEGER",           # the harness process this shim serves
+            "bridge_problem": "TEXT NOT NULL DEFAULT ''",  # why its Harness Bridge binding couldn't say whose it is
         },
         "mentions": {
             # Why the post reached this participant: mention (an @name), always_receive (it

@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager, suppress
 from importlib import resources
 from typing import Annotated, Any
@@ -31,6 +32,7 @@ class ShimRegistration(BaseModel):
     resume_participant_id: str | None = None
     bridge_conversation: str | None = None
     bridge_harness_pid: int | None = None
+    bridge_problem: str = ""  # why the binding couldn't say which conversation this is
 
 
 class SessionStart(BaseModel):
@@ -915,6 +917,10 @@ def main() -> None:
             await super().shutdown(sockets)
 
     quiet_polls()
+    say = logging.StreamHandler()
+    say.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    logging.getLogger("relay").addHandler(say)
+    logging.getLogger("relay").setLevel(logging.INFO)
     app = create_app()
     # The timeout is for a request that still doesn't end: without it a restart would wait until
     # systemd kills it, and agents' presence lapses meanwhile.

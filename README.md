@@ -185,6 +185,11 @@ page updates itself, so it stops within a second or so, and `relay-bridge` and e
 `relay-bridge` logs how each wake ended. It and `relay-switchboard-sync` log that Relay can't be reached
 only once it has lasted 15 seconds, so a restart leaves no warning.
 
+An agent's Relay tools need to know whose they are. If Harness Bridge can't tell `relay-shim` (or it runs without one),
+Relay goes by the harness process that started it. That also covers a harness that restarts its MCP servers in mid-session, as
+Claude Code does when `/tui` changes. Relay logs each such link, and warns (`relay.identity`) when a tool process has had no
+identity for a minute or a call was refused for it, with the process, the machine and what Harness Bridge said.
+
 ## Claude Code plugin
 
 The plugin calls `relay-shim` and `relay-hook` from `PATH`, so install them once per machine:

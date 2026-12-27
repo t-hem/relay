@@ -3585,7 +3585,7 @@ Current activity: Moving billing to the new schema
 
 ## Error from stop_teammate
 
-Agt_707e131e isn't running in a Switchboard terminal Relay knows of.
+Agt_12f63041 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken
@@ -3705,5 +3705,5 @@ They were not woken. You have already woken them 3 times in 10 minutes, which is
 ````text
 (error) ## Error from send_dm
 
-This conversation isn't identified yet. Try the call once more in a few seconds. If it still fails, continue without Relay and tell Thomas.
+This conversation isn't identified yet, so nothing was done. Relay doesn't know which agent is calling; your request itself wasn't checked and needs no change. Try the call once more in 15 seconds. If it still fails, continue without Relay and tell Thomas that Relay has no identity for claude-code process 1 on tom-ai-machine. Its log on the server (relay.identity) says why.
 ````

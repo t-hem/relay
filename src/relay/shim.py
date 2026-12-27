@@ -56,7 +56,7 @@ INSTRUCTIONS = catalog.instructions()
 
 async def bridge_whoami() -> dict[str, Any]:
     """In a Harness Bridge session, the binding says which conversation this process serves
-    (checked by peer credentials, so it can't be borrowed). {} outside one, or if it can't say."""
+    (checked by peer credentials, so it can't be borrowed). {} outside one; if it can't say, only the `problem`."""
     socket = os.environ.get("HARNESS_BRIDGE_SOCKET")
     if not socket:
         return {}
@@ -72,7 +72,7 @@ async def bridge_whoami() -> dict[str, Any]:
                 await client.close()
     except Exception as e:  # never let the Bridge stop Relay's tools from starting
         procs.debug_log("shim", event="bridge_whoami_failed", error=str(e))
-        return {}
+        return {"problem": (str(e) or type(e).__name__)[:200]}
 
 
 class RelayClient:
@@ -101,6 +101,7 @@ class RelayClient:
                     "resume_participant_id": self.participant_id,
                     "bridge_conversation": bridge.get("conversationId"),
                     "bridge_harness_pid": bridge.get("harnessPid"),
+                    "bridge_problem": bridge.get("problem") or "",
                 },
             )
             r.raise_for_status()

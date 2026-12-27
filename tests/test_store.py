@@ -309,6 +309,29 @@ def test_an_unidentified_tool_process_is_linked_at_its_next_heartbeat(store):
     assert caller(store, token).participant_id == pid
 
 
+def test_an_unidentified_tool_process_is_logged_and_told_why(store, caplog, monkeypatch):
+    import relay.store as rs
+    caplog.set_level("INFO", logger="relay.identity")
+    token = store.register_shim("claude-code", HOST, [100, 7], bridge_problem="forbidden: not verified")["token"]
+    store.heartbeat(caller(store, token))
+    assert not caplog.records  # a session that is only just starting is no news
+    for _ in range(2):
+        with pytest.raises(RelayError, match=f"nothing was done.*claude-code process 100 on {HOST}"):
+            store.post_to_channel(caller(store, token), "general", "hi")
+    assert [r.levelname for r in caplog.records] == ["WARNING"]  # once, not per call
+    assert "process 100" in caplog.text and "forbidden: not verified" in caplog.text and token not in caplog.text
+    now = rs._now()
+    monkeypatch.setattr(rs, "_now", lambda: now + 61)
+    store.heartbeat(caller(store, token)); store.heartbeat(caller(store, token))
+    assert len(caplog.records) == 2 and "still waiting" in caplog.text
+    store.db.conn.execute("UPDATE shims SET ancestors = '[101, 7]'")  # so that the session start itself doesn't link it
+    pid = start(store, "s1", [100])["participant_id"]
+    store.session_heartbeat("claude-code", "s1")
+    store.db.conn.execute("UPDATE shims SET ancestors = '[100, 7]'")
+    assert caller(store, token).participant_id == pid
+    assert caplog.records[-1].levelname == "INFO" and f"to {pid}" in caplog.records[-1].getMessage()
+
+
 def test_a_process_two_agents_reported_is_not_guessed(store):
     start(store, "s1", [100]); start(store, "s2", [100])
     store.db.conn.execute("DELETE FROM pending_bindings")

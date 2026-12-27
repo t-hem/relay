@@ -7,6 +7,7 @@ thin wrapper around it.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 import re
 import secrets
@@ -152,6 +153,11 @@ SWITCHBOARD_CONVERSATIONS = {"codex": "codex"}
 SWITCHBOARD_HARNESSES = {"claude": "claude-code", "codex": "codex", "vibe": "vibe", "pi": "pi"}
 
 
+log = logging.getLogger("relay.identity")
+UNIDENTIFIED_WARN = 60.0   # a tool process nobody has claimed by then won't be without help
+UNIDENTIFIED_AGAIN = 600.0  # between two warnings about the same one
+
+
 def common_harness_pid(hook_ancestors: list[int], shim_ancestors: list[int]) -> int | None:
     """The nearest process both lists descend from, within MAX_ANCESTOR_DEPTH of each."""
     shim_near = shim_ancestors[:MAX_ANCESTOR_DEPTH]
@@ -183,6 +189,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         self.db = db
         self.presence_timeout = presence_timeout
         self.messages_per_minute = messages_per_minute
+        self._unidentified: dict[str, tuple[float, str]] = {}  # tool process -> last warning about it
         self.text_format = config.text_format()
         self._listeners: list[Listener] = []
         self._sb_conversations: dict[str, str] = {}  # Switchboard session -> conversation it showed
@@ -341,7 +348,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             raise Unauthorized("missing bearer token")
         row = self._one("SELECT participant_id FROM shims WHERE token = ?", (token,))
         if row is not None:
-            return Caller(participant_id=row["participant_id"], shim_token=token)
+            return Caller(participant_id=row["participant_id"] or self._link_by_process(token), shim_token=token)
         row = self._one("SELECT id FROM participants WHERE app_token = ?", (hashed(token),))
         if row is not None:
             return Caller(participant_id=row["id"])
@@ -349,18 +356,60 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
 
     def _require_bound(self, caller: Caller) -> str:
         if caller.participant_id is None:
+            shim = self._one("SELECT * FROM shims WHERE token = ?", (caller.shim_token,)) if caller.shim_token else None
+            which = f" for {self._process_of(shim)}" if shim is not None else ""
+            if shim is not None:
+                self._warn_unidentified(shim, "refused a tool call from")
             raise RelayError(
-                "this conversation isn't identified yet. Try the call once more in a few seconds."
-                " If it still fails, continue without Relay and tell Thomas"
+                "this conversation isn't identified yet, so nothing was done. Relay doesn't know which agent is calling;"
+                " your request itself wasn't checked and needs no change. Try the call once more in 15 seconds."
+                f" If it still fails, continue without Relay and tell Thomas that Relay has no identity{which}."
+                " Its log on the server (relay.identity) says why"
             )
         return caller.participant_id
+
+    @staticmethod
+    def _process_of(shim: Any) -> str:
+        pids = json.loads(shim["ancestors"])
+        return f"{shim['harness']} process {pids[0] if pids else 'unknown'} on {shim['host']}"
+
+    def _warn_unidentified(self, shim: Any, what: str) -> None:
+        now = _now()
+        for token in [t for t, (at, _) in self._unidentified.items() if now - at > 2 * UNIDENTIFIED_AGAIN]:
+            del self._unidentified[token]
+        at, said = self._unidentified.get(shim["token"], (0.0, ""))
+        if said == what and now - at < UNIDENTIFIED_AGAIN:
+            return
+        self._unidentified[shim["token"]] = (now, what)
+        log.warning("%s %s, which has no identity %d s after it started: no session reported that process, and %s", what,
+                    self._process_of(shim), now - shim["created_at"],
+                    f"Harness Bridge said \"{shim['bridge_problem']}\"" if shim["bridge_problem"] else "Harness Bridge gave no reason")
+
+    def _link_by_process(self, token: str) -> str | None:
+        """Link a tool process that nothing has identified yet, if its session is known by now."""
+        with self.tx() as c:
+            shim = c.execute("SELECT * FROM shims WHERE token = ?", (token,)).fetchone()
+            if shim is None or shim["participant_id"]:
+                return shim["participant_id"] if shim is not None else None
+            now = _now()
+            pid = self._session_of(c, shim["harness"], shim["host"], json.loads(shim["ancestors"]), now)
+            if pid is not None:
+                self._attach(c, token, pid, now, None)
+        if pid is not None:
+            self._log_linked(shim, pid)
+        return pid
+
+    def _log_linked(self, shim: Any, pid: str) -> None:
+        self._unidentified.pop(shim["token"], None)
+        log.info("linked %s to %s by its process%s", self._process_of(shim), pid,
+                 f"; Harness Bridge said \"{shim['bridge_problem']}\"" if shim["bridge_problem"] else "")
 
     # -- harness binding ----------------------------------------------------
 
     @_changes_presence
     def register_shim(
         self, harness: str, host: str, ancestors: list[int], resume_participant_id: str | None = None,
-        bridge_conversation: str | None = None, bridge_harness_pid: int | None = None,
+        bridge_conversation: str | None = None, bridge_harness_pid: int | None = None, bridge_problem: str = "",
     ) -> dict[str, Any]:
         """Register a shim. `resume_participant_id` lets a shim whose registration was
         swept (laptop asleep, service restarted) reclaim the conversation it was bound to."""
@@ -368,8 +417,8 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         now = _now()
         with self.tx() as c:
             c.execute(
-                "INSERT INTO shims (token, harness, host, ancestors, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (token, harness, host, json.dumps(ancestors), now, now),
+                "INSERT INTO shims (token, harness, host, ancestors, last_seen, created_at, bridge_problem) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (token, harness, host, json.dumps(ancestors), now, now, bridge_problem[:200]),
             )
             if resume_participant_id:
                 row = c.execute(
@@ -391,6 +440,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                     return {"token": token, "participant_id": row["participant_id"]}
             if (pid := self._session_of(c, harness, host, ancestors, now)) is not None:
                 self._attach(c, token, pid, now, None)
+                self._log_linked(c.execute("SELECT * FROM shims WHERE token = ?", (token,)).fetchone(), pid)
                 return {"token": token, "participant_id": pid}
             # A hook may have reported before this shim started.
             pending = c.execute(
@@ -640,11 +690,10 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         with self.tx() as c:
             if caller.shim_token:
                 c.execute("UPDATE shims SET last_seen = ? WHERE token = ?", (now, caller.shim_token))
-                if caller.participant_id is None:  # started while its session wasn't known, or not yet online again
+                if caller.participant_id is None:
                     shim = c.execute("SELECT * FROM shims WHERE token = ?", (caller.shim_token,)).fetchone()
-                    if shim is not None and (pid := self._session_of(c, shim["harness"], shim["host"], json.loads(shim["ancestors"]), now)):
-                        self._attach(c, caller.shim_token, pid, now, None)
-                        return {"participant_id": pid}
+                    if shim is not None and now - shim["created_at"] >= UNIDENTIFIED_WARN:
+                        self._warn_unidentified(shim, "still waiting for")
             if caller.participant_id:
                 row = c.execute("SELECT * FROM participants WHERE id = ?", (caller.participant_id,)).fetchone()
                 came_online = row is not None and not self._is_online(row, now)
