@@ -284,6 +284,37 @@ def test_the_directory_follows_the_harness(store):
     assert where() == "/home/tom/b"  # only the process itself says where it is now
 
 
+def test_a_restarted_tool_process_finds_its_session_again(store):
+    """Claude Code reconnecting its MCP servers in mid-session, with no hook and no answer from the Bridge."""
+    first = shim(store, [100, 7])["token"]
+    pid = start(store, "s1", [100])["participant_id"]
+    other = start(store, "s2", [200])["participant_id"]
+    store.shim_closed(caller(store, first))
+    store.session_heartbeat("claude-code", "s1")
+    assert shim(store, [100, 7])["participant_id"] == pid
+    assert shim(store, [200, 7])["participant_id"] == other
+    assert shim(store, [300, 7])["participant_id"] is None  # only the terminal is shared
+    assert store.register_shim("claude-code", "other-host", [100, 7])["participant_id"] is None
+    assert store.register_shim("pi", HOST, [100, 7])["participant_id"] is None
+
+
+def test_an_unidentified_tool_process_is_linked_at_its_next_heartbeat(store):
+    pid = start(store, "s1", [100])["participant_id"]
+    store.db.conn.execute("DELETE FROM pending_bindings")
+    store.db.conn.execute("UPDATE participants SET last_seen = NULL WHERE id = ?", (pid,))
+    token = shim(store, [100, 7])["token"]
+    assert store.heartbeat(caller(store, token)) == {"participant_id": None}  # offline: its PID may be reused
+    store.session_heartbeat("claude-code", "s1")
+    assert store.heartbeat(caller(store, token)) == {"participant_id": pid}
+    assert caller(store, token).participant_id == pid
+
+
+def test_a_process_two_agents_reported_is_not_guessed(store):
+    start(store, "s1", [100]); start(store, "s2", [100])
+    store.db.conn.execute("DELETE FROM pending_bindings")
+    assert shim(store, [100, 7])["participant_id"] is None
+
+
 def test_a_model_switch_is_recorded(store):
     shim(store, [100])
     pid = start(store, "s1", [900, 100])["participant_id"]

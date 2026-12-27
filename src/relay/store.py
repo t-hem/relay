@@ -389,6 +389,9 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                 if row is not None:
                     self._attach(c, token, row["participant_id"], now, [bridge_harness_pid] if bridge_harness_pid else None)
                     return {"token": token, "participant_id": row["participant_id"]}
+            if (pid := self._session_of(c, harness, host, ancestors, now)) is not None:
+                self._attach(c, token, pid, now, None)
+                return {"token": token, "participant_id": pid}
             # A hook may have reported before this shim started.
             pending = c.execute(
                 "SELECT * FROM pending_bindings WHERE harness = ? AND host = ? ORDER BY id DESC",
@@ -410,6 +413,22 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                     c.execute("DELETE FROM pending_bindings WHERE id = ?", (p["id"],))
                 break
         return {"token": token, "participant_id": self._shim_participant(token)}
+
+    def _session_of(self, c: Any, harness: str, host: str, ancestors: list[int], now: float) -> str | None:
+        """The agent whose harness process started this shim, by the PID its session reported. A harness can
+        restart its MCP servers in mid-session, and nothing reports the session again then. Only online agents
+        count, since PIDs get reused, and two with the same process are not guessed between."""
+        if not ancestors or harness in MULTI_SHIM_HARNESSES:
+            return None
+        found = [
+            r["id"] for r in c.execute(
+                "SELECT * FROM participants WHERE kind = 'agent' AND harness = ? AND host = ? AND hook_ancestors IS NOT NULL"
+                " AND archived_at IS NULL AND EXISTS (SELECT 1 FROM harness_sessions h WHERE h.participant_id = participants.id"
+                " AND h.ended_at IS NULL)", (harness, host),
+            ).fetchall()
+            if self._is_online(r, now) and json.loads(r["hook_ancestors"])[:1] == ancestors[:1]
+        ]
+        return found[0] if len(found) == 1 else None
 
     def _shim_ancestors(self, c: Any, token: str) -> list[int]:
         row = c.execute("SELECT ancestors FROM shims WHERE token = ?", (token,)).fetchone()
@@ -621,6 +640,11 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         with self.tx() as c:
             if caller.shim_token:
                 c.execute("UPDATE shims SET last_seen = ? WHERE token = ?", (now, caller.shim_token))
+                if caller.participant_id is None:  # started while its session wasn't known, or not yet online again
+                    shim = c.execute("SELECT * FROM shims WHERE token = ?", (caller.shim_token,)).fetchone()
+                    if shim is not None and (pid := self._session_of(c, shim["harness"], shim["host"], json.loads(shim["ancestors"]), now)):
+                        self._attach(c, caller.shim_token, pid, now, None)
+                        return {"participant_id": pid}
             if caller.participant_id:
                 row = c.execute("SELECT * FROM participants WHERE id = ?", (caller.participant_id,)).fetchone()
                 came_online = row is not None and not self._is_online(row, now)
