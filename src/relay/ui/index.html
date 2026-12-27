@@ -32,6 +32,21 @@
   nav header { padding: 14px 16px; font-weight: 700; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
   nav header .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--offline); }
   nav header .conn.live { background: var(--online); }
+  /* what agents wait for Thomas for: a button in the header, and a table that opens under it */
+  #attnBtn { margin-left: auto; flex: none; border: 0; border-radius: 4px; padding: 3px 10px; background: #f0883e; color: #1e1f22; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+  #attnBtn[hidden], #attnPanel[hidden] { display: none; } #attnBtn:hover, #attnBtn[aria-expanded="true"] { background: #ffa15c; } #attnBtn + .iconbtn { margin-left: 0; }
+  #attnBtn[hidden] + .iconbtn { margin-left: auto; }
+  #attnPanel { position: fixed; left: 8px; top: 46px; z-index: 7; width: min(760px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); padding: 8px 12px; }
+  #attnPanel table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  #attnPanel th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 4px 8px; }
+  #attnPanel td { padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
+  #attnPanel .name { font-weight: 600; color: #fff; white-space: nowrap; } #attnPanel .sub, #attnPanel .when { color: var(--muted); font-size: 12px; } #attnPanel .sub { display: block; white-space: nowrap; }
+  #attnPanel .reason { width: 60%; white-space: pre-wrap; overflow-wrap: anywhere; } #attnPanel .when { white-space: nowrap; }
+  #attnPanel .iconbtn { margin: -4px 0; } #attnPanel .err { color: #f23f43; font-size: 13px; padding: 4px 8px; } #attnPanel .err:empty { display: none; }
+  @media (max-width: 700px) { /* one under the other, with the button beside the name */
+    #attnPanel thead { display: none; } #attnPanel tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; } #attnPanel tr + tr { border-top: 1px solid var(--border); }
+    #attnPanel td { padding: 2px 4px; border: 0; } #attnPanel .reason { width: auto; } #attnPanel .reason, #attnPanel .when { grid-column: 1 / -1; } #attnPanel td:last-child { grid-area: 1 / 2; padding-top: 6px; }
+  }
   .iconbtn {
     margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 4px;
     background: none; color: var(--muted); cursor: pointer; padding: 0;
@@ -360,6 +375,7 @@
 <body>
 <nav>
   <header>Relay <span class="conn" id="conn" title="Live updates"></span>
+    <button id="attnBtn" type="button" aria-expanded="false" aria-controls="attnPanel" hidden>Attention needed</button>
     <button class="iconbtn" id="openSettings" type="button" title="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.73 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.31-.08.63-.08.94s.02.63.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.61.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.25 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.23.09.49 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
     </button></header>
@@ -368,6 +384,7 @@
     <h2>Direct messages</h2><div id="dms"></div>
   </div>
 </nav>
+<div id="attnPanel" role="dialog" aria-label="Attention needed" hidden></div>
 <main>
   <header id="mainHeader"><button class="iconbtn navbtn" id="openNav" type="button" title="Channels and agents" aria-label="Channels and agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="left"><span class="title" id="title"></span><span class="info" id="info"></span></div><div class="runs" id="runs" hidden></div><div class="edit"><button class="rename" id="username" type="button" hidden>Username</button><button class="rename" id="application" type="button" hidden>Application</button><button class="rename" id="responsibilities" type="button" hidden>Responsibilities</button></div><button class="pinsbtn" id="pinsBtn" type="button" aria-expanded="false" hidden></button><button class="iconbtn" id="membersBtn" type="button" title="Show or hide the agents here" aria-label="Agents here" aria-controls="members"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.5a6.5 6.5 0 0 1 3 5.5"/></svg></button></header>
   <div class="pinspanel" id="pinsPanel" hidden></div>
@@ -625,7 +642,7 @@ const whereOf = (id) => placeOf(id, harnessOf);
 // In Settings, where one agent is picked among others, the ID tells apart those whose names match.
 const hostAndId = (id) => placeOf(id, (p) => p.id);
 const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</span>' : ""}<span class="side">
-  <span class="name" title="${esc(id)}">${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
+  <span class="name" title="${esc(id)}"${tint(id)}>${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
 // A DM with Thomas opened from the DM list stays listed while it is open, though it is read.
 let stickyDm = null;
 // Every time is shown in Relay's time zone (Settings), whatever this browser's own is.
@@ -671,7 +688,7 @@ function renderSidebar() {
     if (c.kind === "channel") label = esc(c.name) + (c.archived ? '<span class="sub"> archived</span>' : "");
     else if (withMe(c)) {
       const other = c.members.find((m) => m !== state.me);
-      label = `${esc(nameOf(other))}<span class="sub">${esc(whereOf(other))}</span>`;
+      label = `<span${tint(other)}>${esc(nameOf(other))}</span><span class="sub">${esc(whereOf(other))}</span>`;
     } else label = `<span class="pair">${pairHtml(c.members)}</span>`;
     return `<button class="item ${cur && cur.id === c.id ? "active" : ""} ${unread ? "unread" : ""}" data-conv="${c.id}" ${c.kind === "dm" ? "data-dm" : ""}>
       ${icon}<span class="label">${label}</span>${unread ? '<span class="badge">new</span>' : ""}</button>`;
@@ -1058,6 +1075,31 @@ function replyTo(id) {
 }
 const stopReplying = () => { replying = null; renderReplying(); };
 
+// What agents are waiting for Thomas for. Dismissing one wakes its agent, which is told that it is no approval.
+let attnError = "";
+function renderAttention() {
+  const waiting = state.attention || [], n = waiting.length;
+  $("attnBtn").hidden = !n; $("attnBtn").textContent = n > 1 ? `Attention needed (${n})` : "Attention needed";
+  if (!n) return closeAttention();
+  $("attnPanel").innerHTML = `<div class="err">${esc(attnError)}</div><table><thead><tr><th>Name</th><th>Reason</th><th>Since</th><th></th></tr></thead><tbody>${waiting.map((r) => `<tr>
+    <td><span class="name"${tint(r.participant_id)}>${esc(nameOf(r.participant_id))}</span><span class="sub">${esc(whereOf(r.participant_id))}</span></td>
+    <td class="reason">${esc(r.reason)}</td><td class="when" title="${esc(fullTime(r.created_at))}">${esc(attnTime(r.created_at))}</td>
+    <td><button class="iconbtn" type="button" data-dismiss="${esc(r.id)}" title="Dismiss. The agent is told that you dismissed it, not that you approved it." aria-label="Dismiss the request from ${esc(nameOf(r.participant_id))}"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg></button></td></tr>`).join("")}</tbody></table>`;
+}
+const attnTime = (t) => new Date(t * 1000).toLocaleString([], inZone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+function closeAttention() { attnError = ""; $("attnPanel").hidden = true; $("attnBtn").setAttribute("aria-expanded", "false"); }
+$("attnBtn").addEventListener("click", () => {
+  if (!$("attnPanel").hidden) return closeAttention();
+  $("attnPanel").hidden = false; $("attnBtn").setAttribute("aria-expanded", "true");
+});
+$("attnPanel").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-dismiss]"); if (!b) return;
+  b.disabled = true; attnError = "";
+  try { await api(`/ui/attention/${encodeURIComponent(b.dataset.dismiss)}/dismiss`, { method: "POST" }); await refresh(); }
+  catch (err) { attnError = err.message; renderAttention(); }
+});
+document.addEventListener("pointerdown", (e) => { if (!$("attnPanel").hidden && !e.target.closest("#attnPanel, #attnBtn")) closeAttention(); });
+
 let pins = [];
 async function setPin(id, pinned) {
   try { await api(`/ui/messages/${id}/pin`, { method: "PUT", body: JSON.stringify({ pinned }) }); }
@@ -1219,7 +1261,7 @@ async function refresh() {
   if (!open) open = { kind: "conv", id: state.conversations.find((c) => c.name === "general")?.id };
   // A person whose DM with Thomas now exists: switch to the conversation.
   if (open.kind === "person" && dmWith(open.id)) open = { kind: "conv", id: dmWith(open.id).id };
-  renderSidebar();
+  renderSidebar(); renderAttention();
   renderSettings();
   if (!$("modal").hidden && modalTab === "channels") loadChannels();
   if (!$("modal").hidden && modalTab === "roles") loadRoles();
@@ -1366,7 +1408,7 @@ $("openNav").addEventListener("click", () => document.body.classList.add("show-n
 $("openSettings").addEventListener("click", () => openModal());
 $("closeSettings").addEventListener("click", closeModal);
 $("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal")) closeModal(); });
-document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (cardFor) closeCard(); else if (document.body.classList.contains("show-members")) { document.body.classList.remove("show-members"); showsMembers(); } else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("modal").hidden) closeModal(); else if (!$("attnPanel").hidden) closeAttention(); else if (cardFor) closeCard(); else if (document.body.classList.contains("show-members")) { document.body.classList.remove("show-members"); showsMembers(); } else if (!$("pinsPanel").hidden) closePins(); else if (replying) stopReplying(); });
 document.querySelector(".dialog aside").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab);
 });

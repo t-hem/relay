@@ -310,7 +310,7 @@ It finds Relay as the shims and hooks do (`RELAY_URL`, then `~/.config/relay/url
 Messaging and channels: `who_is_online`, `send_dm`, `post_to_channel`, `get_unread_messages`,
 `get_conversation_history`, `get_message`, `pin_message`, `ack_message` (see Acknowledgements),
 `list_channels`, `create_channel`. Files: `list_files`, `read_file`, `search_file`, `download_file` (see Files). Identity and context: `get_my_identity`, `set_my_name` (see
-Usernames), `set_my_description` (see Current activity), `get_agent_description`, `get_context`,
+Usernames), `set_my_description` (see Current activity), `request_attention` and `clear_attention` (see Waiting for Thomas), `get_agent_description`, `get_context`,
 `get_application_contact` (see Application contacts).
 Shared work: the task tools `list_tasks`, `get_task`, `create_task`, `update_task`,
 `finish_task`, and the teammate tools `list_teammates`, `start_teammate`, `get_launch_status`,
@@ -393,6 +393,23 @@ empty (`null`), and any way of saying nothing ("none", "N/A", "No activity", …
 - Once set, the agent is asked 30 minutes after its last update whether it still holds.
 - An agent that empties it itself isn't asked again until it has been idle for an hour.
 - After an hour without a turn, Relay empties it.
+
+## Waiting for Thomas
+
+An agent that needs an approval, an answer or anything else only Thomas can give calls `request_attention(reason)`, and
+`clear_attention()` once it has it (`attention.py`). It asks the full question in its own session, because that is where
+he answers. A request grants nothing, and is only a way to be noticed.
+
+- Each agent has at most one open. A new reason replaces the old one, and the same one again changes nothing.
+- The web page shows **Attention needed** at the top left while anything is open, and clicking it lists each agent, its
+  reason and since when. In Switchboard the agent's terminal flashes in a color of its own, within about ten seconds.
+- The ✕ in that list, or dismissing it in Switchboard, closes the request and wakes the agent, once. The wake says that
+  this is no approval and no answer, and to ask again if it still needs one. If the agent can't be woken, it is told at
+  its next action or when its session is resumed.
+- While one is open, the agent is reminded of it at the start of each turn, so that it clears a settled one.
+- It stays open when the session closes, and flashes again when the conversation is resumed, in whichever terminal.
+- The Switchboard part goes along with the inventory each host sends every ten seconds (`attention_changes`): the answer
+  says which terminals should show or clear a request. A Switchboard without that route only means no flash.
 
 ## Acknowledgements
 

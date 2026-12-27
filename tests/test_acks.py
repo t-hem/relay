@@ -275,7 +275,7 @@ def test_an_existing_database_keeps_its_wakes_and_does_not_announce_old_acks(tmp
     old.execute("ALTER TABLE message_acks DROP COLUMN told_at")
     sql = old.execute("SELECT sql FROM sqlite_master WHERE name = 'wakes'").fetchone()[0]
     rows = old.execute("SELECT * FROM wakes").fetchall()
-    old.executescript("ALTER TABLE wakes RENAME TO w;" + sql.replace(", 'ack')", ")") + ";INSERT INTO wakes SELECT * FROM w; DROP TABLE w;")
+    old.executescript("ALTER TABLE wakes RENAME TO w;" + sql.replace(", 'ack', 'attention')", ")").replace("INTEGER REFERENCES messages", "INTEGER NOT NULL REFERENCES messages") + ";INSERT INTO wakes SELECT * FROM w; DROP TABLE w;")
     old.close()
     for _ in range(2):  # and a second start changes nothing more
         store = Store(Database(path))

@@ -121,8 +121,9 @@ class FilesMixin:
                 self._files_tmp = tempfile.TemporaryDirectory(prefix="relay-files-")
                 self._files_dir = Path(self._files_tmp.name)
             else:
-                self._files_dir = self.db.path.parent / "files"
-                self._files_dir.mkdir(mode=0o700, exist_ok=True)
+                folder = self.db.path.parent / "files"
+                folder.mkdir(mode=0o700, exist_ok=True)
+                self._files_dir = folder  # only now: another upload may be asking at the same time
         return self._files_dir
 
     def file_limits(self) -> dict[str, int]:

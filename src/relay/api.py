@@ -252,6 +252,10 @@ class ChannelPost(BaseModel):
     files: list[str] = []  # IDs from uploading them
 
 
+class AttentionBody(BaseModel):
+    reason: str
+
+
 class PinBody(BaseModel):
     pinned: bool = True
 
@@ -510,6 +514,18 @@ def create_app(
     def my_identity(me: Me) -> dict[str, Any]:
         return store.identity(me.participant_id)
 
+    @app.put("/v1/me/attention")
+    def request_attention(body: AttentionBody, me: Me) -> dict[str, Any]:
+        return store.request_attention(me, body.reason)
+
+    @app.delete("/v1/me/attention")
+    def clear_attention(me: Me) -> dict[str, Any]:
+        return store.clear_attention(me)
+
+    @app.post("/ui/attention/{request_id}/dismiss")
+    def dismiss_attention(request_id: str) -> dict[str, Any]:
+        return store.dismiss_attention(request_id)
+
     @app.post("/v1/me/name")
     def set_my_name(body: NameClaim, me: Me) -> dict[str, Any]:
         return store.set_my_name(me, body.name)
@@ -713,6 +729,7 @@ def create_app(
             "groups": store.list_groups(),
             "roles": store.roles_by_participant(),
             "mention_roles": store.mention_roles(),
+            "attention": store.open_attention(),
             "wake_limits": store.wake_limits(),
             "files": {"limits": store.file_limits(), "used": store.files_used()},
             "timezone": str(store.timezone()),

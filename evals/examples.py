@@ -27,6 +27,7 @@ from relay.store import HUMAN_ID, Caller, Store
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 OUT = DOCS / "agent-text" / "markdown-messages.md" if config.text_format() == "markdown" else DOCS / "agent-messages.md"
 HOST = "tom-ai-machine"
+REASON = "Restart billing-api to apply the config loader fix"
 
 
 class World:
@@ -75,6 +76,7 @@ class World:
         for n, (_, aid) in enumerate(self.ids.items(), 1):
             text = text.replace(aid, f"agt_0000000{n}")
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
+        text = re.sub(r"\battn_[0-9a-f]+", "attn_0000000000000001", text)
         text = re.sub(r"\bfile_[0-9a-f]{16}", "file_0123456789abcdef", text)
         text = re.sub(r"/[\w/.-]*/(?=deploy\.log|copy\.log)", "/home/thomas/billing/", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
@@ -165,6 +167,10 @@ def pushed() -> list[tuple[str, str, str]]:
             c.execute("UPDATE participants SET turn_busy_at = strftime('%s','now') - 300, activity_remind_at = 0,"
                       " activity_set_at = activity_set_at - 1800 WHERE id = ?", (w.ids["tern"],))
         add(f"Notice: current activity, {title}", when, w, w.notice())
+    w = World(); r = w.store.request_attention(Caller(w.ids["tern"]), REASON)
+    add("Notice: an open attention request", "At the start of every turn while it is open.", w, w.notice(turn=True))
+    w.store.dismiss_attention(r["id"])
+    add("Wake: Thomas dismissed an attention request", "Once, whether he does it in Relay or in Switchboard.", w, w.wake())
     w = World(); w.store.create_task(w.ids["tern"], "Migrate the billing tables", resources=["db:billing"])
     with w.store.tx() as c:
         c.execute("UPDATE tasks SET updated_at = updated_at - 7200")
@@ -274,6 +280,10 @@ async def returned() -> list[tuple[str, str, str]]:
     s.set_application_contact("Billing", None)
     await show("Set your description", "set_my_description", description="Moving billing to the new schema")
     await show("Clear your current activity", "set_my_description", description="none")
+    await show("Ask for Thomas's attention", "request_attention", reason=REASON)
+    await show("Ask for his attention with an empty reason", "request_attention", reason="")
+    await show("Clear the request", "clear_attention")
+    await show("Clear it when none is open", "clear_attention")
     s.update_profile(Caller(ids["tern"]), "Moving billing to the new schema")
     await show("Set your name when you have one", "set_my_name", name="heron")
     await show("Your identity", "get_my_identity")

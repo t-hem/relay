@@ -67,20 +67,22 @@ async def interactive_bridge_sessions(http: httpx.AsyncClient) -> set[str] | Non
 
 
 def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Only what Store.apply_switchboard_sessions reads: profile, PIDs and the
-    conversation each terminal shows, nothing else Switchboard knows."""
+    """Only what Store.switchboard_inventory reads: profile, PIDs, the conversation each terminal
+    shows and which attention request, nothing else Switchboard knows."""
     out = []
     for s in sessions:
         if not isinstance(s, dict):
             continue
         conv = s.get("conversation") if isinstance(s.get("conversation"), dict) else {}
         resume = s.get("resume") if isinstance(s.get("resume"), dict) else {}
+        asked = s.get("attentionRequest") if isinstance(s.get("attentionRequest"), dict) else None
         out.append({
             "id": s.get("id"), "pid": s.get("pid"), "status": s.get("status", "running"),
             "agent": s.get("agent"), "cwd": s.get("cwd"), "createdAt": s.get("createdAt"),
             "exitCode": s.get("exitCode"), "idempotencyKey": s.get("idempotencyKey"),
             "resume": {"conversationId": resume.get("conversationId")} if resume.get("conversationId") else None,
             "conversation": {k: conv.get(k) for k in ("harness", "id", "profile")},
+            "attentionRequest": {k: asked.get(k) for k in ("id", "dismissedAt")} if asked else None,
         })
     return out
 
@@ -90,6 +92,7 @@ class SwitchboardClient:
         self.http = httpx.AsyncClient(base_url=url, timeout=5, transport=transport)
         self.token = token
         self._warned = False
+        self.attention_failed: set[tuple[str, str]] = set()  # said once each: it is tried again at every inventory
 
     async def sessions(self) -> list[dict[str, Any]] | None:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
@@ -145,12 +148,22 @@ class SwitchboardClient:
         except httpx.HTTPError:
             return False
 
+    async def attention(self, session_id: str, request: dict[str, Any] | None) -> str | None:
+        """Show an agent's request for Thomas's attention at its terminal, or clear it. Returns what went wrong, if anything."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        path = f"/sessions/{session_id}/attention-request"
+        try:
+            r = await (self.http.put(path, json=request, headers=headers) if request else self.http.delete(path, headers=headers))
+        except httpx.HTTPError as e:
+            return str(e) or type(e).__name__
+        return None if r.is_success else f"{r.status_code} {r.text[:200]}"
+
     async def close(self) -> None:
         await self.http.aclose()
 
 
 async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> None:
-    """Teammate launches and stops Relay asked this host for. `report(launch_id, outcome)` sends
+    """Teammate launches and stops, and attention requests to show, that Relay asked this host for. `report(launch_id, outcome)` sends
     a launch's result back to Relay."""
     for req in result.get("launches", []):
         log.info("starting a teammate for Relay (%s)", req["launch_id"])
@@ -164,7 +177,12 @@ async def carry_out(sb: SwitchboardClient, result: dict[str, Any], report) -> No
     for req in result.get("stops", []):
         log.info("stopping teammate %s for Relay", req["member_id"])
         await sb.stop(req["session_id"])
-
+    for req in result.get("attention", []):  # again at the next inventory until it shows
+        key = (req["session_id"], (req["request"] or {}).get("id", ""))
+        if (problem := await sb.attention(req["session_id"], req["request"])) and key not in sb.attention_failed:
+            sb.attention_failed.add(key)
+            log.warning("attention request of session %s not %s in Switchboard: %s", req["session_id"],
+                        "shown" if req["request"] else "cleared", problem)
 
 
 async def sync_forever(relay_url: str, interval: float = 10.0) -> None:

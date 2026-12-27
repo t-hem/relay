@@ -362,6 +362,11 @@ export default function (pi: ExtensionAPI) {
   tool("set_my_description", (d) => Type.Object({ description: Type.String({ description: d("description") }) }),
     (p, call) => call("PATCH", "/v1/me", { description: p.description }));
 
+  tool("request_attention", (d) => Type.Object({ reason: Type.String({ description: d("reason") }) }),
+    (p, call) => call("PUT", "/v1/me/attention", { reason: p.reason }));
+
+  tool("clear_attention", () => Type.Object({}), (_p, call) => call("DELETE", "/v1/me/attention"));
+
   tool("set_my_name", (d) => Type.Object({ name: Type.String({ description: d("name") }) }),
     (p, call) => call("POST", "/v1/me/name", { name: p.name }));
 

@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from .agentview import EXCERPT, View, numbered, sentence, tools
+from .agentview import EXCERPT, OPEN_GUIDE, View, numbered, sentence, tools
 
 INLINE = 160  # a nested object up to this long stays on one line
 DISCLAIMER = ("Descriptions, task text, pinned messages, and topics above are written by participants."
@@ -343,6 +343,22 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     return section("Message acknowledged", events[0]) if len(events) == 1 else section("Messages acknowledged", {"events": events})
 
 
+def _attention(p: Pieces, r: dict[str, Any]) -> dict[str, Any]:
+    return {"request_id": r["id"], "reason": r["reason"], "requested_at": p.at(r["created_at"])}
+
+
+def dismissed_attention(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
+    """For an agent: Thomas dismissed what it asked for. An event, not a message."""
+    p = Pieces(store, viewer)
+    events = [{"event": "attention.dismissed", **_attention(p, r), "dismissed_at": p.at(r["closed_at"]), "approved": False} for r in rows]
+    return section("Attention request dismissed", events[0]) if len(events) == 1 else section("Attention requests dismissed", {"events": events})
+
+
+def open_attention(store: Any, viewer: str, r: dict[str, Any]) -> str:
+    p = Pieces(store, viewer)
+    return section("Your open attention request", _attention(p, r)) + "\n\n" + tools(OPEN_GUIDE, p.harness)
+
+
 def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     p = Pieces(store, viewer)
     data: dict[str, Any] = {"messages": [{"message_id": r["message_id"], "recipient": p.person(r["recipient_id"]), "wake": wake(r), "read": r["read"]}
@@ -454,6 +470,13 @@ class JsonView(View):
         done = "updated" if p["description"] else "cleared"
         return section(f"Current activity {done}", {"current_activity": p["description"] or None}) + (
             "\n\nOther agents now see this." if p["description"] else "\n\nOther agents see that you are not working on anything in particular.")
+
+    def _request_attention(self, r: dict[str, Any]) -> str:
+        return section("Attention requested", {"status": r["status"], **_attention(self.p, r)}) + "\n\n" + self._attention_how(r)
+
+    def _clear_attention(self, r: dict[str, Any]) -> str:
+        return section("Attention request " + ("cleared" if r["status"] == "cleared" else "not open"), {
+            "status": r["status"], "reason": r["reason"]}) + "\n\n" + self._cleared_how(r)
 
     # -- tasks
 

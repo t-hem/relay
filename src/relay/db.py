@@ -6,6 +6,7 @@ and keeping SQL portable leaves a later move to Postgres open.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -172,9 +173,10 @@ CREATE INDEX IF NOT EXISTS mentions_unread ON mentions (participant_id, read_at)
 CREATE TABLE IF NOT EXISTS wakes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     participant_id  TEXT NOT NULL REFERENCES participants(id),
-    message_id      INTEGER NOT NULL REFERENCES messages(id),
+    message_id      INTEGER REFERENCES messages(id),  -- none for 'attention'
     sender_id       TEXT NOT NULL REFERENCES participants(id),
-    kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention', 'ack')),  -- ack: tells the author it was seen
+    -- ack: tells the author it was seen. attention: tells an agent that Thomas dismissed its request
+    kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention', 'ack', 'attention')),
     state           TEXT NOT NULL DEFAULT 'pending',  -- pending, sent, dropped
     created_at      REAL NOT NULL,
     sent_at         REAL
@@ -243,6 +245,18 @@ CREATE TABLE IF NOT EXISTS ack_history (
     at              REAL NOT NULL,
     UNIQUE (message_id, participant_id, request_id)
 );
+-- Requests for Thomas's attention (attention.py). `closed_by`: agent, replaced or dismissed. `told_at`: when
+-- the agent was shown that he dismissed it.
+CREATE TABLE IF NOT EXISTS attention_requests (
+    id              TEXT PRIMARY KEY,
+    participant_id  TEXT NOT NULL REFERENCES participants(id),
+    reason          TEXT NOT NULL,
+    created_at      REAL NOT NULL,
+    closed_at       REAL,
+    closed_by       TEXT,
+    told_at         REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attention_open ON attention_requests (participant_id) WHERE closed_at IS NULL;
 -- The activity board (tasks.py). Not Switchboard's tasks.
 CREATE TABLE IF NOT EXISTS tasks (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -483,7 +497,7 @@ class Database:
         self.conn.execute("INSERT INTO ack_history (message_id, participant_id, status, at) SELECT message_id, participant_id, status, at"
                           " FROM message_acks a WHERE NOT EXISTS (SELECT 1 FROM ack_history h WHERE h.message_id = a.message_id"
                           " AND h.participant_id = a.participant_id)")
-        self._allow_ack_wakes()
+        self._update_wakes_table()
         # Delivery used to be passive/active/immediate; both of the first two are now "normal".
         for col in ("requested_delivery", "granted_delivery"):
             self.conn.execute(f"UPDATE messages SET {col} = 'normal' WHERE {col} IN ('passive', 'active')")
@@ -493,21 +507,22 @@ class Database:
             if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
                 self.conn.execute(f"DELETE FROM {table} WHERE permission = 'dm.immediate'")
 
-    def _allow_ack_wakes(self) -> None:
-        """`wakes.kind` got a third value. SQLite can't change a CHECK, so the table is copied once."""
+    def _update_wakes_table(self) -> None:
+        """`wakes.kind` got more values, and one of them has no message. SQLite can't change that in place, so the table is copied once."""
         sql = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'wakes'").fetchone()["sql"]
-        if "'ack'" in sql:
+        if "'attention')" in sql:
             return
-        new = sql.replace("kind IN ('dm', 'mention')", "kind IN ('dm', 'mention', 'ack')")
-        if new == sql:
+        new = re.sub(r"kind IN \('dm', 'mention'(, 'ack')?\)", "kind IN ('dm', 'mention', 'ack', 'attention')", sql)
+        new = re.sub(r"(message_id\s+INTEGER) NOT NULL", r"\1", new)
+        if "'attention')" not in new or not re.search(r"message_id\s+INTEGER REFERENCES", new):
             raise RuntimeError("the wakes table isn't in a form this version of Relay knows")
         cols = ", ".join(r["name"] for r in self.conn.execute("PRAGMA table_info(wakes)"))
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute("ALTER TABLE wakes RENAME TO wakes_before_acks")
+            self.conn.execute("ALTER TABLE wakes RENAME TO wakes_before")
             self.conn.execute(new)
-            self.conn.execute(f"INSERT INTO wakes ({cols}) SELECT {cols} FROM wakes_before_acks")
-            self.conn.execute("DROP TABLE wakes_before_acks")
+            self.conn.execute(f"INSERT INTO wakes ({cols}) SELECT {cols} FROM wakes_before")
+            self.conn.execute("DROP TABLE wakes_before")
             self.conn.execute("CREATE INDEX IF NOT EXISTS wakes_pending ON wakes (participant_id, state)")
         except BaseException:
             self.conn.execute("ROLLBACK")

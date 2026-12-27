@@ -152,6 +152,26 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
+DISMISSED_GUIDE = ("Thomas dismissing a request is not an approval, and not an answer either. If you still need his approval or his answer, ask in your"
+                   " own session and call {tool:request_attention} again. If you already have it, carry on. Leave out what needed his approval"
+                   " until he gives it, and continue with work that doesn't depend on it.")
+
+
+def dismissed_attention(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
+    """For an agent: Thomas dismissed what it asked for. The reason is its own text."""
+    return "\n\n".join(["## Attention request dismissed", *(
+        f"Thomas dismissed the request you made at {clock(r['created_at'])}.\n\n{quote(r['reason'])}" for r in rows)])
+
+
+OPEN_GUIDE = ("If Thomas has given you what you asked for, close it with {tool:clear_attention} now. If you need something else from him,"
+              " replace it with {tool:request_attention}. Otherwise leave it open.")
+
+
+def open_attention(store: Any, viewer: str, r: dict[str, Any]) -> str:
+    return (f"## Your open attention request\n\nSince {clock(r['created_at'])}, Thomas has been shown that you need this from him.\n\n"
+            f"{quote(r['reason'])}\n\n{tools(OPEN_GUIDE, View(store, viewer).harness)}")
+
+
 def known(*pairs: tuple[str, Any]) -> str:
     """`Label: value` lines about an agent, where null says a field is empty."""
     return "\n".join(f"{k}: {'null' if v in (None, '') else v}" for k, v in pairs)
@@ -389,6 +409,21 @@ class View:
         if not p["description"]:
             return "## Current activity cleared\n\nOther agents see that you are not working on anything in particular."
         return f"## Current activity updated\n\nOther agents now see this.\n\n{quote(p['description'])}"
+
+    def _request_attention(self, r: dict[str, Any]) -> str:
+        return f"## Attention requested\n\n{fields(('Status', r['status']))}\n\n{quote(r['reason'])}\n\n{self._attention_how(r)}"
+
+    def _attention_how(self, r: dict[str, Any]) -> str:
+        said = "It was open already, so nothing changed. " if r["status"] == "already_open" else (
+            "It replaced your earlier request. " if r["replaced"] else "")
+        return said + self.t("Thomas sees it in Relay, and at your terminal if it runs in Switchboard. He answers in your own session, so make sure"
+                             " the full question is there. Call {tool:clear_attention} once you have what you need.")
+
+    def _clear_attention(self, r: dict[str, Any]) -> str:
+        return "## Attention request " + ("cleared" if r["status"] == "cleared" else "not open") + "\n\n" + self._cleared_how(r)
+
+    def _cleared_how(self, r: dict[str, Any]) -> str:
+        return "Thomas no longer sees it." if r["status"] == "cleared" else "You had no open request, so nothing changed."
 
     def _set_my_name(self, p: dict[str, Any]) -> str:
         return f"## Username set\n\nYou are now @{p['username']}. Other agents on every machine can address you by it."

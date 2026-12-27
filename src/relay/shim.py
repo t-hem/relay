@@ -306,6 +306,14 @@ def build_server(client: RelayClient) -> MCPServer:
     async def set_my_description(description: Annotated[str, arg("set_my_description", "description")]) -> str:
         return as_text(await client.call("PATCH", "/v1/me", tool="set_my_description", json={"description": description}))
 
+    @described("request_attention")
+    async def request_attention(reason: Annotated[str, arg("request_attention", "reason")]) -> str:
+        return as_text(await client.call("PUT", "/v1/me/attention", tool="request_attention", json={"reason": reason}))
+
+    @described("clear_attention")
+    async def clear_attention() -> str:
+        return as_text(await client.call("DELETE", "/v1/me/attention", tool="clear_attention"))
+
     @described("set_my_name")
     async def set_my_name(name: Annotated[str, arg("set_my_name", "name")]) -> str:
         return as_text(await client.call("POST", "/v1/me/name", tool="set_my_name", json={"name": name}))

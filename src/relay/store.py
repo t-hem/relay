@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from . import agentjson, agentview, config
 from .acks import AcksMixin
+from .attention import AttentionMixin
 from .files import FilesMixin
 from .activity import ActivityMixin
 from .external import ExternalMixin, hashed
@@ -184,7 +185,7 @@ def harness_match(harness: str, hook_ancestors: list[int], shim_ancestors: list[
     return pid
 
 
-class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
+class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, ChannelsMixin, PermissionsMixin, MentionsMixin, TasksMixin, ContextMixin, TeamsMixin, WakesMixin, ActivityMixin):
     def __init__(self, db: Database, presence_timeout: float = 45.0, messages_per_minute: int = 20):
         self.db = db
         self.presence_timeout = presence_timeout
@@ -682,7 +683,8 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
     def _has_relay_activity(self, c: Any, pid: str) -> bool:
         sent = c.execute("SELECT 1 FROM messages WHERE sender_id = ? LIMIT 1", (pid,)).fetchone()
         member = c.execute("SELECT 1 FROM conversation_members WHERE participant_id = ? LIMIT 1", (pid,)).fetchone()
-        return sent is not None or member is not None
+        asked = c.execute("SELECT 1 FROM attention_requests WHERE participant_id = ? LIMIT 1", (pid,)).fetchone()
+        return sent is not None or member is not None or asked is not None
 
     def heartbeat(self, caller: Caller) -> dict[str, Any]:
         now = _now()
@@ -822,7 +824,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
                 return "normal", limit + INBOX_SUFFIX
         return "immediate", None
 
-    def _add_wake(self, c: Any, recipient: str, message_id: int, sender: str, kind: str) -> None:
+    def _add_wake(self, c: Any, recipient: str, message_id: int | None, sender: str, kind: str) -> None:
         c.execute(
             "INSERT INTO wakes (participant_id, message_id, sender_id, kind, created_at) VALUES (?, ?, ?, ?, ?)",
             (recipient, message_id, sender, kind, _now()),
@@ -988,7 +990,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             c.execute(f"DELETE FROM conversation_members WHERE participant_id IN ({marks})"
                       f" OR conversation_id IN ({cmarks})", [*ids, *convs])
             c.execute(f"DELETE FROM conversations WHERE id IN ({cmarks})", convs)
-            for table in ("harness_sessions", "shims", "pending_bindings", "keep_active"):
+            for table in ("harness_sessions", "shims", "pending_bindings", "keep_active", "attention_requests"):
                 c.execute(f"DELETE FROM {table} WHERE participant_id IN ({marks})", ids)
             c.execute(f"UPDATE handles SET participant_id = NULL WHERE participant_id IN ({marks})", ids)
             self._strip_from_channel_lists(c, ids)
@@ -1201,6 +1203,8 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             reminder = None if start else self._activity_reminder(
                 c, row, acting=turn or not split or bool(row["turn_busy_at"]),
                 turn_since=None if turn else row["turn_busy_at"], harness=harness)
+            if turn and (waiting := self._attention_reminder(c, me)):
+                reminder = "\n\n".join(filter(None, [waiting, reminder]))
             ask = turn and self._wants_name(row)
             if ask:
                 c.execute("UPDATE participants SET name_prompts = name_prompts + 1 WHERE id = ?", (me,))
@@ -1210,6 +1214,9 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             receipts = self._tell_acks(c, me, owed, _now()) if owed else None
             if receipts:
                 receipts += "\n\n" + agentview.tools(agentview.receipt_guide(self, me, owed), harness)
+            if dismissed := self._untold_dismissals(c, me, waking=False):
+                receipts = "\n\n".join(filter(None, [receipts, self._tell_dismissals(c, me, dismissed, _now()),
+                                                     agentview.tools(agentview.DISMISSED_GUIDE, harness)]))
             if start and (note := self.stale_task_note(c, me)):
                 extra.append(note)
             rows = self._unread_rows(c, me)
@@ -1294,11 +1301,13 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             unread_ids = {r["id"] for r in unread}
             receipts = self._untold_acks(c, me, waking=True)
             owed = {(r["message_id"], r["participant_id"]) for r in receipts}
+            dismissed = self._untold_dismissals(c, me, waking=True)
             live = []
             for w in c.execute(
                 "SELECT * FROM wakes WHERE participant_id = ? AND state = 'pending' ORDER BY id", (me,)
             ).fetchall():
-                current = (w["message_id"], w["sender_id"]) in owed if w["kind"] == "ack" else w["message_id"] in unread_ids
+                current = (bool(dismissed) if w["kind"] == "attention" else (w["message_id"], w["sender_id"]) in owed if w["kind"] == "ack"
+                           else w["message_id"] in unread_ids)
                 state = "sent" if current else "dropped"
                 c.execute("UPDATE wakes SET state = ?, sent_at = ? WHERE id = ?", (state, now, w["id"]))
                 if state == "sent":
@@ -1350,10 +1359,13 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             if receipts:  # every one that is owed goes along, whatever started this wake
                 parts.append(self._tell_acks(c, me, receipts, now))
                 guides.append(agentview.receipt_guide(self, me, receipts))
+            if dismissed:
+                parts.append(self._tell_dismissals(c, me, dismissed, now))
+                guides.append(agentview.DISMISSED_GUIDE)
         wake = "\n\n".join([self.context_packet(me), *parts, "### What to do next",
                             *(agentview.tools(g, harness) for g in guides)])
         return {"current": True, "wake": wake, "count": len(live), "participant_id": me,
-                "message_ids": [w["message_id"] for w in live], "wake_ids": [w["id"] for w in live], "senders": ids}
+                "message_ids": [w["message_id"] for w in live if w["message_id"] is not None], "wake_ids": [w["id"] for w in live], "senders": ids}
 
     def record_delivery(self, harness: str, session_id: str, wake_ids: list[int], delivery_id: str | None,
                         state: str, detail: str = "", turn_started: bool = False,
@@ -1387,6 +1399,7 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
             if state == "failed":
                 for sent_at in {w["sent_at"] for w in wakes if w["sent_at"]}:
                     self._untell_acks(c, pid, sent_at)
+                    self._untell_dismissals(c, pid, sent_at)
                 for w in wakes:
                     if w["kind"] != "mention" or w["sent_at"] is None:
                         continue
@@ -1579,10 +1592,10 @@ class Store(AcksMixin, ContactsMixin, FilesMixin, ExternalMixin, IdentityMixin, 
         return {"changed": changed}
 
     def switchboard_inventory(self, host: str, sessions: list[dict[str, Any]]) -> dict[str, Any]:
-        """One host's Switchboard sessions: profiles and Codex threads, then the teammate launches
-        and stops that host should carry out (keeping sessions alive is Switchboard's own job)."""
+        """One host's Switchboard sessions: profiles and Codex threads, then the teammate launches, stops and
+        attention requests that host should carry out (keeping sessions alive is Switchboard's own job)."""
         changed = self.apply_switchboard_sessions(host, sessions)
-        return {"changed": changed, **self.team_requests(host, sessions)}
+        return {"changed": changed, **self.team_requests(host, sessions), "attention": self.attention_changes(host, sessions)}
 
     def apply_switchboard_sessions(self, host: str, sessions: list[dict[str, Any]]) -> int:
         """Record which Switchboard session, profile and folder each participant runs in.

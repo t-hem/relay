@@ -78,6 +78,8 @@ class ExternalMixin:
         wakes it now: everything unread for a program that has just started, and for one that only
         lost its connection (`resume`) whatever it hasn't been woken for. Returns a wake that was
         on its way when the connection broke, to be sent again."""
+        from .store import HUMAN_ID
+
         now = time.time()
         with self.tx() as c:
             row = self._external(c, pid)
@@ -101,6 +103,8 @@ class ExternalMixin:
                     self._wake_again(c, pid, m["id"], m["sender_id"], "dm" if m["channel"] is None else "mention", resume)
             for a in self._untold_acks(c, pid, waking=False):
                 self._wake_again(c, pid, a["message_id"], a["participant_id"], "ack", False)
+            if self._untold_dismissals(c, pid, waking=False):
+                self._add_wake(c, pid, None, HUMAN_ID, "attention")
         self._emit("participants", {})
         return self._external_wake(sent) if sent else None
 
