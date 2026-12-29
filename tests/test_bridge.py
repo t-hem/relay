@@ -102,7 +102,8 @@ async def test_bridge_reports_sessions_turns_and_delivers_wakes(store, tmp_path,
         pid = store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"]
         p = store.get_participant(pid)
         assert (p["harness"], p["host"], p["model"]) == ("claude-code", "testhost", "opus")
-        await until(lambda: binding.injected)
+        await until(lambda: len(binding.injected) == 2)
+        assert binding.injected.pop(0) == {"key": "relay.attention", "content": None, "scope": "nextTurn"}  # none is open
         assert binding.injected[0]["key"] == "relay.inbox" and binding.injected[0]["scope"] == "nextAction"
 
         binding.event("model.changed", {"model": "opus-next"})
@@ -387,7 +388,8 @@ async def test_a_notice_the_binding_did_not_take_is_shown_later(store, monkeypat
         async def inject_context(self, key, text, scope):
             if fail:
                 raise bridge.BridgeError("timeout", "no answer")
-            shown.append(text)
+            if key == "relay.inbox":
+                shown.append(text)
 
     link = bridge.SessionLink({"adapterId": "claude-code"}, None, "h")
     link.binding, link.scope, link.conversation = Binding(), "nextAction", "c1"
@@ -420,9 +422,10 @@ async def test_an_open_attention_request_lies_ready_between_turns_only(store, tm
         link = bridge.SessionLink({"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
                                    "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}, http, "testhost")
         task = asyncio.ensure_future(link.run())
-        await until(lambda: binding.injected)
+        await until(kept)
         await asyncio.sleep(0.2)
-        assert kept() == []  # nothing is open
+        assert [i["content"] for i in kept()] == [None]  # nothing is open: takes back what an earlier link left
+        binding.injected.clear()
         me = Caller(store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"])
         binding.event("turn.started")
         await until(lambda: link._busy)
@@ -444,6 +447,14 @@ async def test_an_open_attention_request_lies_ready_between_turns_only(store, tm
         store.dismiss_attention(rid)
         await until(lambda: binding.delivered, timeout=8)
         assert kept()[-1]["content"] is None and "dismissed" in binding.delivered[0]["content"]
+        # A request that closes while relay-bridge is away: the next link takes its reminder back.
+        store.request_attention(me, "Push?")
+        await until(lambda: "Push?" in str(kept()[-1]["content"]))
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        store.clear_attention(me)
+        task = asyncio.ensure_future(bridge.SessionLink(link.record, http, "testhost").run())
+        await until(lambda: kept()[-1]["content"] is None)
         task.cancel()
     binding.server.close()
 
