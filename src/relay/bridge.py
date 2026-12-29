@@ -52,6 +52,9 @@ class SessionLink:
         self._unshown: tuple[str, str] | None = None  # (conversation, notice) not yet in its context
         self._extras: list[tuple[str, str, str]] = []  # (conversation, slot, text), likewise
         self._failure_n = 0
+        # The reminder of an open attention request that lies ready for the next turn. "" is not known:
+        # the turn that has begun took it, unless it was put there a moment too late.
+        self._waiting: str | None = None
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
         # News of a delivery that came before Relay had its receipt: (state, detail, turn started).
@@ -124,6 +127,11 @@ class SessionLink:
             self._failure_n = (self._failure_n + 1) % 20
         if said.get("activity"):
             self._extras.append((self.conversation, "relay.reminder", said["activity"]))
+        # Put there between turns, so that it comes with the prompt. Once a turn runs it would come after
+        # the agent's first tool call, which is often the one that clears the request.
+        if not self._busy and said.get("waiting") != self._waiting:
+            await self.binding.inject_context("relay.attention", said.get("waiting"), "nextTurn")
+            self._waiting = said.get("waiting")
         while self._extras:
             conv, slot, text = self._extras[0]
             if conv == self.conversation:
@@ -195,12 +203,14 @@ class SessionLink:
             await self._start(str(data["conversationId"]), SOURCES.get(str(data.get("reason")), "resume"), snap,
                               parent=data.get("previousConversationId") if data.get("reason") == "fork" else None)
         elif kind == "turn.started":
+            self._waiting = ""
             await self._turn("start")
             if data.get("origin") == "delivery" and data.get("deliveryId"):
                 await self._turn_from(str(data["deliveryId"]))
             await self._notice(turn=True)
         elif kind in ("turn.completed", "turn.failed"):
             await self._turn("end")
+            await self._notice()
         elif kind == "delivery.updated" and data.get("deliveryId"):
             reason = data.get("reason") or {}
             await self._news(str(data["deliveryId"]), str(data.get("state")), str(reason.get("message", "")))
@@ -277,6 +287,11 @@ class SessionLink:
             text = out.get("wake")
             if not text or conv != self.conversation:
                 continue
+            if self._waiting:  # the wake may say that this very request was dismissed
+                try:
+                    await self._notice()
+                except (httpx.HTTPError, BridgeError) as e:  # the wake matters more
+                    log.warning("notice for %s failed: %r", conv, e)
             wake_ids = [int(i) for i in out.get("wake_ids") or []]
             # Same wakes, same key: a retried request can never become a second delivery.
             key = "relay-wake-" + hashlib.sha256(

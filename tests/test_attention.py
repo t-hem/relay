@@ -132,11 +132,13 @@ def test_each_turn_starts_with_a_reminder_while_it_is_open(store):
     store.request_attention(Caller(a), "Restart?")
     for _ in range(2):
         assert title in store.inbox_notice("claude-code", "s1", turn=True)["context"]
-        said = store.inbox_notice("claude-code", "s1", turn=True, split=True)
-        assert title in said["activity"] and "clear_attention" in said["activity"]
+        for turn in (True, False):  # relay-bridge keeps it ready between turns
+            said = store.inbox_notice("claude-code", "s1", turn=turn, split=True)
+            assert title in said["waiting"] and "clear_attention" in said["waiting"] and title not in said.get("activity", "")
     assert title not in str(store.inbox_notice("claude-code", "s1"))  # not at every step
     store.clear_attention(Caller(a))
     assert title not in str(store.inbox_notice("claude-code", "s1", turn=True))
+    assert title not in str(store.inbox_notice("claude-code", "s1", turn=True, split=True))
 
 
 @pytest.mark.markdown
