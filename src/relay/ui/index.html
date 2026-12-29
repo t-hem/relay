@@ -262,6 +262,13 @@
   .msg .delivery { font-size: 12px; color: var(--warn); }
   .mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
   .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
+  a.link { color: #8ea1ff; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+  a.link:hover { color: #b3c0ff; }
+  /* the copy button over a link the mouse is on */
+  #linkTip { position: fixed; z-index: 10; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; background: #111214; color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.45); cursor: pointer; }
+  #linkTip[hidden] { display: none; }
+  #linkTip:hover { background: var(--active); color: #fff; } #linkTip.done { color: var(--online); } #linkTip.bad { color: #f27376; }
+  #linkTip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   /* who can be mentioned, while an @ is typed */
   #complete { position: fixed; z-index: 9; overflow-y: auto; padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
   #complete[hidden] { display: none; }
@@ -403,6 +410,7 @@
   <div id="cardInfo"></div>
   <div class="in" style="padding-top:0"><form id="cardForm"><textarea id="cardInput" rows="1"></textarea><div class="note error" id="cardNote"></div></form></div>
 </div>
+<button id="linkTip" type="button" title="Copy link" aria-label="Copy link" hidden></button>
 <div id="complete" role="listbox" aria-label="Who to mention" hidden></div>
 <div class="overlay" id="modal" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -833,22 +841,49 @@ function mentionNames(inChannel) {
   return names.sort((a, b) => b.name.length - a.name.length);
 }
 
-function bodyHtml(body, inChannel) {
-  if (!body.includes("@")) return esc(body);
-  const names = mentionNames(inChannel), live = liveText(body), low = live.toLowerCase(), word = /[\w-]/;
+// Where the web addresses in a text start and end. Punctuation after one belongs to the sentence, and so does a
+// closing bracket that was opened before it.
+function findLinks(text) {
+  const links = [];
+  for (const m of text.matchAll(/\bhttps?:\/\/[^\s<>"`\\|\u2026\u201c\u201d]+/gi)) {
+    let url = m[0];
+    for (;;) {
+      const last = url.at(-1), opens = { ")": "(", "]": "[", "}": "{" }[last];
+      if (/[.,;:!?'*_~\u2019]/.test(last) || (opens && url.split(last).length > url.split(opens).length)) url = url.slice(0, -1);
+      else break;
+    }
+    if (/^https?:\/\/[\p{L}\p{N}[]/iu.test(url) && URL.canParse(url)) links.push({ at: m.index, end: m.index + url.length, url });
+  }
+  return links;
+}
+// The text as HTML with its links. `part(from, to)` gives the HTML of a stretch of it.
+function linked(text, part = (from, to) => esc(text.slice(from, to))) {
   let out = "", i = 0;
-  while (i < body.length) {
-    const at = live.indexOf("@", i);
-    if (at < 0) break;
-    const hit = (at === 0 || !word.test(live[at - 1])) && names.find(({ name }) =>
-      low.startsWith(name, at + 1) && !word.test(live[at + 1 + name.length] || " "));
-    if (!hit) { out += esc(body.slice(i, at + 1)); i = at + 1; continue; }
-    const end = at + 1 + hit.name.length;
-    out += esc(body.slice(i, at)) + `<span class="mention ${hit.me ? "me" : ""}" title="${esc(hit.title)}"${
-      hit.color ? ` style="background:${esc(hit.color)}40;color:${esc(GROUP_TEXT(hit.color))}"` : ""}>${esc(body.slice(at, end))}</span>`;
+  for (const { at, end, url } of findLinks(text)) {
+    out += `${part(i, at)}<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${part(at, end)}</a>`;
     i = end;
   }
-  return out + esc(body.slice(i));
+  return out + part(i, text.length);
+}
+
+function bodyHtml(body, inChannel) {
+  if (!body.includes("@")) return linked(body);
+  const names = mentionNames(inChannel), live = liveText(body), low = live.toLowerCase(), word = /[\w-]/;
+  return linked(body, (i, to) => {
+    let out = "";
+    while (i < to) {
+      const at = live.indexOf("@", i);
+      if (at < 0 || at >= to) break;
+      const hit = (at === 0 || !word.test(live[at - 1])) && names.find(({ name }) =>
+        low.startsWith(name, at + 1) && !word.test(live[at + 1 + name.length] || " "));
+      if (!hit) { out += esc(body.slice(i, at + 1)); i = at + 1; continue; }
+      const end = at + 1 + hit.name.length;
+      out += esc(body.slice(i, at)) + `<span class="mention ${hit.me ? "me" : ""}" title="${esc(hit.title)}"${
+        hit.color ? ` style="background:${esc(hit.color)}40;color:${esc(GROUP_TEXT(hit.color))}"` : ""}>${esc(body.slice(at, end))}</span>`;
+      i = end;
+    }
+    return out + esc(body.slice(i, to));
+  });
 }
 
 // -- the list that opens while an @ is typed ------------------------------------------
@@ -1013,6 +1048,44 @@ const ICONS = {
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5"/></svg>',
   id: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h17M3 15h17"/></svg>',
 };
+const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1"/></svg>';
+const DONE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>';
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch { // plain http pages have no clipboard API
+    const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); return ok;
+  }
+}
+
+// -- the copy button over a link ----------------------------------------------------------
+
+let tipUrl = "", tipTimer = 0;
+function hideTip() { clearTimeout(tipTimer); tipTimer = 0; $("linkTip").hidden = true; tipUrl = ""; }
+function tipState(ok) {  // null: not copied yet
+  const t = $("linkTip"), word = ok === null ? "Copy link" : ok ? "Copied" : "Could not copy";
+  t.className = ok === null ? "" : ok ? "done" : "bad"; t.innerHTML = ok ? DONE_ICON : COPY_ICON; t.title = word; t.setAttribute("aria-label", word);
+}
+function showTip(a, x) {
+  const url = a.getAttribute("href"), t = $("linkTip");
+  clearTimeout(tipTimer); tipTimer = 0;
+  if (url === tipUrl && !t.hidden) return;
+  tipUrl = url; tipState(null); t.hidden = false;
+  // Over the line of the link that the mouse entered, or under it at the top of the window.
+  const rects = [...a.getClientRects()], line = rects.find((r) => x.y >= r.top - 1 && x.y <= r.bottom + 1) || rects[0];
+  const left = Math.max(line.left, Math.min(x.x - t.offsetWidth / 2, line.right - t.offsetWidth));
+  t.style.left = `${Math.max(4, Math.min(left, innerWidth - t.offsetWidth - 4))}px`;
+  t.style.top = `${line.top - t.offsetHeight - 2 >= 4 ? line.top - t.offsetHeight - 2 : line.bottom + 2}px`;
+}
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType === "touch") return;  // there, holding a link offers to copy it
+  const a = e.target.closest("a.link");
+  if (a) showTip(a, { x: e.clientX, y: e.clientY });
+  else if (e.target.closest("#linkTip")) { clearTimeout(tipTimer); tipTimer = 0; }
+  else if (!$("linkTip").hidden && !tipTimer) tipTimer = setTimeout(hideTip, 250);  // time to reach the button
+});
+document.addEventListener("scroll", hideTip, true);
+$("linkTip").addEventListener("click", async () => { const url = tipUrl, ok = await copyText(url); if (tipUrl === url) tipState(ok); });
 const isHuman = (id) => people.get(id)?.kind === "human";
 function replyToHtml(m) {
   if (!m.parent) return "";
@@ -1083,7 +1156,7 @@ function renderAttention() {
   if (!n) return closeAttention();
   $("attnPanel").innerHTML = `<div class="err">${esc(attnError)}</div><table><thead><tr><th>Name</th><th>Reason</th><th>Since</th><th></th></tr></thead><tbody>${waiting.map((r) => `<tr>
     <td><span class="name"${tint(r.participant_id)}>${esc(nameOf(r.participant_id))}</span><span class="sub">${esc(whereOf(r.participant_id))}</span></td>
-    <td class="reason">${esc(r.reason)}</td><td class="when" title="${esc(fullTime(r.created_at))}">${esc(attnTime(r.created_at))}</td>
+    <td class="reason">${linked(r.reason)}</td><td class="when" title="${esc(fullTime(r.created_at))}">${esc(attnTime(r.created_at))}</td>
     <td><button class="iconbtn" type="button" data-dismiss="${esc(r.id)}" title="Dismiss. The agent is told that you dismissed it, not that you approved it." aria-label="Dismiss the request from ${esc(nameOf(r.participant_id))}"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg></button></td></tr>`).join("")}</tbody></table>`;
 }
 const attnTime = (t) => new Date(t * 1000).toLocaleString([], inZone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
@@ -1098,7 +1171,7 @@ $("attnPanel").addEventListener("click", async (e) => {
   try { await api(`/ui/attention/${encodeURIComponent(b.dataset.dismiss)}/dismiss`, { method: "POST" }); await refresh(); }
   catch (err) { attnError = err.message; renderAttention(); }
 });
-document.addEventListener("pointerdown", (e) => { if (!$("attnPanel").hidden && !e.target.closest("#attnPanel, #attnBtn")) closeAttention(); });
+document.addEventListener("pointerdown", (e) => { if (!$("attnPanel").hidden && !e.target.closest("#attnPanel, #attnBtn, #linkTip")) closeAttention(); });
 
 let pins = [];
 async function setPin(id, pinned) {
@@ -1894,6 +1967,7 @@ $("extList").addEventListener("click", async (e) => {
 });
 $("messages").addEventListener("click", async (e) => {
   const b = e.target.closest("button");
+  if (e.target.closest("a")) return;
   if (!b) {  // only a touch screen shows anything for it
     const el = e.target.closest(".msg"), id = Number(el?.dataset.id) || null;
     document.querySelector(".msg.tapped")?.classList.remove("tapped");
@@ -1906,12 +1980,7 @@ $("messages").addEventListener("click", async (e) => {
   else if (b.dataset.reply) replyTo(Number(b.dataset.reply));
   else if (b.dataset.pin) setPin(Number(b.dataset.pin), !b.classList.contains("on"));
   else if (b.dataset.copy) {
-    let ok = true;
-    try { await navigator.clipboard.writeText(b.dataset.copy); }
-    catch { // plain http pages have no clipboard API
-      const t = document.createElement("textarea"); t.value = b.dataset.copy; document.body.append(t); t.select();
-      ok = document.execCommand("copy"); t.remove();
-    }
+    const ok = await copyText(b.dataset.copy);
     $("note").className = "note"; $("note").textContent = ok ? `Copied message ID ${b.dataset.copy}` : `Message ID ${b.dataset.copy}`;
   }
 });
