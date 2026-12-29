@@ -155,7 +155,7 @@ SWITCHBOARD_HARNESSES = {"claude": "claude-code", "codex": "codex", "vibe": "vib
 
 
 log = logging.getLogger("relay.identity")
-UNIDENTIFIED_WARN = 60.0   # a tool process nobody has claimed by then won't be without help
+UNIDENTIFIED_WARN = 60.0   # a tool process nobody has claimed by then is worth a log line
 UNIDENTIFIED_AGAIN = 600.0  # between two warnings about the same one
 
 
@@ -382,6 +382,12 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         if said == what and now - at < UNIDENTIFIED_AGAIN:
             return
         self._unidentified[shim["token"]] = (now, what)
+        if what == "still waiting for" and not shim["bridge_problem"]:
+            # Claude Code reports its conversation only at the first prompt, which can be hours away.
+            # If something is wrong instead, the first tool call is refused, and that is a warning.
+            log.info("%s %s, which has no identity yet: normal for a session that hasn't had its first prompt", what,
+                     self._process_of(shim))
+            return
         log.warning("%s %s, which has no identity %d s after it started: no session reported that process, and %s", what,
                     self._process_of(shim), now - shim["created_at"],
                     f"Harness Bridge said \"{shim['bridge_problem']}\"" if shim["bridge_problem"] else "Harness Bridge gave no reason")

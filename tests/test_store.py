@@ -332,6 +332,19 @@ def test_an_unidentified_tool_process_is_logged_and_told_why(store, caplog, monk
     assert caplog.records[-1].levelname == "INFO" and f"to {pid}" in caplog.records[-1].getMessage()
 
 
+def test_a_session_without_a_first_prompt_is_no_warning_until_a_call_is_refused(store, caplog, monkeypatch):
+    import relay.store as rs
+    caplog.set_level("INFO", logger="relay.identity")
+    token = shim(store, [100, 7])["token"]
+    now = rs._now()
+    monkeypatch.setattr(rs, "_now", lambda: now + 61)
+    store.heartbeat(caller(store, token)); store.heartbeat(caller(store, token))
+    assert [r.levelname for r in caplog.records] == ["INFO"] and "first prompt" in caplog.text
+    with pytest.raises(RelayError, match="nothing was done"):
+        store.post_to_channel(caller(store, token), "general", "hi")
+    assert [r.levelname for r in caplog.records] == ["INFO", "WARNING"]
+
+
 def test_a_process_two_agents_reported_is_not_guessed(store):
     start(store, "s1", [100]); start(store, "s2", [100])
     store.db.conn.execute("DELETE FROM pending_bindings")

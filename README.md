@@ -187,8 +187,10 @@ only once it has lasted 15 seconds, so a restart leaves no warning.
 
 An agent's Relay tools need to know whose they are. If Harness Bridge can't tell `relay-shim` (or it runs without one),
 Relay goes by the harness process that started it. That also covers a harness that restarts its MCP servers in mid-session, as
-Claude Code does when `/tui` changes. Relay logs each such link, and warns (`relay.identity`) when a tool process has had no
-identity for a minute or a call was refused for it, with the process, the machine and what Harness Bridge said.
+Claude Code does when `/tui` changes. Relay logs each such link (`relay.identity`). It warns when a call was refused because
+the tool process has no identity, or when Harness Bridge refused to identify it and that has lasted a minute, with the process,
+the machine and what Harness Bridge said. A new Claude Code session has no identity until its first prompt, so that alone is
+only an INFO line.
 
 ## Claude Code plugin
 
