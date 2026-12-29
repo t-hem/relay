@@ -410,6 +410,44 @@ async def test_a_notice_the_binding_did_not_take_is_shown_later(store, monkeypat
     assert shown == ["1 unread"] and link._unshown is None
 
 
+async def test_an_open_attention_request_lies_ready_between_turns_only(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(bridge, "NOTICE_EVERY", 0.05)
+    binding = FakeBinding(str(tmp_path / "s9.sock"))
+    await binding.start()
+    kept = lambda: [i for i in binding.injected if i["key"] == "relay.attention"]  # noqa: E731
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(store, sweep_interval=0, switchboard_url=None)),
+                                 base_url="http://relay") as http:
+        link = bridge.SessionLink({"session": SESSION, "adapterId": "claude-code", "socket": binding.path, "harnessPid": 4242,
+                                   "started": "2026-12-23T20:00:00Z", "launchedBy": "self"}, http, "testhost")
+        task = asyncio.ensure_future(link.run())
+        await until(lambda: binding.injected)
+        await asyncio.sleep(0.2)
+        assert kept() == []  # nothing is open
+        me = Caller(store._one("SELECT participant_id FROM harness_sessions WHERE session_id = 'conv-1'")["participant_id"])
+        binding.event("turn.started")
+        await until(lambda: link._busy)
+        store.request_attention(me, "Restart?")
+        await asyncio.sleep(0.2)
+        assert kept() == []  # it would come after a tool call of this turn
+        binding.event("turn.completed")
+        await until(kept)
+        await asyncio.sleep(0.2)
+        assert len(kept()) == 1 and "Restart?" in kept()[0]["content"] and kept()[0]["scope"] == "nextTurn"
+        binding.event("turn.started")
+        await until(lambda: link._busy)
+        store.clear_attention(me)
+        binding.event("turn.completed")
+        await until(lambda: len(kept()) == 2)
+        assert kept()[1]["content"] is None  # in case the last one was put there too late for its turn
+        rid = store.request_attention(me, "Merge?")["id"]
+        await until(lambda: len(kept()) == 3)
+        store.dismiss_attention(rid)
+        await until(lambda: binding.delivered, timeout=8)
+        assert kept()[-1]["content"] is None and "dismissed" in binding.delivered[0]["content"]
+        task.cancel()
+    binding.server.close()
+
+
 @pytest.mark.parametrize("turn", ["busy", "idle"])
 async def test_wakes_are_held_from_the_first_turn_after_connecting(store, tmp_path, turn):
     """Nothing has ended a turn yet: it was under way at the connection (busy), or is the first since (idle)."""

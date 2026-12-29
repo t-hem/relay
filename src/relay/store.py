@@ -1191,7 +1191,8 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         an unnamed agent is asked to choose a username; `start` (session start, resume,
         clear, compaction) always gets the identity line, to refresh it. `split` gives failed wakes
         and the reminder about its current activity as texts of their own: relay-bridge keeps one notice per kind until the agent sees it, and
-        a newer unread notice must not replace a failure, which is told once.
+        a newer unread notice must not replace a failure, which is told once. It also always gives the
+        open attention request as `waiting`, which relay-bridge keeps ready for the start of the next turn.
         """
         with self.tx() as c:
             row = c.execute(
@@ -1209,7 +1210,8 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
             reminder = None if start else self._activity_reminder(
                 c, row, acting=turn or not split or bool(row["turn_busy_at"]),
                 turn_since=None if turn else row["turn_busy_at"], harness=harness)
-            if turn and (waiting := self._attention_reminder(c, me)):
+            waiting = self._attention_reminder(c, me) if turn or split else None
+            if waiting and not split:
                 reminder = "\n\n".join(filter(None, [waiting, reminder]))
             ask = turn and self._wants_name(row)
             if ask:
@@ -1251,6 +1253,8 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
                 more["failures"] = (more["failures"] + "\n\n" if failed else identity) + receipts
             else:
                 extra.append(receipts)
+        if waiting and split:
+            more["waiting"] = identity + waiting
         if reminder:
             if split:
                 more["activity"] = identity + reminder

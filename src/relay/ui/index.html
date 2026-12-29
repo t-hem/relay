@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relay</title>
+<!-- Relay is dark already: without this the Dark Reader extension recolors it -->
+<meta name="darkreader-lock">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%235865f2%22/%3E%3C/svg%3E">
 <style>
   :root {
@@ -841,6 +843,7 @@ function mentionNames(inChannel) {
   return names.sort((a, b) => b.name.length - a.name.length);
 }
 
+const isUrl = (text) => { try { new URL(text); return true; } catch { return false; } };  // URL.canParse is missing before 2024
 // Where the web addresses in a text start and end. Punctuation after one belongs to the sentence, and so does a
 // closing bracket that was opened before it.
 function findLinks(text) {
@@ -852,7 +855,7 @@ function findLinks(text) {
       if (/[.,;:!?'*_~\u2019]/.test(last) || (opens && url.split(last).length > url.split(opens).length)) url = url.slice(0, -1);
       else break;
     }
-    if (/^https?:\/\/[\p{L}\p{N}[]/iu.test(url) && URL.canParse(url)) links.push({ at: m.index, end: m.index + url.length, url });
+    if (/^https?:\/\/[\p{L}\p{N}[]/iu.test(url) && isUrl(url)) links.push({ at: m.index, end: m.index + url.length, url });
   }
   return links;
 }
@@ -874,7 +877,7 @@ function bodyHtml(body, inChannel) {
     while (i < to) {
       const at = live.indexOf("@", i);
       if (at < 0 || at >= to) break;
-      const hit = (at === 0 || !word.test(live[at - 1])) && names.find(({ name }) =>
+      const hit = (at === 0 || !word.test(live[at - 1])) && names.find(({ name }) => at + 1 + name.length <= to &&  // not one that runs over the edge of a link
         low.startsWith(name, at + 1) && !word.test(live[at + 1 + name.length] || " "));
       if (!hit) { out += esc(body.slice(i, at + 1)); i = at + 1; continue; }
       const end = at + 1 + hit.name.length;

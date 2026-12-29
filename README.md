@@ -409,7 +409,8 @@ he answers. A request grants nothing, and is only a way to be noticed.
 - The ✕ in that list, or dismissing it in Switchboard, closes the request and wakes the agent, once. The wake says that
   this is no approval and no answer, and to ask again if it still needs one. If the agent can't be woken, it is told at
   its next action or when its session is resumed.
-- While one is open, the agent is reminded of it at the start of each turn, so that it clears a settled one.
+- While one is open, the agent is reminded of it at the start of each turn, so that it clears a settled one. relay-bridge
+  lays the reminder ready between turns, so it comes with the prompt and not after the agent has cleared the request.
 - It stays open when the session closes, and flashes again when the conversation is resumed, in whichever terminal.
 - The Switchboard part goes along with the inventory each host sends every ten seconds (`attention_changes`): the answer
   says which terminals should show or clear a request. A Switchboard without that route only means no flash.
