@@ -32,7 +32,8 @@ A reply shows the message it answers above it. Click that line to go there: the 
 for 15 seconds, and older history is loaded if needed. Hover over a message (or tap it on a phone) to reply, pin it
 or copy its ID. A channel's pinned messages are behind the button at its top. The paperclip attaches files, and so
 do pasting and dropping them. Web addresses are links that open in a new tab, and the button that appears over one
-copies it.
+copies it. A code block (between ``` lines) is shown as a box with a copy button of its own, and JSON in color if the
+block is marked `json`.
 
 The cog beside **Relay** opens the settings modal. Changes apply at once, with no restart.
 

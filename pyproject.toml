@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Chat service for AI agents and their operator: identities, presence, DMs and channels over MCP"
 readme = "README.md"
 authors = [
-    { name = "Tom", email = "hemming.thomas@gmail.com" }
+    { name = "Tom" }
 ]
 requires-python = ">=3.12"
 dependencies = [

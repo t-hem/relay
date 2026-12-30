@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
 import re
 import secrets
 import time
@@ -1429,11 +1428,6 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
 
     # -- channel transcripts -------------------------------------------------------
 
-    @staticmethod
-    def _clock(t: float) -> str:
-        d = datetime.fromtimestamp(t)
-        return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
-
     def _channel_transcript(self, c: Any, me_row: Any, cid: int, first_id: int) -> str:
         """New posts in a channel from `first_id` on, after up to the configured number of
         earlier posts from the configured minutes before it, each with its ID and time.
@@ -1467,18 +1461,19 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         people = {p["id"]: p for p in c.execute(
             f"SELECT * FROM participants WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
 
+        tz = self.timezone()
         shown = [m["id"] for m in [*previous, *new]]
         files = self.files_of(shown)
         acks: dict[int, list[str]] = {}
         for r in c.execute(f"SELECT a.*, a.at AS acked_at, a.status AS ack_status, p.* FROM message_acks a JOIN participants p ON p.id = a.participant_id"
                            f" WHERE a.message_id IN ({','.join('?' * len(shown))}) ORDER BY a.at", shown):
             acks.setdefault(r["message_id"], []).append("\n" + agentview.ack_line(
-                "you" if r["participant_id"] == me else self._who(r), r["acked_at"], r["note"], r["ack_status"]))
+                "you" if r["participant_id"] == me else self._who(r), r["acked_at"], tz, r["note"], r["ack_status"]))
 
         def line(m: Any) -> str:
             p = people.get(m["sender_id"])
             who = "you" if m["sender_id"] == me else agent_name(p) if p else m["sender_id"]
-            head = [str(m["id"]), self._clock(m["created_at"]), who]
+            head = [str(m["id"]), agentview.clock(m["created_at"], tz), who]
             if m["id"] in addressed:
                 head.append("mentions you")
             if m["reply_to"]:

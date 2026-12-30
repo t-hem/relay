@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
 from . import catalog
@@ -71,9 +71,10 @@ def tools(text: str, harness: str | None) -> str:
     return catalog.render(text, "relay_" if harness == "pi" else "")
 
 
-def clock(t: float) -> str:
-    d = datetime.fromtimestamp(t)
-    return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
+def clock(t: float, tz: tzinfo) -> str:
+    """A time in the zone set in Relay's settings, with its date unless it is today there."""
+    d = datetime.fromtimestamp(t, tz)
+    return d.strftime("%H:%M") if d.date() == datetime.now(tz).date() else d.strftime("%b %d %H:%M")
 
 
 def quote(body: str) -> str:
@@ -135,9 +136,9 @@ def failed_wakes(store: Any, viewer: str, reports: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
-def ack_line(who: str, at: float, note: str, status: str = "ack") -> str:
+def ack_line(who: str, at: float, tz: tzinfo, note: str, status: str = "ack") -> str:
     """An acknowledgement, right under the message it is for. An old one's note is the agent's text, so it is quoted."""
-    return f"[{clock(at)} · SYSTEM] " + (f"Acknowledged by {who}" if status == "ack" else f"Status {status} from {who}") + (f"\n> {note}" if note else "")
+    return f"[{clock(at, tz)} · SYSTEM] " + (f"Acknowledged by {who}" if status == "ack" else f"Status {status} from {who}") + (f"\n> {note}" if note else "")
 
 
 def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
@@ -146,8 +147,8 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     out = [f"## Message{'s' if len(rows) > 1 else ''} acknowledged"]
     for r in rows:
         where = f"#{r['name']}" if r["kind"] == "channel" else "a direct message"
-        out.append(message([str(r["message_id"]), clock(r["created_at"]), "you", where], one_line(r["body"])[:EXCERPT]) + "\n"
-                   + ack_line(view.full(r["participant_id"]), r["at"], "", r["status"])
+        out.append(message([str(r["message_id"]), view.clock(r["created_at"]), "you", where], one_line(r["body"])[:EXCERPT]) + "\n"
+                   + ack_line(view.full(r["participant_id"]), r["at"], view.tz, "", r["status"])
                    + (f"\nTheir replies to it: {', '.join(map(str, r['replies']))}" if r["replies"] else ""))
     return "\n\n".join(out)
 
@@ -160,7 +161,7 @@ DISMISSED_GUIDE = ("Thomas dismissing a request is not an approval, and not an a
 def dismissed_attention(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     """For an agent: Thomas dismissed what it asked for. The reason is its own text."""
     return "\n\n".join(["## Attention request dismissed", *(
-        f"Thomas dismissed the request you made at {clock(r['created_at'])}.\n\n{quote(r['reason'])}" for r in rows)])
+        f"Thomas dismissed the request you made at {clock(r['created_at'], store.timezone())}.\n\n{quote(r['reason'])}" for r in rows)])
 
 
 OPEN_GUIDE = ("If Thomas has given you what you asked for, close it with {tool:clear_attention} now. If you need something else from him,"
@@ -168,7 +169,7 @@ OPEN_GUIDE = ("If Thomas has given you what you asked for, close it with {tool:c
 
 
 def open_attention(store: Any, viewer: str, r: dict[str, Any]) -> str:
-    return (f"## Your open attention request\n\nSince {clock(r['created_at'])}, Thomas has been shown that you need this from him.\n\n"
+    return (f"## Your open attention request\n\nSince {clock(r['created_at'], store.timezone())}, Thomas has been shown that you need this from him.\n\n"
             f"{quote(r['reason'])}\n\n{tools(OPEN_GUIDE, View(store, viewer).harness)}")
 
 
@@ -211,9 +212,13 @@ class View:
     def __init__(self, store: Any, viewer: str | None):
         self.store = store
         self.viewer = viewer
+        self.tz = store.timezone()
         self.people: dict[str, Any] = {}
         me = self.row(viewer) if viewer else None
         self.harness = me["harness"] if me is not None else None
+
+    def clock(self, t: float) -> str:
+        return clock(t, self.tz)
 
     def row(self, pid: str) -> Any:
         if pid not in self.people:
@@ -278,12 +283,12 @@ class View:
         return said + "\n\nRelay tells you if someone replies to it. Continue your current work."
 
     def _msg(self, m: dict[str, Any]) -> str:
-        head = [str(m["id"]), clock(m["created_at"]), self.name(m["sender_id"])]
+        head = [str(m["id"]), self.clock(m["created_at"]), self.name(m["sender_id"])]
         if m.get("reply_to"):
             head.append(f"replies to message {m['reply_to']}")
         text = message(head, m["body"]) + file_lines(self.store.files_of([m["id"]]).get(m["id"], []), self.harness)
         for a in m.get("acks") or []:
-            text += "\n" + ack_line("you" if a["participant_id"] == self.viewer else self.full(a["participant_id"]), a["at"], a["note"], a["status"])
+            text += "\n" + ack_line("you" if a["participant_id"] == self.viewer else self.full(a["participant_id"]), a["at"], self.tz, a["note"], a["status"])
         return text
 
     def _get_unread_messages(self, items: list[dict[str, Any]]) -> str:
@@ -322,7 +327,7 @@ class View:
                 + fields(("In", where), ("Pinned", "yes" if m.get("pinned") else ""), ("Replies", ", ".join(map(str, m.get("replies") or []))))
                 + "\n\n" + self._msg(m)
                 + "".join(["\n\n### Earlier statuses\n\n" + "\n".join(
-                    f"- {self.full(a['participant_id'])} · " + " · ".join(f"{h['status']} at {clock(h['at'])}" for h in a["history"][:-1])
+                    f"- {self.full(a['participant_id'])} · " + " · ".join(f"{h['status']} at {self.clock(h['at'])}" for h in a["history"][:-1])
                     for a in changed)] if (changed := [a for a in m["acks"] if len(a["history"]) > 1]) else [])
                 + "".join(["\n\n### Wakes\n\n" + "\n".join(
                     f"- {self.full(r['recipient_id'])} · {wake_status(r)} · {wake_said(r)}" for r in reports)] if reports else []))
@@ -348,7 +353,7 @@ class View:
         if not rows:
             return "## Files\n\nNone."
         return "## Files\n\n" + "\n".join(
-            f"- Message {f['message_id']} · {f['channel'] or 'direct message'} · {self.full(f['uploader_id'])} · {clock(f['uploaded_at'])}"
+            f"- Message {f['message_id']} · {f['channel'] or 'direct message'} · {self.full(f['uploader_id'])} · {self.clock(f['uploaded_at'])}"
             + file_lines([f], self.harness).replace("\n", "\n  ") for f in rows)
 
     def _file_head(self, d: dict[str, Any]) -> str:
@@ -442,7 +447,7 @@ class View:
                       ("Lead", self.full(t["lead_id"]) if t["lead_id"] else ""), ("Collaborators", ", ".join(who)),
                       ("Application", t["application"]), ("Scope", t["scope"]), ("State", t["state"]), ("Blocker", t["blocker"]),
                       ("Note", t["note"]), ("Resources", ", ".join(t["resources"])), ("References", ", ".join(map(str, t["refs"]))),
-                      ("Private", "yes" if t["private"] else ""), ("Revision", t["revision"]), ("Updated", clock(t["updated_at"])))
+                      ("Private", "yes" if t["private"] else ""), ("Revision", t["revision"]), ("Updated", self.clock(t["updated_at"])))
         if t["overlaps"]:
             text += "\n\n### Overlapping tasks\n\n" + "\n".join(
                 f"- {o['task']} · {self.full(o['owner_id'])} · {o['resource']}" for o in t["overlaps"])

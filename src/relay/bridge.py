@@ -53,8 +53,10 @@ class SessionLink:
         self._extras: list[tuple[str, str, str]] = []  # (conversation, slot, text), likewise
         self._failure_n = 0
         # The reminder of an open attention request that lies ready for the next turn. "" is not known:
-        # the turn that has begun took it, unless it was put there a moment too late.
-        self._waiting: str | None = None
+        # the turn that has begun took it, unless it was put there a moment too late. Nor is it known after
+        # connecting: the binding keeps what an earlier relay-bridge put there.
+        self._waiting: str | None = ""
+        self._noticing = asyncio.Lock()  # one notice at a time, so that an older answer can't replace a newer one
         self._wake_task: asyncio.Task[None] | None = None
         self._deliveries: dict[str, str] = {}  # Bridge delivery ID -> the conversation its wakes belong to
         # News of a delivery that came before Relay had its receipt: (state, detail, turn started).
@@ -113,6 +115,10 @@ class SessionLink:
     async def _notice(self, turn: bool = False, start: bool = False) -> None:
         """Ask Relay what the agent should hear (new unread messages, identity, a username request)
         and put it in the session's context for its next action or turn."""
+        async with self._noticing:
+            await self._notice_now(turn, start)
+
+    async def _notice_now(self, turn: bool, start: bool) -> None:
         if self.conversation is None or self.scope is None or self.binding is None:
             return
         said = await self._post("/v1/sessions/inbox", {"harness": self.harness, "session_id": self.conversation,
@@ -171,6 +177,7 @@ class SessionLink:
     async def _attach(self, first: bool) -> None:
         assert self.binding is not None
         snap = await self.binding.snapshot()
+        self._waiting = ""
         await self.binding.subscribe(after_seq=snap["seq"])
         conv = snap.get("conversationId")
         if conv and conv != self.conversation:
