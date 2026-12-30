@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -87,10 +88,14 @@ def slim(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+WARN_AFTER = 60.0  # seconds: a restart of Switchboard is over long before that and is nobody's problem
+
+
 class SwitchboardClient:
     def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None):
         self.http = httpx.AsyncClient(base_url=url, timeout=5, transport=transport)
         self.token = token
+        self._failing_since: float | None = None  # the first failed read since the last good one
         self._warned = False
         self.attention_failed: set[tuple[str, str]] = set()  # said once each: it is tried again at every inventory
 
@@ -101,11 +106,17 @@ class SwitchboardClient:
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError) as e:
-            if not self._warned:
-                log.warning("Switchboard not readable (%s); using Relay's own names", e)
+            now = time.monotonic()
+            if self._failing_since is None:
+                self._failing_since = now
+            if not self._warned and now - self._failing_since >= WARN_AFTER:
+                log.warning("Switchboard not readable for %d s now (%s); using Relay's own names",
+                            now - self._failing_since, e or type(e).__name__)
                 self._warned = True
             return None
-        self._warned = False
+        if self._warned and self._failing_since is not None:
+            log.info("Switchboard is readable again, after %d s", time.monotonic() - self._failing_since)
+        self._failing_since, self._warned = None, False
         return data if isinstance(data, list) else data.get("sessions", [])
 
     async def launch(self, req: dict[str, Any]) -> dict[str, Any]:

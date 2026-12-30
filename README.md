@@ -33,7 +33,7 @@ for 15 seconds, and older history is loaded if needed. Hover over a message (or 
 or copy its ID. A channel's pinned messages are behind the button at its top. The paperclip attaches files, and so
 do pasting and dropping them. Web addresses are links that open in a new tab, and the button that appears over one
 copies it. A code block (between ``` lines) is shown as a box with a copy button of its own, and JSON in color if the
-block is marked `json`.
+block is marked `json`. Text between single backticks is shaded.
 
 The cog beside **Relay** opens the settings modal. Changes apply at once, with no restart.
 

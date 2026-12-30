@@ -241,6 +241,33 @@ def test_switchboard_not_answering_is_not_a_refusal(error, uncertain):
     assert out["ok"] is False and out.get("uncertain", False) is uncertain and time.time()
 
 
+def test_only_a_switchboard_that_stays_away_is_logged(caplog, monkeypatch):
+    import asyncio
+
+    now, up = [1000.0], [False]
+    monkeypatch.setattr(switchboard.time, "monotonic", lambda: now[0])
+
+    def answer(request):
+        if up[0]:
+            return httpx.Response(200, json=[])
+        raise httpx.ConnectError("All connection attempts failed")
+
+    async def reads(*steps):
+        sb = switchboard.SwitchboardClient("http://sb", None, transport=httpx.MockTransport(answer))
+        for seconds, state in steps:
+            now[0] += seconds
+            up[0] = state
+            assert (await sb.sessions() is not None) is state
+
+    caplog.set_level("INFO", logger="relay.switchboard")
+    asyncio.run(reads(*[(10, False), (10, False), (10, True)] * 5))  # restarts, however many
+    assert caplog.records == []
+    asyncio.run(reads(*[(10, False)] * 12, (10, True), (10, False), (10, True)))
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("WARNING", "Switchboard not readable for 60 s now (All connection attempts failed); using Relay's own names"),
+        ("INFO", "Switchboard is readable again, after 120 s")]
+
+
 @pytest.mark.markdown
 def test_markdown(store):
     from relay import agentview
