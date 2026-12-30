@@ -266,6 +266,14 @@
   .mention.me { background: rgba(240,178,50,.25); color: #f0b232; }
   a.link { color: #8ea1ff; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   a.link:hover { color: #b3c0ff; }
+  /* a ``` block in a message, with its own copy button */
+  .code { position: relative; width: fit-content; min-width: min(100%, 340px); max-width: min(100%, 900px); margin: 4px 0; background: var(--panel); border: 1px solid #202225; border-radius: 5px; }
+  .code pre { margin: 0; padding: 8px 10px; font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code .str { color: #7bc98f; } .code .num { color: #e8956b; }
+  .code button { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 26px; padding: 0; background: var(--panel); color: var(--text); border: 0; border-radius: 5px; opacity: 0; cursor: pointer; }
+  .code:hover button, .code button:focus-visible { opacity: 1; } @media (hover: none) { .code button { opacity: .8; } }
+  .code button:hover { background: var(--active); color: #fff; } .code button.done { color: var(--online); } .code button.bad { color: #f27376; }
+  .code svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   /* the copy button over a link the mouse is on */
   #linkTip { position: fixed; z-index: 10; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; background: #111214; color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.45); cursor: pointer; }
   #linkTip[hidden] { display: none; }
@@ -869,7 +877,32 @@ function linked(text, part = (from, to) => esc(text.slice(from, to))) {
   return out + part(i, text.length);
 }
 
-function bodyHtml(body, inChannel) {
+// A ``` or ~~~ block as a box. Inside one nothing is a link or a mention.
+function codeHtml(lang, code) {
+  let html = "", i = 0;
+  if (/^json/i.test(lang)) {
+    for (const m of code.matchAll(/"(?:\\.|[^"\\\n])*"|-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi)) {
+      html += `${esc(code.slice(i, m.index))}<span class="${m[0][0] === '"' ? "str" : "num"}">${esc(m[0])}</span>`;
+      i = m.index + m[0].length;
+    }
+  }
+  return `<div class="code"><pre>${html}${esc(code.slice(i))}</pre><button type="button" title="Copy" aria-label="Copy">${COPY_ICON}</button></div>`;
+}
+// A text as HTML: its code blocks as boxes, the rest by `rest(text)`. An unclosed block stays as it was written.
+function withCode(text, rest) {
+  let out = "", i = 0;
+  for (const m of text.matchAll(/(```|~~~)(?:([\w+#.-]*)[ \t]*\r?\n)?([\s\S]*?)\1/g)) {
+    const code = m[3].replace(/\s+$/, "");
+    if (!code) continue;
+    out += rest(text.slice(i, m.index).replace(/\r?\n[ \t]*$/, "")) + codeHtml(m[2] || "", code);  // the box brings its own line breaks
+    i = m.index + m[0].length;
+    i += /^[ \t]*\r?\n/.exec(text.slice(i))?.[0].length || 0;
+  }
+  return out + rest(text.slice(i));
+}
+const bodyHtml = (body, inChannel) => withCode(body, (text) => proseHtml(text, inChannel));
+
+function proseHtml(body, inChannel) {
   if (!body.includes("@")) return linked(body);
   const names = mentionNames(inChannel), live = liveText(body), low = live.toLowerCase(), word = /[\w-]/;
   return linked(body, (i, to) => {
@@ -1061,6 +1094,15 @@ async function copyText(text) {
   }
 }
 
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".code button");
+  if (!b) return;
+  const show = (icon, word, cls) => { b.innerHTML = icon; b.title = word; b.setAttribute("aria-label", word); b.className = cls; };
+  const ok = await copyText(b.closest(".code").querySelector("pre").textContent);
+  show(ok ? DONE_ICON : COPY_ICON, ok ? "Copied" : "Could not copy", ok ? "done" : "bad");
+  setTimeout(() => show(COPY_ICON, "Copy", ""), 1500);
+});
+
 // -- the copy button over a link ----------------------------------------------------------
 
 let tipUrl = "", tipTimer = 0;
@@ -1159,7 +1201,7 @@ function renderAttention() {
   if (!n) return closeAttention();
   $("attnPanel").innerHTML = `<div class="err">${esc(attnError)}</div><table><thead><tr><th>Name</th><th>Reason</th><th>Since</th><th></th></tr></thead><tbody>${waiting.map((r) => `<tr>
     <td><span class="name"${tint(r.participant_id)}>${esc(nameOf(r.participant_id))}</span><span class="sub">${esc(whereOf(r.participant_id))}</span></td>
-    <td class="reason">${linked(r.reason)}</td><td class="when" title="${esc(fullTime(r.created_at))}">${esc(attnTime(r.created_at))}</td>
+    <td class="reason">${withCode(r.reason, (text) => linked(text))}</td><td class="when" title="${esc(fullTime(r.created_at))}">${esc(attnTime(r.created_at))}</td>
     <td><button class="iconbtn" type="button" data-dismiss="${esc(r.id)}" title="Dismiss. The agent is told that you dismissed it, not that you approved it." aria-label="Dismiss the request from ${esc(nameOf(r.participant_id))}"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg></button></td></tr>`).join("")}</tbody></table>`;
 }
 const attnTime = (t) => new Date(t * 1000).toLocaleString([], inZone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
