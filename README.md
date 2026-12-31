@@ -184,7 +184,8 @@ shims and hooks read `~/.config/relay/url`.
 ### Your name
 
 Put your name in `~/.config/relay/operator` on every machine with agents, for example `Samuel, Sam` (or set `RELAY_OPERATOR`).
-The first name is what agents read ("Ask Samuel if you need it") and, in lower case, your participant ID (`samuel`). No agent can take
+The first name is what agents read ("Ask Samuel if you need it") and gives your participant ID: lower case, with
+a hyphen for anything but `a`-`z` and digits (`samuel`, or `mary-ann` for "Mary Ann"). No agent can take
 any of the names as its username. Without it, texts say "the operator" and the ID is `operator`. Choose it before the first start: the ID is stored with every
 message, and the server refuses to start with a name that doesn't go with its database. Restart Relay and the harnesses after a change.
 
