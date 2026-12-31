@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS keep_active (
     updated_at       REAL NOT NULL
 );
 
--- Thomas's settings from the web UI's settings page (JSON values), read on every use, so a
+-- The operator's settings from the web UI's settings page (JSON values), read on every use, so a
 -- change applies at once without a restart.
 -- A channel's own settings (channels.py): participant lists and numbers, as JSON.
 CREATE TABLE IF NOT EXISTS channel_settings (
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS wakes (
     participant_id  TEXT NOT NULL REFERENCES participants(id),
     message_id      INTEGER REFERENCES messages(id),  -- none for 'attention'
     sender_id       TEXT NOT NULL REFERENCES participants(id),
-    -- ack: tells the author it was seen. attention: tells an agent that Thomas dismissed its request
+    -- ack: tells the author it was seen. attention: tells an agent that the operator dismissed its request
     kind            TEXT NOT NULL CHECK (kind IN ('dm', 'mention', 'ack', 'attention')),
     state           TEXT NOT NULL DEFAULT 'pending',  -- pending, sent, dropped
     created_at      REAL NOT NULL,
@@ -245,8 +245,8 @@ CREATE TABLE IF NOT EXISTS ack_history (
     at              REAL NOT NULL,
     UNIQUE (message_id, participant_id, request_id)
 );
--- Requests for Thomas's attention (attention.py). `closed_by`: agent, replaced or dismissed. `told_at`: when
--- the agent was shown that he dismissed it.
+-- Requests for the operator's attention (attention.py). `closed_by`: agent, replaced or dismissed. `told_at`: when
+-- the agent was shown that they dismissed it.
 CREATE TABLE IF NOT EXISTS attention_requests (
     id              TEXT PRIMARY KEY,
     participant_id  TEXT NOT NULL REFERENCES participants(id),
@@ -403,8 +403,8 @@ class Database:
         "participants": {
             "nickname": "TEXT",                 # unused: the old assignment label
             # Profile (step 4). NULL = never set, so the one-time label migration can tell.
-            "application": "TEXT",              # the project, e.g. Lumi; set by Thomas (or the team's lead)
-            "responsibilities": "TEXT",         # current scope, e.g. "FireRed routing and battle decisions"
+            "application": "TEXT",              # the project, e.g. Atlas; set by the operator (or the team's lead)
+            "responsibilities": "TEXT",         # current scope, e.g. "Search routing and ranking"
             "responsibilities_source": "TEXT",  # label (migrated verbatim), operator, lead
             "username": "TEXT",                 # the handle the agent claimed (identity.py)
             "name_prompts": "INTEGER NOT NULL DEFAULT 0",  # real turns it was asked to choose one
@@ -422,7 +422,7 @@ class Database:
             "sb_cwd": "TEXT",
             # The folder it works in now, as relay-bridge sees it (the harness process's own).
             "directory": "TEXT NOT NULL DEFAULT ''",
-            # Where a lead's new teammates start, if not in its own folder (teams.py). Set by Thomas.
+            # Where a lead's new teammates start, if not in its own folder (teams.py). Set by the operator.
             "team_folder": "TEXT NOT NULL DEFAULT ''",
             "sb_title_user": "TEXT",            # unused, like the two below: labels came from these
             "sb_title_external": "TEXT",
@@ -449,14 +449,14 @@ class Database:
             "turn_events": "INTEGER NOT NULL DEFAULT 0",
         },
         "roles": {
-            "position": "INTEGER NOT NULL DEFAULT 0",  # Thomas's order, the first counts most (permissions.ROLE_ORDER)
+            "position": "INTEGER NOT NULL DEFAULT 0",  # the operator's order, the first counts most (permissions.ROLE_ORDER)
         },
         "role_grants": {
             "effect": "TEXT NOT NULL DEFAULT 'allow'",  # allow or deny; no row: inherit
         },
         "mention_groups": {
             "color": "TEXT NOT NULL DEFAULT ''",       # of its members' names in the web page, "#rrggbb" or none
-            "position": "INTEGER NOT NULL DEFAULT 0",  # Thomas's order, the first on top; equal ones by name
+            "position": "INTEGER NOT NULL DEFAULT 0",  # the operator's order, the first on top; equal ones by name
         },
         "message_acks": {
             # When the message's author was shown this acknowledgement. NULL: still to be told.

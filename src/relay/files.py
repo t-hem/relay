@@ -21,6 +21,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .config import OPERATOR
+
 PER_MESSAGE = 10
 UNSENT_FOR = 86400.0          # an upload that never became part of a message
 DISK_SPARE = 2_000_000_000    # never fill the disk further than this
@@ -151,9 +153,9 @@ class FilesMixin:
         if size > limits["file_mb"] * 1_000_000:
             raise too_large(limits["file_mb"] * 1_000_000)
         if self.files_used() + size > limits["file_gb"] * 1_000_000_000:
-            raise RelayError(f"Relay's file storage is full ({limits['file_gb']} GB). Older files go away on their own, and Thomas can allow more in Relay's settings")
+            raise RelayError(f"Relay's file storage is full ({limits['file_gb']} GB). Older files go away on their own, and {OPERATOR} can allow more in Relay's settings")
         if shutil.disk_usage(self.files_dir).free - size < DISK_SPARE:
-            raise RelayError("the disk on Relay's machine is nearly full, so it takes no files; tell Thomas")
+            raise RelayError(f"the disk on Relay's machine is nearly full, so it takes no files; tell {OPERATOR}")
 
     # -- uploading and attaching ------------------------------------------------------------------
 

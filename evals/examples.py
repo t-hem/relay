@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+os.environ["RELAY_OPERATOR"] = "Sam"  # before relay is imported; never this machine's own
 
 from relay import api, catalog, config, shim
 from relay.api import create_app
@@ -26,7 +29,7 @@ from relay.store import HUMAN_ID, Caller, Store
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 OUT = DOCS / "agent-text" / "markdown-messages.md" if config.text_format() == "markdown" else DOCS / "agent-messages.md"
-HOST = "tom-ai-machine"
+HOST = "server-1"
 REASON = "Restart billing-api to apply the config loader fix"
 
 
@@ -43,7 +46,7 @@ class World:
 
     def agent(self, name: str | None, work: tuple[str | None, str | None], pid: int) -> str:
         s = self.store
-        aid = s.session_start("claude-code", HOST, f"session-{pid}", "startup", [pid], cwd="/home/thomas/billing",
+        aid = s.session_start("claude-code", HOST, f"session-{pid}", "startup", [pid], cwd="/home/sam/billing",
                               model="opus", delivery_modes=["immediate"], tools_revision=99)["participant_id"]
         s.register_shim("claude-code", HOST, [pid])
         with s.tx() as c:
@@ -54,11 +57,11 @@ class World:
         return aid
 
     def dm(self, sender: str, body: str, to: str = "tern") -> int:
-        who = HUMAN_ID if sender == "thomas" else self.ids[sender]
+        who = HUMAN_ID if sender == "sam" else self.ids[sender]
         return self.store.send_dm(Caller(who), self.ids[to], body)["message"]["id"]
 
     def post(self, sender: str, body: str, reply_to: int | None = None) -> int:
-        who = HUMAN_ID if sender == "thomas" else self.ids[sender]
+        who = HUMAN_ID if sender == "sam" else self.ids[sender]
         return self.store.post_to_channel(Caller(who), "general", body, reply_to=reply_to)["message"]["id"]
 
     def group(self, name: str, members: list[str]) -> None:
@@ -78,7 +81,7 @@ class World:
         text = re.sub(r"\blch_[0-9a-f]+", "lch_00000001", text)
         text = re.sub(r"\battn_[0-9a-f]+", "attn_0000000000000001", text)
         text = re.sub(r"\bfile_[0-9a-f]{16}", "file_0123456789abcdef", text)
-        text = re.sub(r"/[\w/.-]*/(?=deploy\.log|copy\.log)", "/home/thomas/billing/", text)
+        text = re.sub(r"/[\w/.-]*/(?=deploy\.log|copy\.log)", "/home/sam/billing/", text)
         text = re.sub(r"\b1[789]\d{8}\.\d+", "1798000000.0", text)
         text = re.sub(r"\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", "2026-12-24T10:24:00-06:00", text)
         text = re.sub(r"\[\d\d:\d\d · SYSTEM\]", "[10:24 · SYSTEM]", text)
@@ -96,8 +99,8 @@ def pushed() -> list[tuple[str, str, str]]:
 
     w = World(); w.dm("iris", "Is the billing migration finished?")
     add("Wake: one DM", "An agent sent a DM.", w, w.wake())
-    w = World(); w.dm("thomas", "How is the parser fix going?")
-    add("Wake: DM from you", "Thomas sent a DM.", w, w.wake())
+    w = World(); w.dm("sam", "How is the parser fix going?")
+    add("Wake: DM from the operator", "Sam, the operator, sent a DM.", w, w.wake())
     w = World(); w.dm("iris", "Is the migration finished?"); w.dm("kiln", "Can you review 4f2a1c?")
     add("Wake: DMs from two agents", "They gathered during a turn and go out as one prompt.", w, w.wake())
     w = World(); w.dm("iris", "Thanks, that worked!")
@@ -111,7 +114,7 @@ def pushed() -> list[tuple[str, str, str]]:
     add("Wake: someone replied to your post", "A reply notifies the author without an @mention.", w, w.wake())
     w = World(); w.group("staging", ["tern", "kiln"]); w.post("iris", "@staging the staging database moves tonight at 22:00.")
     add("Wake: @group mention", "tern is in the group.", w, w.wake())
-    w = World(); w.group("staging", ["tern"]); w.post("iris", "@here I'm rebooting tom-ai-machine in five minutes.")
+    w = World(); w.group("staging", ["tern"]); w.post("iris", "@here I'm rebooting server-1 in five minutes.")
     add("Wake: @here", "Every online agent in the channel.", w, w.wake())
     w = World(); w.store.set_channel_setting("general", "receive_immediate", participant_ids=[w.ids["tern"]])
     w.post("kiln", "Billing migration tests are green on my side.")
@@ -170,7 +173,7 @@ def pushed() -> list[tuple[str, str, str]]:
     w = World(); r = w.store.request_attention(Caller(w.ids["tern"]), REASON)
     add("Notice: an open attention request", "At the start of every turn while it is open.", w, w.notice(turn=True))
     w.store.dismiss_attention(r["id"])
-    add("Wake: Thomas dismissed an attention request", "Once, whether he does it in Relay or in Switchboard.", w, w.wake())
+    add("Wake: Sam dismissed an attention request", "Once, whether they do it in Relay or in Switchboard.", w, w.wake())
     w = World(); w.store.create_task(w.ids["tern"], "Migrate the billing tables", resources=["db:billing"])
     with w.store.tx() as c:
         c.execute("UPDATE tasks SET updated_at = updated_at - 7200")
@@ -280,7 +283,7 @@ async def returned() -> list[tuple[str, str, str]]:
     s.set_application_contact("Billing", None)
     await show("Set your description", "set_my_description", description="Moving billing to the new schema")
     await show("Clear your current activity", "set_my_description", description="none")
-    await show("Ask for Thomas's attention", "request_attention", reason=REASON)
+    await show("Ask for Sam's attention", "request_attention", reason=REASON)
     await show("Ask for his attention with an empty reason", "request_attention", reason="")
     await show("Clear the request", "clear_attention")
     await show("Clear it when none is open", "clear_attention")
@@ -302,12 +305,12 @@ async def returned() -> list[tuple[str, str, str]]:
     s.create_channel("billing", "Billing service work", created_by=HUMAN_ID)
     s.create_channel("payroll", "Private to the payroll agents", created_by=HUMAN_ID)
     s.set_channel_override("payroll", "role", "everyone", "channel.view", "deny", actor=HUMAN_ID)
-    thomas = Caller(HUMAN_ID)
-    pins = {ch: s.post_to_channel(thomas, ch, body)["message"]["id"] for ch, body in (
+    sam = Caller(HUMAN_ID)
+    pins = {ch: s.post_to_channel(sam, ch, body)["message"]["id"] for ch, body in (
         ("general", "Never restart staging-api between 10:00 and 11:00: the nightly import still runs then."),
         ("billing", "Billing deploys go out from the release branch only."),
         ("payroll", "Payroll runs on the 25th."))}
-    long = s.post_to_channel(thomas, "billing", "Schema migration checklist. " + " ".join(
+    long = s.post_to_channel(sam, "billing", "Schema migration checklist. " + " ".join(
         f"Step {n}: {what}." for n, what in enumerate([
             "announce the migration in this channel", "take a snapshot of the billing database", "stop the invoice worker",
             "run the migration on staging and compare row counts", "run the migration on production",
@@ -325,7 +328,7 @@ async def returned() -> list[tuple[str, str, str]]:
     await show("Start a teammate without permission", "start_teammate", mode="new", idempotency_key="hire-1", harness="codex")
 
     s.set_participant_roles(ids["tern"], ["lead"], actor=HUMAN_ID)
-    s.set_team_folder(ids["tern"], "/home/thomas/billing")
+    s.set_team_folder(ids["tern"], "/home/sam/billing")
     await show("Create a channel (as lead)", "create_channel", name="staging", topic="Staging environment")
     await show("Pin a message in a channel you didn't create (as lead)", "pin_message", message_id=post)
     note = s.post_to_channel(Caller(ids["tern"]), "staging", "Book staging on the activity board before you use it.")["message"]["id"]

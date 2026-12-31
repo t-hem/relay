@@ -6,7 +6,7 @@ takes from harness hooks: session start and end, turn start and end. In the othe
 hands each immediate wake to the session with `deliver`, and keeps Relay's unread notice in the
 session's context (`injectContext`). Nothing in here knows a harness: the adapter does that.
 
-See docs/overhaul/PROGRESS.md, "Design: Relay on the Bridge".
+See docs/bridge.md.
 """
 
 from __future__ import annotations

@@ -30,22 +30,29 @@ const CATALOG_PATH = path.join(
 );
 const catalog: { instructions: string; tools: Record<string, { label: string; description: string; parameters: Record<string, string> }> } =
   JSON.parse(fs.readFileSync(CATALOG_PATH, "utf8"));
-/** Fill in `{tool:name}` references with the names Pi shows. */
-const renderRefs = (text: string) => text.replace(/\{tool:([a-z_]+)\}/g, "relay_$1");
+/** RELAY_<NAME>, else the first line of ~/.config/relay/<name>, else empty (as in config.py). */
+function setting(name: string): string {
+  const value = (process.env[`RELAY_${name.toUpperCase()}`] || "").trim();
+  if (value) return value;
+  try {
+    const dir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+    return fs.readFileSync(path.join(dir, "relay", name), "utf8").trim().split("\n")[0]!.trim();
+  } catch { return ""; }
+}
+/** The operator's name as sentences use it (OPERATOR and OPERATOR_START in config.py). */
+const operator = setting("operator").split(",").map((n) => n.trim().replace(/\s+/g, " ")).find(Boolean);
+/** Their participant ID (HUMAN_ID in config.py). */
+const operatorId = (operator ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "operator";
+/** Fill in the operator's name, and `{tool:name}` references with the names Pi shows. */
+const renderRefs = (text: string) => text.replaceAll("{operator}", () => operator ?? "the operator")
+  .replaceAll("{Operator}", () => operator ?? "The operator").replaceAll("{operator_id}", operatorId).replace(/\{tool:([a-z_]+)\}/g, "relay_$1");
 
 const HARNESS = "pi";
 /** relay-bridge serves this session (it has a Harness Bridge binding). */
 const BRIDGED = !!process.env.HARNESS_BRIDGE_SOCKET;
 /** RELAY_URL, else the machine's ~/.config/relay/url, else this machine (as relay-hook does). */
 function relayUrl(): string {
-  let url = (process.env.RELAY_URL || "").trim();
-  if (!url) {
-    try {
-      const dir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-      url = fs.readFileSync(path.join(dir, "relay", "url"), "utf8").split("\n")[0]!.trim();
-    } catch { /* not configured: the server runs here */ }
-  }
-  return (url || "http://127.0.0.1:7788").replace(/\/$/, "");
+  return (setting("url") || "http://127.0.0.1:7788").replace(/\/$/, "");
 }
 const URL_BASE = relayUrl();
 const HEARTBEAT_MS = 15_000;
@@ -244,7 +251,7 @@ export default function (pi: ExtensionAPI) {
   const prose = (name: string) => {
     const t = catalog.tools[name];
     return {
-      label: `Relay: ${t.label}`,
+      label: `Relay: ${renderRefs(t.label)}`,
       description: renderRefs(t.description),
       param: (p: string) => renderRefs(t.parameters[p]),
     };

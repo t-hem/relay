@@ -1,4 +1,4 @@
-"""Requests for Thomas's attention: one per agent, kept until settled, and a dismissal is never an approval."""
+"""Requests for Sam's attention: one per agent, kept until settled, and a dismissal is never an approval."""
 
 import asyncio
 import json

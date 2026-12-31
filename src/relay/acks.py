@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .config import HUMAN_ID
 from . import agentjson, agentview
 
 
@@ -31,7 +32,7 @@ class AcksMixin:
         """Set the caller's status on a message and wake its author if possible. It also counts as
         reading that message. The same status again changes nothing, and neither does a `request_id`
         that was used before, so a late retry can't undo a newer status."""
-        from .store import HUMAN_ID, NotFound, RelayError
+        from .store import NotFound, RelayError
 
         me = self._require_bound(caller)
         status = str(status or "ack").strip().lower()
@@ -70,7 +71,7 @@ class AcksMixin:
                       (message_id, me, status, request_id, now))
             self._ack_reads(c, me, m)
             sees = author == HUMAN_ID or m["conv_kind"] == "dm" or self._allowed(c, author, "channel.view", m["conversation_id"])
-            if author == HUMAN_ID or not sees:  # Thomas sees it in the web page; an author without access is told nothing
+            if author == HUMAN_ID or not sees:  # the operator sees it in the web page; an author without access is told nothing
                 c.execute("UPDATE message_acks SET told_at = ? WHERE message_id = ? AND participant_id = ?", (now, message_id, me))
             else:
                 granted, reason = self._grant(c, author, "immediate", me)

@@ -28,6 +28,7 @@ from mcp_types import CallToolResult, TextContent
 
 from pydantic import Field
 
+from .config import OPERATOR
 from . import catalog, config, filecopy, procs
 from .files import PER_MESSAGE
 
@@ -124,7 +125,7 @@ class RelayClient:
             try:
                 token = await self.ensure_registered()
             except httpx.HTTPError as e:
-                raise ToolError("Relay can't be reached right now. Continue without it, and tell Thomas if you needed it.") from e
+                raise ToolError(f"Relay can't be reached right now. Continue without it, and tell {OPERATOR} if you needed it.") from e
             try:
                 r = await self.http.request(method, path, headers={
                     "Authorization": f"Bearer {token}", **({"X-Relay-Tool": tool} if tool else {}),

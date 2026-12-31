@@ -124,7 +124,7 @@ def can(store, pid, permission, ch=None):
 
 
 def both(store):
-    """Thomas's example: lead may do everything, system-admin everything but teams, and one agent has both."""
+    """Sam's example: lead may do everything, system-admin everything but teams, and one agent has both."""
     a = agent(store, 1)
     team = ["team.spawn", "team.resume", "team.stop"]
     store.save_role("system-admin", "", ["channel.create", "mention.here"], actor=HUMAN_ID, denies=team)

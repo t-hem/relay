@@ -1,6 +1,6 @@
 """One contact per application: the agent that reports and requests about the whole application go to.
 
-Thomas sets it in Settings. Application names match as in the rest of Relay, ignoring case. The contact is stored by
+The operator sets it in Settings. Application names match as in the rest of Relay, ignoring case. The contact is stored by
 participant ID, so a new username changes nothing. Without a contact nothing changes for anyone: whoever asks is told
 there is none and decides as before. A contact that can't be reached is said to be so, never replaced by others.
 Being the contact grants no permission and no access to any channel.
@@ -11,13 +11,14 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .config import HUMAN_ID
 from .identity import agent_name, one_line
 
 
 class ContactsMixin:
     """Mixed into Store."""
 
-    def set_application_contact(self, application: str, participant_id: str | None, actor: str = "thomas") -> dict[str, Any]:
+    def set_application_contact(self, application: str, participant_id: str | None, actor: str = HUMAN_ID) -> dict[str, Any]:
         """Names an application's contact. None clears it."""
         from .store import NotFound, RelayError
 

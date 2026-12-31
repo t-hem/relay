@@ -7,8 +7,8 @@ carries it out with the local daemon's own token, and reports back. No model eve
 token, and nothing here creates Switchboard tasks, changes persistence (Switchboard's), restarts a
 teammate on its own, or starts one because a message arrived.
 
-A lead hires any of the harnesses on Thomas's list (Switchboard agents), always on its own machine and in
-its own folder, or the folder Thomas set for it. The harness picks the model. A roster holds three teammates unless Thomas changes that, stopped ones and hires still under way included. A lead
+A lead hires any of the harnesses on the operator's list (Switchboard agents), always on its own machine and in
+its own folder, or the folder the operator set for it. The harness picks the model. A roster holds three teammates unless the operator changes that, stopped ones and hires still under way included. A lead
 manages only its own team (team.spawn / team.resume / team.stop plus ownership), teammates can't
 run teams of their own, and finishing a task never stops anyone.
 """
@@ -20,6 +20,7 @@ import secrets
 import time
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR
 from .identity import one_line
 
 MODES = ("auto", "existing", "random", "new")
@@ -28,7 +29,7 @@ LAUNCH_STALE = 300  # a launch whose host shows no session for it after this lon
 PENDING_STALE = 3600  # one its host never picked up; nothing was started, and it shouldn't be days later
 ASSIGN_HOLD = 600   # someone just given work isn't picked again for this long, unless it finishes a task before
 TEAM_SIZE = (3, 1, 20)  # default, lowest, highest
-TEAM_HARNESSES = ("claude", "claude 2", "codex", "pi", "vibe")  # until Thomas changes the list
+TEAM_HARNESSES = ("claude", "claude 2", "codex", "pi", "vibe")  # until the operator changes the list
 BRIEF_WAIT = 60     # a new teammate's brief waits this long for its wake listener, then goes to its inbox
 
 
@@ -76,7 +77,7 @@ class TeamsMixin:
             raise RelayError("name 1 to 20 harnesses")
         with self.tx() as c:
             c.execute("INSERT INTO settings (key, value) VALUES ('team_harnesses', ?) ON CONFLICT DO UPDATE SET value = excluded.value", (json.dumps(names),))
-            self._audit(c, "thomas", "team.harnesses", {"after": names})
+            self._audit(c, HUMAN_ID, "team.harnesses", {"after": names})
         self._emit("participants", {})
         return names
 
@@ -93,7 +94,7 @@ class TeamsMixin:
         return offered.get(_harness_key(p["sb_agent"] or p["harness"] or "")) or next(iter(offered.values()))
 
     def _lead_home(self, c: Any, lead: str) -> dict[str, Any]:
-        """Where a lead's new teammates start: its own machine, and the folder Thomas set or else its own.
+        """Where a lead's new teammates start: its own machine, and the folder the operator set or else its own.
         `folder` is None when neither is known."""
         p = c.execute("SELECT * FROM participants WHERE id = ?", (lead,)).fetchone()
         hs = c.execute("SELECT cwd FROM harness_sessions WHERE participant_id = ? ORDER BY created_at DESC LIMIT 1", (lead,)).fetchone()
@@ -102,7 +103,7 @@ class TeamsMixin:
         return {"host": p["host"] or None, "folder": p["team_folder"] or own, "own_folder": own, "set_folder": p["team_folder"] or None}
 
     def set_team_folder(self, lead: str, folder: str) -> dict[str, Any]:
-        """Thomas's choice of folder for a lead's new teammates; empty goes back to the lead's own."""
+        """The operator's choice of folder for a lead's new teammates; empty goes back to the lead's own."""
         from .store import NotFound, RelayError
 
         folder = one_line(folder or "")
@@ -112,7 +113,7 @@ class TeamsMixin:
             if c.execute("SELECT 1 FROM participants WHERE id = ? AND kind = 'agent'", (lead,)).fetchone() is None:
                 raise NotFound(f"no agent {lead!r}")
             c.execute("UPDATE participants SET team_folder = ? WHERE id = ?", (folder, lead))
-            self._audit(c, "thomas", "team.folder", {"lead": lead, "folder": folder})
+            self._audit(c, HUMAN_ID, "team.folder", {"lead": lead, "folder": folder})
             home = self._lead_home(c, lead)
         self._emit("participants", {})
         return home
@@ -222,7 +223,6 @@ class TeamsMixin:
         }
 
     def list_teammates(self, lead: str, application: str | None = None, availability: str | None = None) -> list[dict[str, Any]]:
-        from .store import HUMAN_ID
 
         now = time.time()
         with self.tx() as c:
@@ -241,8 +241,8 @@ class TeamsMixin:
             out = [m for m in out if m["availability"] == availability]
         return out
 
-    def add_teammate(self, lead_id: str, member_id: str, actor: str = "thomas") -> dict[str, Any]:
-        """Thomas puts an existing agent on a lead's team, or moves it to another lead."""
+    def add_teammate(self, lead_id: str, member_id: str, actor: str = HUMAN_ID) -> dict[str, Any]:
+        """The operator puts an existing agent on a lead's team, or moves it to another lead."""
         from .store import NotFound, RelayError
 
         with self.tx() as c:
@@ -262,11 +262,11 @@ class TeamsMixin:
                       (member_id, lead_id, time.time()))
             self._audit(c, actor, "team.member", {"member": member_id, "lead": lead_id})
         self._emit("participants", {})
-        return next(m for m in self.list_teammates("thomas") if m["member_id"] == member_id)
+        return next(m for m in self.list_teammates(HUMAN_ID) if m["member_id"] == member_id)
 
-    def retire_teammate(self, member_id: str, actor: str = "thomas") -> None:
-        """Off the roster for selection, history kept. Thomas's action (or the lead's)."""
-        from .store import HUMAN_ID, Forbidden, NotFound
+    def retire_teammate(self, member_id: str, actor: str = HUMAN_ID) -> None:
+        """Off the roster for selection, history kept. The operator's action (or the lead's)."""
+        from .store import Forbidden, NotFound
 
         with self.tx() as c:
             m = c.execute("SELECT * FROM team_members WHERE member_id = ?", (member_id,)).fetchone()
@@ -345,7 +345,7 @@ class TeamsMixin:
             else:
                 agent, home = self._pick_harness(c, lead, harness), self._lead_home(c, lead)
                 if not home["host"] or not home["folder"]:
-                    raise RelayError("Relay doesn't know the folder you work in, so it can't start a teammate there. Ask Thomas to set it under Teams in Relay's settings")
+                    raise RelayError(f"Relay doesn't know the folder you work in, so it can't start a teammate there. Ask {OPERATOR} to set it under Teams in Relay's settings")
                 lid = self._new_launch(c, lead, key, mode, None, agent, "pending", brief, now,
                                        host=home["host"], agent=agent, cwd=home["folder"], application=application)
             self._audit(c, lead, "team.start", {"launch": lid, "mode": mode, "member": member["member_id"] if member else None})
@@ -385,7 +385,7 @@ class TeamsMixin:
                 "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
     def get_launch_status(self, lead: str, launch_id: str) -> dict[str, Any]:
-        from .store import HUMAN_ID, NotFound
+        from .store import NotFound
 
         with self.tx() as c:
             self._expire_launches(c)
@@ -400,7 +400,7 @@ class TeamsMixin:
     def stop_teammate(self, lead: str, member_id: str) -> dict[str, Any]:
         """Close a teammate's terminal. It stays on the roster and can be resumed later. Reported
         stopped once its host confirms the session is gone."""
-        from .store import HUMAN_ID, Forbidden, NotFound, RelayError
+        from .store import Forbidden, NotFound, RelayError
 
         with self.tx() as c:
             m = c.execute("SELECT * FROM team_members WHERE member_id = ? AND retired_at IS NULL", (member_id,)).fetchone()

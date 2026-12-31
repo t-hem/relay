@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -10,21 +11,50 @@ from zoneinfo import ZoneInfo
 DEFAULT_URL = "http://127.0.0.1:7788"
 
 
+def _settings_file(name: str) -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "relay" / name
+
+
 def url_file() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "relay" / "url"
+    return _settings_file("url")
+
+
+def operator_file() -> Path:
+    return _settings_file("operator")
+
+
+def _setting(env: str, name: str) -> str:
+    """The environment variable, else the first line of ~/.config/relay/<name>, else empty."""
+    value = os.environ.get(env, "").strip()
+    if not value:
+        try:
+            value = _settings_file(name).read_text().strip().splitlines()[0].strip()
+        except (OSError, IndexError):
+            pass
+    return value
+
+
+# The person Relay belongs to: RELAY_OPERATOR, else ~/.config/relay/operator, e.g. "Samuel, Sam". The first name
+# is the one shown and, in lower case, their participant ID. The others are only kept from being taken as usernames.
+# Every machine with agents needs it, because the tool descriptions name the operator too.
+_OPERATOR_NAMES = [n for n in (" ".join(n.split()) for n in _setting("RELAY_OPERATOR", "operator").split(",")) if n]
+OPERATOR_NAME = _OPERATOR_NAMES[0] if _OPERATOR_NAMES else "Operator"
+OPERATOR = _OPERATOR_NAMES[0] if _OPERATOR_NAMES else "the operator"  # within a sentence
+OPERATOR_START = _OPERATOR_NAMES[0] if _OPERATOR_NAMES else "The operator"  # where one begins
+HUMAN_ID = re.sub(r"[^a-z0-9]+", "-", OPERATOR_NAME.lower()).strip("-") or "operator"
+OPERATOR_HANDLES = {HUMAN_ID, "operator", *(n.lower() for n in _OPERATOR_NAMES)}
+
+
+def operator_text(text: str) -> str:
+    """Fill in `{operator}`, `{Operator}` where a sentence begins, and `{operator_id}`."""
+    return text.replace("{operator}", OPERATOR).replace("{Operator}", OPERATOR_START).replace("{operator_id}", HUMAN_ID)
 
 
 def service_url() -> str:
     """Where shims and hooks reach the Relay service: RELAY_URL, else the machine's
     ~/.config/relay/url (one line; how machines other than the server's find it, whatever
     harness or launcher started the agent), else this machine."""
-    url = os.environ.get("RELAY_URL", "").strip()
-    if not url:
-        try:
-            url = url_file().read_text().strip().splitlines()[0].strip()
-        except (OSError, IndexError):
-            url = ""
-    return (url or DEFAULT_URL).rstrip("/")
+    return (_setting("RELAY_URL", "url") or DEFAULT_URL).rstrip("/")
 
 
 # Switchboard tasks are not Relay participants. Switchboard sets these only for a session

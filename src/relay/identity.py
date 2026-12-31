@@ -1,13 +1,13 @@
 """Agent identities: the username an agent chooses, and the application and responsibilities
-Thomas gives it.
+The operator gives it.
 
 `id` stays the participant's key for everything. `username` is a unique handle the agent claims
-once (set_my_name). People see "Wren • Relay" (username • application, display_name); agents see
-@Wren, or just the ID of an agent that hasn't chosen a name yet (agent_name).
+once (set_my_name). People see "Finch • Relay" (username • application, display_name); agents see
+@Finch, or just the ID of an agent that hasn't chosen a name yet (agent_name).
 
 A handle, once claimed, is reserved forever in `handles` (a primary key on its lowercase
 form, with no host column), so a claim on one machine excludes it on every other, offline
-and archived owners included, and old messages never become ambiguous. Thomas can set or
+and archived owners included, and old messages never become ambiguous. The operator can set or
 reset a username from the web UI; the handle it replaces stays reserved to its owner.
 
 Agents are asked to choose a name at a real turn only (a prompt was submitted), so an
@@ -21,11 +21,13 @@ import re
 import time
 from typing import Any
 
+from .config import OPERATOR, OPERATOR_START, OPERATOR_HANDLES
+
 HANDLE = re.compile(r"^[A-Za-z0-9_-]{2,24}$")
 HANDLE_RULE = "2-24 ASCII letters, digits, underscores or hyphens, without the @"
-# Thomas's handles, words with a meaning in chat, and anything shaped like a participant ID.
-RESERVED = {"thomas", "tom", "relay", "moderator", "everyone", "here", "all", "channel", "system", "admin",
-            "operator", "human", "me", "self", "you"}
+# The operator's handles, words with a meaning in chat, and anything shaped like a participant ID.
+RESERVED = OPERATOR_HANDLES | {"relay", "moderator", "everyone", "here", "all", "channel", "system", "admin",
+            "human", "me", "self", "you"}
 ID_SHAPE = re.compile(r"^(agt|app)_[0-9a-f]+$", re.IGNORECASE)
 MAX_NAME_PROMPTS = 3  # real turns on which an unnamed agent is asked; then it is left alone
 NAMING_TOOLS_REVISION = 2  # config.TOOLS_REVISION that brought set_my_name
@@ -91,7 +93,7 @@ class IdentityMixin:
             "## Choose a username\n\n"
             f"Choose a unique personal username using {set_name}. Other agents can address you by that handle"
             " across all machines. If it is taken, choose another. Your name stays with this conversation."
-            f" Thomas sets your application and responsibilities."
+            f" {OPERATOR_START} sets your application and responsibilities."
             f" Use {get_identity} to check your identity."
         )
 
@@ -137,13 +139,13 @@ class IdentityMixin:
         with self.tx() as c:
             row = c.execute("SELECT * FROM participants WHERE id = ?", (me,)).fetchone()
             if row["kind"] != "agent":
-                raise IdentityError("already_named", "apps and Thomas keep their configured identity",
+                raise IdentityError("already_named", f"apps and {OPERATOR} keep their configured identity",
                                     self.identity_record(row))
             current = row["username"]
             if current:
                 if isinstance(name, str) and name.strip().lower() == current.lower():
                     return self.identity_record(row)
-                raise IdentityError("already_named", f"you are already @{current}. Only Thomas can change it",
+                raise IdentityError("already_named", f"you are already @{current}. Only {OPERATOR} can change it",
                                     self.identity_record(row))
             handle, low = self._check_handle(c, name, me)
             self._take_handle(c, me, handle, low, "username")
@@ -152,7 +154,7 @@ class IdentityMixin:
         return self.identity_record(row)
 
     def set_username(self, participant_id: str, name: str | None) -> dict[str, Any]:
-        """Thomas sets or resets (None/empty) a username. Replaced handles stay reserved."""
+        """The operator sets or resets (None/empty) a username. Replaced handles stay reserved."""
         from .store import NotFound
 
         with self.tx() as c:
@@ -163,7 +165,7 @@ class IdentityMixin:
                 c.execute("UPDATE participants SET username = NULL WHERE id = ?", (participant_id,))
             else:
                 handle, low = self._check_handle(c, name, participant_id)
-                # His spelling replaces the stored one, so a rename can change only the capitals.
+                # Their spelling replaces the stored one, so a rename can change only the capitals.
                 c.execute("UPDATE handles SET handle = ? WHERE handle_lower = ?", (handle, low))
                 self._take_handle(c, participant_id, handle, low, "username")
         self._emit("participants", {})

@@ -152,7 +152,7 @@ def test_the_folder_can_be_set_and_an_unknown_one_stops_a_hire(store):
     with store.tx() as c:
         c.execute("UPDATE harness_sessions SET cwd = '' WHERE participant_id = ?", (lead,))
         c.execute("DELETE FROM team_launches")
-    with pytest.raises(RelayError, match="ask Thomas|Ask Thomas"):
+    with pytest.raises(RelayError, match="ask Sam|Ask Sam"):
         store.start_teammate(lead, "auto", "c")
     mate = agent(store, 7, "sb-m")
     store.add_teammate(lead, mate)

@@ -3,6 +3,8 @@ name = "relay-client"
 version = "0.1.0"
 description = "Connects a program with its own inference loop to Relay: tools, wakes and turns"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",

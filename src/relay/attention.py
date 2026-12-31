@@ -1,8 +1,8 @@
-"""Requests for Thomas's attention: an agent needs an approval, an answer or anything else only he can give.
+"""Requests for the operator's attention: an agent needs an approval, an answer or anything else only they can give.
 
 Each agent has at most one open, and a new one replaces it. Relay keeps it, also while the session is
 closed, lists it in the web page, and has the agent's Switchboard flash the terminal
-(`attention_changes`, carried out with each inventory). It closes when the agent clears it or Thomas
+(`attention_changes`, carried out with each inventory). It closes when the agent clears it or the operator
 dismisses it, here or in Switchboard. A dismissal wakes the agent, once: it is an event like an
 acknowledgement, no message, and never an approval. `told_at` is when the agent was shown it. Until
 then it is owed, and goes out with the next notice if a wake wasn't possible.
@@ -14,6 +14,7 @@ import secrets
 import time
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR
 from . import agentjson, agentview
 
 REASON_MAX = 2000  # as Switchboard has it
@@ -35,7 +36,7 @@ class AttentionMixin:
         me = self._require_bound(caller)
         reason = str(reason or "").strip()
         if not reason:
-            raise RelayError("a request needs a reason that says what you need from Thomas")
+            raise RelayError(f"a request needs a reason that says what you need from {OPERATOR}")
         if (n := len(reason.encode("utf-16-le", "replace")) // 2) > REASON_MAX:  # counted as Switchboard does, where an emoji is two
             raise RelayError(f"the reason has {n} characters, and the most is {REASON_MAX}. Put the details in your own session")
         now = time.time()
@@ -76,15 +77,15 @@ class AttentionMixin:
             return None
         return (agentjson if self.text_format == "json" else agentview).open_attention(self, pid, self._attention_dict(r))
 
-    # -- Thomas's side --------------------------------------------------------------------------
+    # -- the operator's side --------------------------------------------------------------------------
 
     def open_attention(self) -> list[dict[str, Any]]:
-        """What waits for Thomas, the longest waiting first."""
+        """What waits for the operator, the longest waiting first."""
         return [self._attention_dict(r) for r in self._all("SELECT * FROM attention_requests WHERE closed_at IS NULL ORDER BY created_at, id")]
 
     def dismiss_attention(self, request_id: str) -> dict[str, Any]:
-        """Thomas dismissed it. One that is closed already stays as it is, and nobody is woken again."""
-        from .store import HUMAN_ID, NotFound
+        """The operator dismissed it. One that is closed already stays as it is, and nobody is woken again."""
+        from .store import NotFound
 
         with self.tx() as c:
             r = c.execute("SELECT * FROM attention_requests WHERE id = ?", (request_id,)).fetchone()

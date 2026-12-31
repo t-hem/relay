@@ -29,7 +29,7 @@ def lead_of(store, n=1):
 
 def test_a_hire_starts_in_its_leads_folder_and_is_matched_to_the_new_session(store):
     lead = lead_of(store)
-    launch = store.start_teammate(lead, "new", "hire-1", harness="codex", brief="Review T1", application="Lumi")
+    launch = store.start_teammate(lead, "new", "hire-1", harness="codex", brief="Review T1", application="Atlas")
     assert launch["state"] == "pending" and store.start_teammate(lead, "new", "hire-1", harness="codex")["launch_id"] == launch["launch_id"]
 
     out = store.team_requests(HOST, [])
@@ -45,7 +45,7 @@ def test_a_hire_starts_in_its_leads_folder_and_is_matched_to_the_new_session(sto
     status = store.get_launch_status(lead, launch["launch_id"])
     assert (status["state"], status["member_id"]) == ("started", hired)
     roster = store.list_teammates(lead)
-    assert [(m["member_id"], m["availability"], m["application"]) for m in roster] == [(hired, "live", "Lumi")]
+    assert [(m["member_id"], m["availability"], m["application"]) for m in roster] == [(hired, "live", "Atlas")]
     # The brief waits until the new session listens for wakes, then wakes it.
     assert store.get_unread(Caller(hired)) == []
     with store.tx() as c:

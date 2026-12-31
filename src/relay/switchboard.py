@@ -160,7 +160,7 @@ class SwitchboardClient:
             return False
 
     async def attention(self, session_id: str, request: dict[str, Any] | None) -> str | None:
-        """Show an agent's request for Thomas's attention at its terminal, or clear it. Returns what went wrong, if anything."""
+        """Show an agent's request for the operator's attention at its terminal, or clear it. Returns what went wrong, if anything."""
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         path = f"/sessions/{session_id}/attention-request"
         try:

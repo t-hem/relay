@@ -2,7 +2,7 @@
 
 `resources/mcp-descriptions.json` holds the text; handlers, argument types and authorization stay in
 code. Text refers to tools as `{tool:name}`, filled in with the names each client shows (Pi adds
-`relay_`). The Pi extension reads the same file.
+`relay_`), and to the operator as `{operator}`, or `{Operator}` where a sentence begins (config.py). The Pi extension reads the same file.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import re
 from functools import cache
 from importlib import resources
 from typing import Any
+
+from .config import operator_text
 
 TOOL_REF = re.compile(r"\{tool:([a-z_]+)\}")
 VERSION = 1
@@ -61,8 +63,8 @@ def _texts(data: dict[str, Any]):
 
 
 def render(text: str, prefix: str = "") -> str:
-    """Fill in tool references with the names a client shows."""
-    return TOOL_REF.sub(lambda m: prefix + m.group(1), text)
+    """Fill in the operator's name, and tool references with the names a client shows."""
+    return TOOL_REF.sub(lambda m: prefix + m.group(1), operator_text(text))
 
 
 def instructions(prefix: str = "") -> str:
@@ -73,7 +75,7 @@ def tool(name: str, prefix: str = "") -> dict[str, Any]:
     """A tool's label, description and parameter descriptions, rendered for a client."""
     t = load()["tools"][name]
     return {
-        "label": t["label"],
+        "label": render(t["label"], prefix),
         "description": render(t["description"], prefix),
         "parameters": {p: render(text, prefix) for p, text in t["parameters"].items()},
     }

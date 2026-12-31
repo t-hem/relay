@@ -1,9 +1,13 @@
 import json
+import os
+import subprocess
+import sys
 import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
+from relay import catalog
 from relay.api import create_app
 from relay.db import Database
 from relay.identity import MAX_NAME_PROMPTS, IdentityError
@@ -15,7 +19,7 @@ def store():
     return Store(Database(":memory:"))
 
 
-def agent(store, conv, host="tom-ai-machine", harness="codex", tools_revision=2):
+def agent(store, conv, host="server-1", harness="codex", tools_revision=2):
     return store.session_start(harness, host, conv, "startup", [900], cwd="/x",
                                tools_revision=tools_revision)["participant_id"]
 
@@ -31,9 +35,9 @@ def code(fn):
 
 
 def test_a_handle_is_unique_across_hosts_case_and_archive(store):
-    ash = agent(store, "c1", "tom-ai-machine")
-    rowan = agent(store, "c2", "tom-llm-machine")
-    iris = agent(store, "c3", "tom-laptop-linux")
+    ash = agent(store, "c1", "server-1")
+    rowan = agent(store, "c2", "server-2")
+    iris = agent(store, "c3", "laptop-1")
     assert store.set_my_name(me(ash), " Ash ")["username"] == "Ash"
     assert code(lambda: store.set_my_name(me(rowan), "ash")) == "name_taken"
     store.session_end("codex", "c1", had_activity=True)
@@ -74,14 +78,14 @@ def test_invalid_names(store, name):
     assert code(lambda: store.set_my_name(me(agent(store, "c1")), name)) == "invalid_name"
 
 
-@pytest.mark.parametrize("name", ["thomas", "Relay", "everyone", "agt_1234abcd", "general"])
+@pytest.mark.parametrize("name", ["sam", "Relay", "everyone", "agt_1234abcd", "general"])
 def test_reserved_names(store, name):
     assert code(lambda: store.set_my_name(me(agent(store, "c1")), name)) == "name_taken"
 
 
 def test_an_external_agents_name_is_taken_and_kept(store):
-    app = store.create_external("lumi")["participant"]["id"]
-    assert code(lambda: store.set_my_name(me(agent(store, "c1")), "Lumi")) == "name_taken"
+    app = store.create_external("atlas")["participant"]["id"]
+    assert code(lambda: store.set_my_name(me(agent(store, "c1")), "Atlas")) == "name_taken"
     assert code(lambda: store.set_my_name(me(app), "Other")) == "already_named"
 
 
@@ -118,7 +122,7 @@ def test_resume_keeps_the_name_and_a_new_conversation_starts_unnamed(store):
     a = agent(store, "c1")
     store.set_my_name(me(a), "Ash")
     store.session_end("codex", "c1", had_activity=True)
-    assert store.session_start("codex", "tom-ai-machine", "c1", "resume", [901], cwd="/x")["participant_id"] == a
+    assert store.session_start("codex", "server-1", "c1", "resume", [901], cwd="/x")["participant_id"] == a
     assert store.get_participant(a)["username"] == "Ash"
     fork = agent(store, "c1-fork")
     assert fork != a and store.get_participant(fork)["username"] is None
@@ -135,7 +139,7 @@ def test_the_display_name_is_username_and_application_with_placeholders(store):
     store.set_profile(a, application="")
     p = store.get_participant(a)
     assert p["display_name"] == "Ash • Unassigned" and p["application"] is None  # shown, not stored
-    assert store.get_participant("thomas")["display_name"] == "Thomas"
+    assert store.get_participant("sam")["display_name"] == "Sam"
 
 
 @pytest.mark.markdown
@@ -157,7 +161,7 @@ def test_naming_is_asked_only_on_real_turns_a_few_times(store):
 
 @pytest.mark.markdown
 def test_notices_and_wakes_name_the_recipient(store):
-    a, b = agent(store, "c1"), agent(store, "c2", "tom-llm-machine")
+    a, b = agent(store, "c1"), agent(store, "c2", "server-2")
     store.set_my_name(me(a), "Ash")
     store.set_my_name(me(b), "Rowan")
     store.send_dm(me(b), a, "hi")
@@ -183,8 +187,8 @@ def test_usernames_win_mentions_and_mean_one_participant(store):
         assert store._mention_targets(c, "hey @Ash", sender) == [ash]
         assert store._mention_targets(c, "hey @ashley!", sender) == [ashley]
         assert store._mention_targets(c, f"hi @{other}", sender) == [other]
-        c.execute("UPDATE participants SET sb_title_user = 'Nuzlocke', nickname = 'Lead' WHERE id = ?", (other,))
-        assert store._mention_targets(c, "@Nuzlocke @Lead go", sender) == []  # old labels mean nobody
+        c.execute("UPDATE participants SET sb_title_user = 'Oldtitle', nickname = 'Lead' WHERE id = ?", (other,))
+        assert store._mention_targets(c, "@Oldtitle @Lead go", sender) == []  # old labels mean nobody
 
 
 def test_every_api_answer_carries_the_callers_identity_and_is_self():
@@ -250,7 +254,7 @@ def test_mcp_tool_results_are_what_the_server_wrote(monkeypatch):
         r = await server.call_tool("set_my_name", {"name": "Ember"})
         said = r.content[0].text
         assert r.is_error and "You are @Ash" in said
-        assert said.endswith("## Error from set_my_name\n\nYou are already @Ash. Only Thomas can change it.")
+        assert said.endswith("## Error from set_my_name\n\nYou are already @Ash. Only Sam can change it.")
         await client.http.aclose()
 
     anyio.run(main)
@@ -260,5 +264,47 @@ def test_a_session_started_on_old_tools_is_not_asked_until_it_restarts(store):
     a = agent(store, "c1", tools_revision=0)  # its harness loaded the tools before set_my_name existed
     for _ in range(MAX_NAME_PROMPTS + 1):
         assert store.inbox_notice("codex", "c1", turn=True)["context"] is None
-    store.session_start("codex", "tom-ai-machine", "c1", "resume", [901], cwd="/x", tools_revision=2)
+    store.session_start("codex", "server-1", "c1", "resume", [901], cwd="/x", tools_revision=2)
     assert "set_my_name" in store.inbox_notice("codex", "c1", turn=True)["context"]
+
+
+# -- the operator's name (config.py) ------------------------------------------------------------
+
+def _operator(value, home, code):
+    env = {k: v for k, v in os.environ.items() if k != "RELAY_OPERATOR"} | {"XDG_CONFIG_HOME": str(home)}
+    if value is not None:
+        (home / "relay").mkdir(exist_ok=True)
+        (home / "relay" / "operator").write_text(value)
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, ["operator", "Operator", "Ask the operator. The operator knows. operator", False]),
+    ("Mary Ann,  Mary\n", ["mary-ann", "Mary Ann", "Ask Mary Ann. Mary Ann knows. mary-ann", True]),
+])
+def test_the_operators_name_is_a_setting(tmp_path, value, expected):
+    said = _operator(value, tmp_path, (
+        "import json; from relay import catalog, config, identity;"
+        "print(json.dumps([config.HUMAN_ID, config.OPERATOR_NAME, catalog.render('Ask {operator}. {Operator} knows. {operator_id}'),"
+        " 'mary' in identity.RESERVED]))"))
+    assert said == expected
+
+
+def test_no_text_for_agents_keeps_a_placeholder():
+    for prefix in ("", "relay_"):
+        texts = [catalog.instructions(prefix)] + [json.dumps(catalog.tool(n, prefix)) for n in catalog.load()["tools"]]
+        assert not [t for t in texts if "{operator" in t.lower() or "{tool" in t]
+    assert "Sam" in catalog.instructions()
+
+
+def test_a_database_keeps_its_operator(tmp_path):
+    path = str(tmp_path / "relay.db")
+    Store(Database(path))
+    other = Database(path)
+    other.conn.execute("PRAGMA foreign_keys = OFF")
+    other.conn.execute("UPDATE participants SET id = 'alex', description = 'Alex' WHERE id = 'sam'")
+    other.conn.commit()
+    with pytest.raises(RuntimeError, match="'alex'"):
+        Store(Database(path))

@@ -10,13 +10,13 @@ def agent(store, n):
     return pid
 
 
-def test_thomas_sets_application_and_responsibilities():
+def test_sam_sets_application_and_responsibilities():
     store = Store(Database(":memory:"))
     a = agent(store, 1)
-    p = store.set_profile(a, application="Lumi", responsibilities="FireRed routing and battle decisions")
+    p = store.set_profile(a, application="Atlas", responsibilities="Search routing and ranking")
     assert (p["application"], p["responsibilities"], p["responsibilities_source"]) == (
-        "Lumi", "FireRed routing and battle decisions", "operator")
-    assert store.applications() == ["Lumi"]
+        "Atlas", "Search routing and ranking", "operator")
+    assert store.applications() == ["Atlas"]
     store.set_profile(a, application="")
     assert store.get_participant(a)["application"] is None and store.get_participant(a)["responsibilities"]
     with pytest.raises(Forbidden):

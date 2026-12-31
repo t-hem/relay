@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
+from .config import HUMAN_ID, OPERATOR, OPERATOR_NAME
 from . import agentjson, agentview, config
 from .acks import AcksMixin
 from .attention import AttentionMixin
@@ -32,19 +33,18 @@ from .contacts import ContactsMixin
 from .context import ContextMixin
 from .teams import TeamsMixin
 from .wakes import WakesMixin
-from .identity import IdentityError, IdentityMixin, agent_name, one_line
+from .identity import IdentityMixin, agent_name, one_line
 
 DELIVERY_MODES = ("normal", "immediate")
 # Names from before the two-mode design; old shims still send "passive".
 LEGACY_DELIVERY = {"passive": "normal", "active": "normal"}
-HUMAN_ID = "thomas"
 # Only the first few ancestors count: the harness is the shim's parent or
 # grandparent (behind a `uv run`), and the hook's parent, grandparent or
 # great-grandparent (behind a shell and `uv run`). Matching further up would
 # join unrelated sessions through a shared terminal or tmux server.
 MAX_ANCESTOR_DEPTH = 4
 
-# Why a channel post reached someone (mentions.reason). Configured reasons are Thomas's
+# Why a channel post reached someone (mentions.reason). Configured reasons are the operator's
 # settings, so the sender's overall wake limit doesn't apply to them.
 MENTION_REASONS = ("mention", "reply", "group", "role", "here")
 TRANSPORT_STATES = ("queued", "delivered", "failed", "uncertain")
@@ -147,7 +147,7 @@ HOOK_PRESENCE_HARNESSES = frozenset({"vibe"})
 # Switchboard's app-server adapter exposes the active thread
 # immediately, so we use that as our source of truth.
 #
-# Investigation: t-hem/Switchboard@d5dfefbf
+# Investigation: Switchboard commit d5dfefbf
 SWITCHBOARD_CONVERSATIONS = {"codex": "codex"}
 # What Switchboard calls each harness -> what Relay does, to find whose conversation a terminal shows.
 SWITCHBOARD_HARNESSES = {"claude": "claude-code", "codex": "codex", "vibe": "vibe", "pi": "pi"}
@@ -253,10 +253,14 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
 
     def _ensure_defaults(self) -> None:
         with self.tx() as c:
+            other = c.execute("SELECT id FROM participants WHERE kind = 'human' AND id != ?", (HUMAN_ID,)).fetchone()
+            if other is not None:
+                raise RuntimeError(f"this database's operator is {other['id']!r}, but RELAY_OPERATOR or {config.operator_file()} says {HUMAN_ID!r}."
+                                   f" Put the name that goes with {other['id']!r} there")
             c.execute(
-                "INSERT OR IGNORE INTO participants (id, kind, lifetime, description, created_at)"
-                " VALUES (?, 'human', 'permanent', 'Thomas', ?)",
-                (HUMAN_ID, _now()),
+                "INSERT INTO participants (id, kind, lifetime, description, created_at) VALUES (?, 'human', 'permanent', ?, ?)"
+                " ON CONFLICT DO UPDATE SET description = excluded.description",
+                (HUMAN_ID, OPERATOR_NAME, _now()),
             )
             # Check first: INSERT OR IGNORE would still use up an AUTOINCREMENT ID on every start.
             if c.execute("SELECT 1 FROM conversations WHERE name = 'general'").fetchone() is None:
@@ -363,7 +367,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
             raise RelayError(
                 "this conversation isn't identified yet, so nothing was done. Relay doesn't know which agent is calling;"
                 " your request itself wasn't checked and needs no change. Try the call once more in 15 seconds."
-                f" If it still fails, continue without Relay and tell Thomas that Relay has no identity{which}."
+                f" If it still fails, continue without Relay and tell {OPERATOR} that Relay has no identity{which}."
                 " Its log on the server (relay.identity) says why"
             )
         return caller.participant_id
@@ -730,7 +734,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         return {"current": True, "participant_id": row["id"]}
 
     def touch_human(self) -> None:
-        """Keep Thomas online while a web UI tab is open."""
+        """Keep the operator online while a web UI tab is open."""
         self.heartbeat(Caller(participant_id=HUMAN_ID))
 
     @_changes_presence
@@ -806,7 +810,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
     ) -> tuple[str, str | None]:
         """The delivery mode a message gets, and why it got less than it asked for.
 
-        `configured`: Thomas's settings asked for this immediate delivery (an always-send
+        `configured`: the operator's settings asked for this immediate delivery (an always-send
         sender or an always-receive recipient), so the sender's overall limit does not
         apply; the per-recipient limit still does, so two agents cannot wake each other
         without end."""
@@ -814,7 +818,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
             return "normal", None
         row = c.execute("SELECT * FROM participants WHERE id = ?", (recipient,)).fetchone()
         if row["kind"] == "human":
-            return "normal", None  # Thomas sees everything live in the web UI
+            return "normal", None  # the operator sees everything live in the web UI
         now = _now()
         problem = self._wake_problem(row, now)
         if problem == "offline":
@@ -956,7 +960,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
 
     def delete_participants(self, ids: list[str]) -> dict[str, int]:
         """Delete agents for good, with their DMs, the messages they sent and everything
-        that points at them. Refuses Thomas, apps, and agents that are
+        that points at them. Refuses the operator, apps, and agents that are
         online. A handle an agent claimed stays reserved (owner cleared)."""
         ids = list(dict.fromkeys(ids))
         if not ids:
@@ -1556,7 +1560,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
     @_changes_presence
     def set_profile(self, participant_id: str, application: str | None = None, responsibilities: str | None = None,
                     actor: str = HUMAN_ID) -> dict[str, Any]:
-        """Thomas sets what an agent works on: Application (the project) and Responsibilities (its
+        """The operator sets what an agent works on: Application (the project) and Responsibilities (its
         current scope). None leaves a field; an empty string clears it. Leads will set these for
         their own team (step 9)."""
         with self.tx() as c:
@@ -1566,7 +1570,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
             lead = c.execute("SELECT lead_id FROM team_members WHERE member_id = ? AND retired_at IS NULL",
                              (participant_id,)).fetchone()
             if actor != HUMAN_ID and not (lead is not None and lead["lead_id"] == actor):
-                raise Forbidden("only Thomas, or the agent's team lead, sets its application and responsibilities")
+                raise Forbidden(f"only {OPERATOR}, or the agent's team lead, sets its application and responsibilities")
             before = {"application": row["application"], "responsibilities": row["responsibilities"]}
             if application is not None:
                 application = one_line(application)[:80]
