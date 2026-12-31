@@ -80,7 +80,7 @@ def test_a_long_pin_says_how_to_read_the_rest():
     short = store.post_to_channel(Caller(other), "general", "Short pin")["message"]["id"]
     long = store.post_to_channel(Caller(other), "general", "word " * 100)["message"]["id"]
     for m in (short, long):
-        store.pin_message("thomas", m)
+        store.pin_message("sam", m)
     text = store.context_packet(me)
     assert "> Short pin" in text and f"Message {long} is cut short here. Read all of it with get_message." in text
     assert f"Message {short} is cut" not in text
@@ -110,13 +110,13 @@ def test_pi_is_told_its_own_tool_names():
     store = Store(Database(":memory:"))
     pi = store.session_start("pi", "box", "p1", "startup", [1], cwd="/w")["participant_id"]
     text = agentview.View(store, pi).result("get_unread_messages", [
-        {"id": 1, "sender_id": "thomas", "body": "hi", "created_at": 1.0, "reply_to": None}])
-    assert "relay_send_dm to thomas" in text
+        {"id": 1, "sender_id": "sam", "body": "hi", "created_at": 1.0, "reply_to": None}])
+    assert "relay_send_dm to sam" in text
 
 
 @pytest.mark.markdown
 def test_pinned_messages_show_in_the_context():
     store, client, (me, other) = world()
-    mid = store.post_to_channel(Caller("thomas"), "general", "Coordinate restarts here first.")["message"]["id"]
-    store.pin_message("thomas", mid)
-    assert f"#### #general\n\n[{mid} · Thomas]\n> Coordinate restarts here first." in store.context_packet(me)
+    mid = store.post_to_channel(Caller("sam"), "general", "Coordinate restarts here first.")["message"]["id"]
+    store.pin_message("sam", mid)
+    assert f"#### #general\n\n[{mid} · Sam]\n> Coordinate restarts here first." in store.context_packet(me)

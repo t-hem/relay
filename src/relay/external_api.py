@@ -210,7 +210,7 @@ def install(app: FastAPI, store: Store, log: Any) -> McpEndpoint:
     def notice(request: Request) -> dict[str, Any]:
         return {"text": store.external_notice(owner(request.headers))}
 
-    # -- Thomas's settings page ---------------------------------------------------------------
+    # -- the operator's settings page ---------------------------------------------------------------
 
     async def drop(pid: str) -> None:
         if pid in connections:

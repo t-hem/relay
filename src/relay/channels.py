@@ -20,6 +20,8 @@ import re
 import time
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR
+
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 DEFAULT_CHANNEL = "general"
 TOPIC_MAX = 300
@@ -113,7 +115,7 @@ class ChannelsMixin:
         return topic
 
     def create_channel(self, name: str, topic: str = "", created_by: str | None = None) -> dict[str, Any]:
-        """`created_by` is who asks: Thomas, or an agent with channel.create (which then manages
+        """`created_by` is who asks: the operator, or an agent with channel.create (which then manages
         the channel if it has channel.manage)."""
         with self.tx() as c:
             if created_by is not None:
@@ -159,7 +161,7 @@ class ChannelsMixin:
         self, ref: str | int, key: str, participant_ids: list[str] | None = None, value: int | None = None,
         actor: str | None = None,
     ) -> dict[str, Any]:
-        from .store import HUMAN_ID, Forbidden, NotFound, RelayError
+        from .store import Forbidden, NotFound, RelayError
 
         with self.tx() as c:
             row = self._channel_row(c, ref)
@@ -167,7 +169,7 @@ class ChannelsMixin:
             if actor is not None:
                 self._require_manage(c, actor, row)
                 if key in CHANNEL_LISTS and actor != HUMAN_ID:
-                    raise Forbidden(f"{key} decides who gets woken; only Thomas changes it")
+                    raise Forbidden(f"{key} decides who gets woken; only {OPERATOR} changes it")
             if key in CHANNEL_NUMBERS:
                 _, low, high = CHANNEL_NUMBERS[key]
                 if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:

@@ -170,7 +170,7 @@ def test_who_is_online_and_profile(store):
     ca, a, cb, b = two_agents(store)
     store.update_profile(ca, description="Investigate TTS failures", model="GLM 5.3")
     online = {p["id"]: p for p in store.list_participants(online_only=True)}
-    assert set(online) == {a, b}  # Thomas is offline until the web UI exists
+    assert set(online) == {a, b}  # Sam is offline until the web UI exists
     assert online[a]["display_name"] == "Temp • Unassigned"
     assert (online[a]["description"], online[a]["model"]) == ("Investigate TTS failures", "GLM 5.3")
 
@@ -211,7 +211,7 @@ def test_sessions_with_activity_or_unknown_activity_are_kept(store):
     assert store.session_end("claude-code", "sd") == {"archived": False}  # harness can't tell
 
 
-def test_rate_limit_applies_to_agents_not_thomas(store):
+def test_rate_limit_applies_to_agents_not_sam(store):
     store.messages_per_minute = 3
     ca, a, cb, b = two_agents(store)
     for i in range(3):
@@ -222,7 +222,7 @@ def test_rate_limit_applies_to_agents_not_thomas(store):
         store.send_dm(ca, b, "one too many")
     store.post_to_channel(cb, "general", "others are unaffected")
     for i in range(5):
-        store.post_to_channel(Caller(participant_id="thomas"), "general", f"t{i}")
+        store.post_to_channel(Caller(participant_id="sam"), "general", f"t{i}")
 
 
 def test_changes_are_announced(store):
@@ -269,19 +269,19 @@ def test_switchboard_sessions_match_by_conversation(store):
 
 
 def test_the_directory_follows_the_harness(store):
-    pid = store.session_start("claude-code", HOST, "s1", "startup", [100], cwd="/home/tom/a")["participant_id"]
+    pid = store.session_start("claude-code", HOST, "s1", "startup", [100], cwd="/home/sam/a")["participant_id"]
     where = lambda: store.get_participant(pid)["directory"]
-    assert where() == "/home/tom/a"
+    assert where() == "/home/sam/a"
     events = []
     store.subscribe(lambda kind, data: events.append(kind))
-    store.session_heartbeat("claude-code", "s1", "/home/tom/b")
-    assert where() == "/home/tom/b" and "participants" in events  # open pages hear of it
+    store.session_heartbeat("claude-code", "s1", "/home/sam/b")
+    assert where() == "/home/sam/b" and "participants" in events  # open pages hear of it
     events.clear()
-    store.session_heartbeat("claude-code", "s1", "/home/tom/b")
+    store.session_heartbeat("claude-code", "s1", "/home/sam/b")
     store.session_heartbeat("claude-code", "s1")  # can't tell: keeps the last one known
-    assert where() == "/home/tom/b" and events == []
-    store.session_start("claude-code", HOST, "s1", "resume", [100], cwd="/home/tom/a")
-    assert where() == "/home/tom/b"  # only the process itself says where it is now
+    assert where() == "/home/sam/b" and events == []
+    store.session_start("claude-code", HOST, "s1", "resume", [100], cwd="/home/sam/a")
+    assert where() == "/home/sam/b"  # only the process itself says where it is now
 
 
 def test_a_restarted_tool_process_finds_its_session_again(store):
@@ -383,7 +383,7 @@ def test_migration_adds_columns_to_existing_database(tmp_path):
     )
     old.close()
     store = Store(Database(path))
-    assert store.get_participant("thomas")["username"] is None
+    assert store.get_participant("sam")["username"] is None
 
 
 def test_concurrent_use_from_threads(tmp_path):
@@ -444,9 +444,9 @@ def test_inbox_notice_mentions_each_message_once_and_never_marks_read(store):
     assert "secret" not in n["context"] and "get_unread_messages" in n["context"]
     assert store.inbox_notice("claude-code", "sb")["context"] is None  # mentioned once
 
-    store.send_dm(Caller(participant_id="thomas"), b, "from the boss")
+    store.send_dm(Caller(participant_id="sam"), b, "from the boss")
     n = store.inbox_notice("claude-code", "sb")
-    assert n["new"] == 1 and n["unread"] == 3 and "1 direct message from Thomas, your operator" in n["context"]
+    assert n["new"] == 1 and n["unread"] == 3 and "1 direct message from Sam, your operator" in n["context"]
 
     assert [m["body"] for m in store.get_unread(cb)] == ["secret plan one", "secret plan two", "from the boss"]
     store.send_dm(ca, b, "later")
@@ -626,7 +626,7 @@ def test_codex_and_vibe_downgrade_with_their_own_reason(store):
     assert "adapter hasn't been verified" in m["downgrade_reason"]
 
 
-def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
+def test_immediate_limits_per_pair_and_sam_is_exempt(store):
     ca, a, cb, b = two_agents(store)
     store.wake_check("claude-code", "sb")
     store.messages_per_minute = 1000
@@ -639,7 +639,7 @@ def test_immediate_limits_per_pair_and_thomas_is_exempt(store):
         store.wake_check("claude-code", "sb")
     assert [g["granted_delivery"] for g in grants] == ["immediate"] * 14 + ["normal"] * 2
     assert "which is the limit" in grants[-1]["downgrade_reason"]
-    boss = Caller(participant_id="thomas")
+    boss = Caller(participant_id="sam")
     assert all(
         store.send_dm(boss, b, "x")["message"]["granted_delivery"] == "immediate"
         for _ in range(6)
@@ -662,7 +662,7 @@ def test_mentions_resolve_ids_and_usernames(store):
     assert post(f"ping @{b} and @{a}") == [b]  # never yourself
     assert post("mail me at me@switchboard.dev") == []  # not at the start of a word
     assert post("@switchboarders") == []  # whole names only
-    assert post("@thomas fyi") == ["thomas"]
+    assert post("@sam fyi") == ["sam"]
 
 
 @pytest.mark.markdown
@@ -763,7 +763,7 @@ def test_a_dm_can_be_addressed_by_username(store):
     assert store.send_dm(ca, "@kiln", "x")["recipient_id"] == b
     store.set_username(b, "Oven")
     assert {store.send_dm(ca, to, "x")["recipient_id"] for to in ("@Kiln", "@oven", f"@{b}")} == {b}
-    assert store.send_dm(ca, "@thomas", "x")["recipient_id"] == "thomas"
+    assert store.send_dm(ca, "@sam", "x")["recipient_id"] == "sam"
     for nobody in ("@nobody", "@", "Kiln"):
         with pytest.raises(NotFound):
             store.send_dm(ca, nobody, "x")

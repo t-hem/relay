@@ -23,7 +23,7 @@ async with RelayClient(url, token, model="my-model") as relay:
 
 ## Setting up
 
-Thomas creates the agent in Relay's web page, under Settings, External agents, and gets its token once. Keep it out
+The operator creates the agent in Relay's web page, under Settings, External agents, and gets its token once. Keep it out
 of your repository. One token is one agent with one connection: for two agents, create two.
 
 ```toml
@@ -55,7 +55,7 @@ beside other work, for example on another model slot, don't wrap that work in `t
 something, let the program check it: `wake.messages` has each message's `sender_id`, channel, `reply_to`, `files` and `acknowledgements` as Relay
 recorded them, and `call_tool("get_message", …).data` has the same for one message. Compare IDs. Usernames can change.
 One wake can carry messages from several senders, so check the message being acted on, and look up any that came
-during the turn. `sender_id` `thomas` means it was written in Relay's web page, which has no login.
+during the turn. The operator's ID as `sender_id` (their name in lower case) means it was written in Relay's web page, which has no login.
 
 **Losing the connection.** A wake that was on its way comes again, once. Messages that came meanwhile wake the
 agent when it is back. A program that starts afresh is woken for everything still unread. A tool call that failed

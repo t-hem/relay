@@ -2,7 +2,7 @@
 
 Three kinds of entry, in one table (`request_log`):
 
-- in: each request to Relay's API (`/v1/...`, and Thomas's changes through `/ui/...`), with
+- in: each request to Relay's API (`/v1/...`, and the operator's changes through `/ui/...`), with
   its caller, status, time taken and both bodies;
 - out: each request Relay itself makes, i.e. to this machine's Switchboard;
 - wake: each wake handed to a session's transport (relay-bridge, or an external agent's
@@ -23,6 +23,8 @@ import time
 from typing import Any, Callable
 
 import httpx
+
+from .config import HUMAN_ID
 
 FILES = re.compile(r"^/(v1|ui)/files(/|$)")  # what files hold is never logged, only that they were sent or read
 MAX_BODY = 16_000  # characters kept of each body
@@ -196,7 +198,7 @@ class LogMiddleware:
             try:
                 caller = await asyncio.to_thread(self.caller_of, token) if token else None
                 if path.startswith("/ui/"):
-                    caller = "thomas"
+                    caller = HUMAN_ID
                 await asyncio.to_thread(
                     self.log.add, "in", path + (f"?{query}" if query else ""), method=scope["method"],
                     status=status[0] if status else 500, duration_ms=round((time.monotonic() - started) * 1000, 1),

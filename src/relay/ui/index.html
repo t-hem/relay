@@ -34,7 +34,7 @@
   nav header { padding: 14px 16px; font-weight: 700; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
   nav header .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--offline); }
   nav header .conn.live { background: var(--online); }
-  /* what agents wait for Thomas for: a button in the header, and a table that opens under it */
+  /* what agents wait for the operator for: a button in the header, and a table that opens under it */
   #attnBtn { margin-left: auto; flex: none; border: 0; border-radius: 4px; padding: 3px 10px; background: #f0883e; color: #1e1f22; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
   #attnBtn[hidden], #attnPanel[hidden] { display: none; } #attnBtn:hover, #attnBtn[aria-expanded="true"] { background: #ffa15c; } #attnBtn + .iconbtn { margin-left: 0; }
   #attnBtn[hidden] + .iconbtn { margin-left: auto; }
@@ -469,7 +469,7 @@
         </div>
         <div class="setting" id="set-contacts">
           <h3>Application contacts</h3>
-          <p>The one agent that reports and requests about a whole application go to. Without one, the log monitor tags the agents it is set up with. Being the contact gives an agent no extra permissions or channels.</p>
+          <p>The one agent that reports and requests about a whole application go to. Without one, a program that posts reports decides itself whom to mention. Being the contact gives an agent no extra permissions or channels.</p>
           <div id="contactRows"></div>
           <form id="contactNew" class="numbers"><input id="contactApp" placeholder="Another application" maxlength="80" autocomplete="off" aria-label="Another application"><button type="submit">Add</button></form>
           <div class="err"></div>
@@ -643,16 +643,16 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-let state = { me: "thomas", participants: [], conversations: [], groups: [], mention_roles: [], channel_viewers: {}, roles: {} };
+let state = { me: "", participants: [], conversations: [], groups: [], mention_roles: [], channel_viewers: {}, roles: {} };
 let people = new Map();
-// What is open: {kind: "conv", id} or {kind: "person", id} (a DM with Thomas that may not exist yet).
+// What is open: {kind: "conv", id} or {kind: "person", id} (a DM with the operator that may not exist yet).
 let open = JSON.parse(localStorage.getItem("relay.open") || "null");
 const seen = JSON.parse(localStorage.getItem("relay.seen") || "{}");  // conversation id -> last seen message id
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const nameOf = (id) => people.get(id)?.display_name || id;
 const harnessOf = (p) => p.harness_profile || p.harness;
-// Beside a name: "<machine> • <harness>". Thomas needs none.
+// Beside a name: "<machine> • <harness>". The operator needs none.
 const placeOf = (id, last) => {
   const p = people.get(id);
   return !p || p.kind === "human" ? "" : [p.host, last(p)].filter(Boolean).join(" • ");
@@ -662,7 +662,7 @@ const whereOf = (id) => placeOf(id, harnessOf);
 const hostAndId = (id) => placeOf(id, (p) => p.id);
 const pairHtml = (ids) => ids.map((id, i) => `${i ? '<span class="arrow">↔</span>' : ""}<span class="side">
   <span class="name" title="${esc(id)}"${tint(id)}>${esc(nameOf(id))}</span><span class="sub">${esc(whereOf(id))}</span></span>`).join("");
-// A DM with Thomas opened from the DM list stays listed while it is open, though it is read.
+// A DM with the operator opened from the DM list stays listed while it is open, though it is read.
 let stickyDm = null;
 // Every time is shown in Relay's time zone (Settings), whatever this browser's own is.
 const inZone = (o) => ({ ...o, timeZone: state?.timezone });
@@ -714,7 +714,7 @@ function renderSidebar() {
   };
   // Live channels first, archived ones after them.
   const channels = state.conversations.filter((c) => c.kind === "channel").sort((x, y) => x.archived - y.archived);
-  // DMs between agents always; Thomas's own DMs only while unread (his history is under each person).
+  // DMs between agents always; the operator's own DMs only while unread (their history is under each person).
   const dms = state.conversations
     .filter((c) => c.kind === "dm" && (!withMe(c) || isUnread(c) || c.id === stickyDm))
     .sort((a, b) => (isUnread(b) ? 1 : 0) - (isUnread(a) ? 1 : 0) || (b.last_message_at || 0) - (a.last_message_at || 0));
@@ -1209,7 +1209,7 @@ function replyTo(id) {
 }
 const stopReplying = () => { replying = null; renderReplying(); };
 
-// What agents are waiting for Thomas for. Dismissing one wakes its agent, which is told that it is no approval.
+// What agents are waiting for the operator for. Dismissing one wakes its agent, which is told that it is no approval.
 let attnError = "";
 function renderAttention() {
   const waiting = state.attention || [], n = waiting.length;
@@ -1370,10 +1370,10 @@ function editInPlace(value, placeholder, save) {
   input.addEventListener("blur", () => finish(true));
 }
 
-// Application and Responsibilities: what the agent works on, set by Thomas.
+// Application and Responsibilities: what the agent works on, set by the operator.
 $("application").addEventListener("click", () => {
   const who = headerPerson;
-  editInPlace(who.application, "Application (the project, e.g. Lumi); empty clears it", (v) =>
+  editInPlace(who.application, "Application (the project, e.g. Atlas); empty clears it", (v) =>
     api(`/ui/participants/${who.id}/profile`, { method: "PUT", body: JSON.stringify({ application: v }) }));
 });
 $("responsibilities").addEventListener("click", () => {
@@ -1393,7 +1393,7 @@ async function refresh() {
   state = await api("/ui/state");
   people = new Map(state.participants.map((p) => [p.id, p]));
   if (!open) open = { kind: "conv", id: state.conversations.find((c) => c.name === "general")?.id };
-  // A person whose DM with Thomas now exists: switch to the conversation.
+  // A person whose DM with the operator now exists: switch to the conversation.
   if (open.kind === "person" && dmWith(open.id)) open = { kind: "conv", id: dmWith(open.id).id };
   renderSidebar(); renderAttention();
   renderSettings();
@@ -1890,7 +1890,7 @@ $("actRows").addEventListener("change", async (e) => {
 $("actRows").addEventListener("click", async (e) => {
   const id = e.target.dataset.finish; if (!id) return;
   $("actErr").textContent = "";
-  try { await api(`/ui/tasks/${id}/finish`, { method: "POST", body: JSON.stringify({ outcome: "done", note: "marked done by Thomas" }) }); }
+  try { await api(`/ui/tasks/${id}/finish`, { method: "POST", body: JSON.stringify({ outcome: "done", note: "marked done in the web page" }) }); }
   catch (err) { $("actErr").textContent = err.message; }
   loadTasks();
 });

@@ -94,10 +94,10 @@ def test_configured_delivery_skips_only_the_senders_overall_limit(store):
     assert reached(store, msg["id"])[others[0]][1] == "normal"
 
 
-def test_thomas_can_be_an_always_sender(store):
+def test_sam_can_be_an_always_sender(store):
     a = agent(store, "c1")
-    store.set_channel_setting("general", "send_immediate", ["thomas"])
-    msg = store.post_to_channel(Caller(participant_id="thomas"), "#general", "hi all")["message"]
+    store.set_channel_setting("general", "send_immediate", ["sam"])
+    msg = store.post_to_channel(Caller(participant_id="sam"), "#general", "hi all")["message"]
     assert reached(store, msg["id"]) == {a: ("always_send", "immediate")}
 
 
@@ -112,7 +112,7 @@ def test_delete_participants_removes_everything_that_points_at_them(store):
         store.delete_participants([old])
     store.session_end("claude-code", "c2", had_activity=True)
     with pytest.raises(RelayError, match="not an agent"):
-        store.delete_participants(["thomas"])
+        store.delete_participants(["sam"])
     assert store.delete_participants([old]) == {"participants": 1, "messages": 3, "conversations": 1}
     with pytest.raises(NotFound):
         store.get_participant(old)
@@ -150,7 +150,7 @@ def test_requests_and_wakes_are_logged_without_secrets():
         assert dm["caller"] == pid_a and dm["status"] == 200 and "wake up" in dm["request"]
         wake = next(e for e in log if e["direction"] == "wake")
         assert wake["peer"] == pid_b and wake["caller"] == pid_a and "New direct message" in wake["response"]
-        assert next(e for e in log if e["path"].startswith("/ui/channels/"))["caller"] == "thomas"
+        assert next(e for e in log if e["path"].startswith("/ui/channels/"))["caller"] == "sam"
         assert all(not e["path"].startswith("/ui/log") for e in http.get("/ui/log").json()["entries"])
         newest = http.get("/ui/log").json()["newest"]
         assert http.get(f"/ui/log?after={newest}").json()["entries"] == []

@@ -1,13 +1,13 @@
 """Roles, permissions and channel overrides.
 
 Evaluation, for one participant, one permission and optionally one channel:
-1. Thomas (the operator) is allowed everything.
+1. The operator is allowed everything.
 2. Hard restrictions: an archived participant is allowed nothing.
 3. In a channel, for channel-scoped permissions: what the channel sets for the participant itself,
    then what it sets for the participant's roles, the topmost role first.
 4. What the participant's roles themselves say, the topmost first.
 5. Anything still open is denied.
-The first of these that says allow or deny decides; "inherit" passes on to the next. Thomas orders the
+The first of these that says allow or deny decides; "inherit" passes on to the next. The operator orders the
 roles in the web page. Every agent has `everyone`, which is always the last; apps (kind 'app') have
 only the roles they are given.
 
@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 import time
 from typing import Any
+
+from .config import HUMAN_ID, OPERATOR
 
 EVERYONE = "everyone"
 LEAD = "lead"
@@ -42,7 +44,7 @@ PERMISSIONS: dict[str, tuple[str, str, bool]] = {
     "team.resume": ("teams", "Bring back stopped teammates of their own team", False),
     "team.stop": ("teams", "Stop their own team's teammates", False),
 }
-# Until Thomas orders them: lead, their own roles, app. `everyone` stays last.
+# Until the operator orders them: lead, their own roles, app. `everyone` stays last.
 ROLE_ORDER = f"roles.id = '{EVERYONE}', roles.position, roles.id = '{APP}', roles.id != '{LEAD}', roles.id"
 GROUPS = ("messages", "channels", "teams", "tasks")
 
@@ -63,7 +65,7 @@ class PermissionsMixin:
     # -- setup ----------------------------------------------------------------------------------
 
     def _seed_roles(self, c: Any) -> None:
-        """Built-in roles, once: after that their grants are Thomas's to change. The first time,
+        """Built-in roles, once: after that their grants are the operator's to change. The first time,
         apps that already exist get the app role, so they keep what they could do."""
         first = c.execute("SELECT 1 FROM roles LIMIT 1").fetchone() is None
         for rid, (description, grants) in BUILTIN_ROLES.items():
@@ -91,7 +93,6 @@ class PermissionsMixin:
 
     def _explain(self, c: Any, pid: str, permission: str, cid: int | None = None) -> dict[str, Any]:
         """The decision and where it came from, for the UI and for error messages."""
-        from .store import HUMAN_ID
 
         if permission not in PERMISSIONS:
             raise KeyError(permission)
@@ -120,15 +121,15 @@ class PermissionsMixin:
 
         decision = self._explain(c, pid, permission, cid)
         if not decision["allowed"]:
-            raise Forbidden(f"{what or 'that'} isn't allowed for you here. Ask Thomas if you need it", permission)
+            raise Forbidden(f"{what or 'that'} isn't allowed for you here. Ask {OPERATOR} if you need it", permission)
 
     def _require_manage(self, c: Any, actor: str, row: Any) -> None:
-        """channel.manage, and for anyone but Thomas, only on channels they created."""
-        from .store import HUMAN_ID, Forbidden
+        """channel.manage, and for anyone but the operator, only on channels they created."""
+        from .store import Forbidden
 
         self._require(c, actor, "channel.manage", row["id"], what=f"changing #{row['name']}")
         if actor != HUMAN_ID and row["created_by"] != actor:
-            raise Forbidden(f"only #{row['name']}'s creator or Thomas can change it", "channel.manage")
+            raise Forbidden(f"only #{row['name']}'s creator or {OPERATOR} can change it", "channel.manage")
 
     def effective_permissions(self, pid: str, channel: str | int | None = None) -> dict[str, Any]:
         with self.tx() as c:
@@ -185,7 +186,7 @@ class PermissionsMixin:
         """What a role allows (`grants`) and denies; it inherits the rest. A new one goes last, above `everyone`."""
         from .identity import HANDLE
         from .mentions import HERE
-        from .store import HUMAN_ID, RelayError
+        from .store import RelayError
 
         rid = rid.strip().lower()
         if not HANDLE.match(rid):
@@ -215,7 +216,7 @@ class PermissionsMixin:
         return next(r for r in self.list_roles() if r["id"] == rid)
 
     def order_roles(self, ids: list[str], actor: str) -> list[dict[str, Any]]:
-        """Thomas's order, the one that counts most first. One left out (made meanwhile) goes after the ones named."""
+        """The operator's order, the one that counts most first. One left out (made meanwhile) goes after the ones named."""
         from .store import NotFound
 
         with self.tx() as c:

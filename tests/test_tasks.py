@@ -21,14 +21,14 @@ def agent(store, n):
 
 def test_create_list_and_overlap_on_a_shared_resource(store):
     a, b = agent(store, 1), agent(store, 2)
-    t1 = store.create_task(a, "Check route planner regression", application="Lumi",
-                           resources=["tom-ai-machine", "routing tests"])
+    t1 = store.create_task(a, "Check route planner regression", application="Atlas",
+                           resources=["server-1", "routing tests"])
     assert t1["ref"] == "T1" and t1["state"] == "active" and t1["overlaps"] == [] and t1["revision"] == 1
     t2 = store.create_task(b, "Restart the routing test runner", resources=["Routing Tests/"])
     assert [(o["task"], o["owner_id"], o["resource"]) for o in t2["overlaps"]] == [("T1", a, "Routing Tests/")]
     assert store.get_task(a, "T1")["overlaps"][0]["task"] == "T2"  # shown on both
-    assert [t["ref"] for t in store.list_tasks(a, application="lumi")] == ["T1"]
-    assert {t["ref"] for t in store.list_tasks(a, resource="tom-ai")} == {"T1"}
+    assert [t["ref"] for t in store.list_tasks(a, application="atlas")] == ["T1"]
+    assert {t["ref"] for t in store.list_tasks(a, resource="server")} == {"T1"}
     assert [t["ref"] for t in store.list_tasks(b, mine=True)] == ["T2"]
 
 
@@ -44,7 +44,7 @@ def test_revisions_refuse_stale_edits_with_the_current_task(store):
         store.update_task(a, t["id"], 2, state="done")  # finishing goes through finish_task
 
 
-def test_only_owner_collaborators_lead_or_thomas_change_a_task(store):
+def test_only_owner_collaborators_lead_or_sam_change_a_task(store):
     a, b, c, lead = agent(store, 1), agent(store, 2), agent(store, 3), agent(store, 4)
     t = store.create_task(a, "Port the parser", collaborators=[b])
     store.update_task(b, t["id"], 1, scope="lexer only")

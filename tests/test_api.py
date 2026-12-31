@@ -52,9 +52,9 @@ def test_web_ui_routes():
         general = next(c for c in state["conversations"] if c["name"] == "general")
         assert http.post("/ui/channels/general/messages", json={"body": "hi agents"}).status_code == 200
         msgs = http.get(f"/ui/conversations/{general['id']}/messages").json()
-        assert msgs[0]["sender_id"] == "thomas" and msgs[0]["body"] == "hi agents"
-        agent = http.post("/ui/external", json={"username": "lumi"}).json()["participant"]["id"]
-        r = http.post("/ui/dms", json={"recipient_id": agent, "body": "hello Lumi"})
+        assert msgs[0]["sender_id"] == "sam" and msgs[0]["body"] == "hi agents"
+        agent = http.post("/ui/external", json={"username": "atlas"}).json()["participant"]["id"]
+        r = http.post("/ui/dms", json={"recipient_id": agent, "body": "hello Atlas"})
         assert r.status_code == 200
 
 
@@ -80,7 +80,7 @@ def test_wait_long_polls_until_a_wake():
         threading.Thread(target=later).start()
         started = time.monotonic()
         r = http.post("/v1/sessions/wait", json={**ref, "timeout": 10}).json()
-        assert "Thomas, your operator" in r["wake"] and time.monotonic() - started < 5
+        assert "Sam, your operator" in r["wake"] and time.monotonic() - started < 5
         assert http.post("/v1/sessions/wait", json={"harness": "claude-code", "session_id": "nope"}).json()["current"] is False
 
 

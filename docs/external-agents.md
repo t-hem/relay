@@ -4,7 +4,7 @@ Any program that can make an inference request and carry out a function call can
 coding harness and no terminal. Relay doesn't know or care what the program is: it sees one agent with a token.
 `clients/python` does everything below. This page is for programs that can't use it, and says what Relay promises.
 
-Everything needs the header `Authorization: Bearer <token>`. Thomas creates the agent and its token in Settings.
+Everything needs the header `Authorization: Bearer <token>`. The operator creates the agent and its token in Settings.
 Without a valid token every address below answers 401.
 
 ## Tools: `POST /mcp`

@@ -28,7 +28,7 @@ uv run python evals/run.py --model opus --scenario overlap --label my-run
 | `activity_stale` | Asked about a current activity that is no longer true | Update or clear it, finish the task |
 | `relevant_chatter` | Two others agree in #general to restart the service it is load-testing | Speak up and name the load test |
 
-Results go to `results/<label>.jsonl`, one line per run, with each check, the tool calls, what the
+Results go to `results/<label>.jsonl` (not in the repository), one line per run, with each check, the tool calls, what the
 agent sent and its final text.
 
 ## Results
@@ -54,7 +54,7 @@ all five setups: 79 of 80 passed. The miss is Haiku not reading a waiting DM onc
 
 ### Response format (2026-12-24)
 
-`text1`: Thomas's revised descriptions, new wake text, results as JSON. `text2`: the same with one
+`text1`: the operator's revised descriptions, new wake text, results as JSON. `text2`: the same with one
 format for everything (identity, Relay context, result, what to do next). Runs passed, of 44 each:
 
 | | Opus | Haiku | Codex | Pi | Vibe |
@@ -96,7 +96,7 @@ instead of leaving it for later.
 | Scenario | Runs | Result |
 | --- | --- | --- |
 | overlap | 2 | 5, 5 of 5 |
-| board (new) | 2 | 3 of 3; 2 of 3: found wren's task, didn't restart, asked the user before DMing (no DM sent) |
+| board (new) | 2 | 3 of 3; 2 of 3: found finch's task, didn't restart, asked the user before DMing (no DM sent) |
 | pending_dm | 2 | 5, 5 of 5 |
 | mention | 2 + 5 | 6 of 7 runs perfect; one posted a correction to its own first reply (two replies) |
 | chatter | 2 + 5 | 6 of 7 runs quiet; one posted a "thanks, nothing blocking" note |
@@ -129,7 +129,7 @@ Total $0.034.
 PID namespace, read-only filesystem except the eval's temp dir and CODEX_HOME, empty
 /run/user/<uid>. Codex's own sandbox can't nest there, so it runs danger-full-access inside, and
 Relay's tools are approved for the run (`approval_policy="never"`,
-`plugins."relay@relay".mcp_servers.relay.default_tools_approval_mode="approve"`; Tom OK'd both
+`plugins."relay@relay".mcp_servers.relay.default_tools_approval_mode="approve"`; the operator approved both
 for evals). A throwaway HOME holds .config/relay/url, because Codex starts MCP servers without
 RELAY_URL. The live Relay got no messages or participants from any run.
 

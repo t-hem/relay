@@ -226,7 +226,7 @@ def test_an_old_message_wakes_its_author_too(store):
     assert events(wake(store, 1)) == [(mid, b)]
 
 
-def test_acking_thomas_wakes_nobody(store):
+def test_acking_sam_wakes_nobody(store):
     b = agent(store, 2)
     mid = dm(store, HUMAN_ID, b, "how is it going?")
     assert store.ack_message(Caller(b), mid)["wake"] is None and wake(store, 2) is None

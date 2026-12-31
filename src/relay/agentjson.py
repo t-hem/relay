@@ -14,6 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR
 from .agentview import EXCERPT, OPEN_GUIDE, View, numbered, sentence, tools
 
 INLINE = 160  # a nested object up to this long stays on one line
@@ -266,7 +267,6 @@ def wake(r: dict[str, Any]) -> dict[str, Any]:
 
 def context(store: Any, viewer: str, omit: set[str] = frozenset(), identity_only: bool = False) -> str:
     from .context import PINS_MAX, ROSTER_MAX, TASKS_MAX
-    from .store import HUMAN_ID
 
     p = Pieces(store, viewer)
     top: dict[str, Any] = {"profile": p.me()}
@@ -294,7 +294,7 @@ def context(store: Any, viewer: str, omit: set[str] = frozenset(), identity_only
         out.append(section("Channels", {"channels": p.channels(pins=PINS_MAX)}, 3))
     out.append(DISCLAIMER)
     if viewer == HUMAN_ID:
-        out.append("Viewed as Thomas.")
+        out.append(f"Viewed as {OPERATOR}.")
     return "\n\n".join(out)
 
 
@@ -348,7 +348,7 @@ def _attention(p: Pieces, r: dict[str, Any]) -> dict[str, Any]:
 
 
 def dismissed_attention(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
-    """For an agent: Thomas dismissed what it asked for. An event, not a message."""
+    """For an agent: the operator dismissed what it asked for. An event, not a message."""
     p = Pieces(store, viewer)
     events = [{"event": "attention.dismissed", **_attention(p, r), "dismissed_at": p.at(r["closed_at"]), "approved": False} for r in rows]
     return section("Attention request dismissed", events[0]) if len(events) == 1 else section("Attention requests dismissed", {"events": events})
@@ -395,7 +395,7 @@ class JsonView(View):
 
     def _send_dm(self, out: dict[str, Any]) -> str:
         m, to = out["message"], out["recipient_id"]
-        report = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != "thomas" else None
+        report = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != HUMAN_ID else None
         data = {"message_id": m["id"], "recipient_id": to, "wake": wake(report) if report else None,
                 "read": report["read"] if report else None, "acknowledgements": []}
         return section("Direct message sent", data) + "\n\n" + self._sent_how(m["id"], report)
@@ -439,7 +439,7 @@ class JsonView(View):
                                         for a in changed for h in a["history"][:-1]]
         if m["sender_id"] == self.viewer:
             data["wakes"] = [{"recipient": self.p.person(r["recipient_id"]), "wake": wake(r), "read": r["read"]}
-                             for r in m.get("wakes") or [] if r["recipient_id"] != "thomas"]
+                             for r in m.get("wakes") or [] if r["recipient_id"] != HUMAN_ID]
         return section(f"Message {m['id']}", data)
 
     def _ack_message(self, out: dict[str, Any]) -> str:

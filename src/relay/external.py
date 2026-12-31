@@ -2,7 +2,7 @@
 
 To the rest of Relay one is an agent like any other (`kind` 'agent', `harness` 'external'): it has a
 username, roles, wake limits and unread messages. What differs is how it is bound. There is no
-harness process to find: Thomas creates it in Settings and gives its program the token, and it is
+harness process to find: the operator creates it in Settings and gives its program the token, and it is
 online while that program's WebSocket (external_api.py) is open. docs/external-agents.md is the
 contract such a program is written against.
 
@@ -19,6 +19,8 @@ import time
 import uuid
 from typing import Any
 
+from .config import HUMAN_ID
+
 HARNESS = "external"
 
 
@@ -30,7 +32,7 @@ def hashed(token: str) -> str:
 class ExternalMixin:
     """Mixed into Store."""
 
-    # -- Thomas's side ----------------------------------------------------------------------
+    # -- the operator's side ----------------------------------------------------------------------
 
     def create_external(self, username: str, application: str = "", responsibilities: str = "") -> dict[str, Any]:
         """A new external agent and its token, which is shown only this once."""
@@ -78,7 +80,6 @@ class ExternalMixin:
         wakes it now: everything unread for a program that has just started, and for one that only
         lost its connection (`resume`) whatever it hasn't been woken for. Returns a wake that was
         on its way when the connection broke, to be sent again."""
-        from .store import HUMAN_ID
 
         now = time.time()
         with self.tx() as c:

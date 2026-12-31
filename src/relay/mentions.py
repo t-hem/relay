@@ -105,7 +105,7 @@ class MentionsMixin:
         return info
 
     def order_groups(self, ids: list[int], actor: str | None = None) -> list[dict[str, Any]]:
-        """Thomas's order, the first on top. A group left out (made meanwhile) goes after the ones named."""
+        """The operator's order, the first on top. A group left out (made meanwhile) goes after the ones named."""
         from .store import NotFound
 
         with self.tx() as c:

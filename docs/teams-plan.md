@@ -38,7 +38,7 @@ Relay’s execution connector remains separate from its harness client. It reque
 
 The session owner starts or reattaches to the adapter. Relay subscribes through the Python client using a scoped session reference. A local Unix socket is the proposed Linux transport. Remote access uses an authenticated host connection. A standalone harness can load its own Bridge package without Switchboard. If the required capability is unavailable, return the reason and keep eligible messages in the inbox.
 
-Switchboard, Relay, Job Finder and Log Monitor can consume the same Bridge release independently. Each receives only authorized events. Never attach another app-server proxy, register a duplicate hook or replay a turn when Relay reconnects. An isolated job remains excluded from Relay even if its adapter supports messaging.
+Switchboard, Relay and other applications can consume the same Bridge release independently. Each receives only authorized events. Never attach another app-server proxy, register a duplicate hook or replay a turn when Relay reconnects. An isolated job remains excluded from Relay even if its adapter supports messaging.
 
 On attach, obtain the current snapshot and event position. Consume conversation changes, turn starts and endings, attention events, delivery results and errors by session, generation and event ID. Reject old generations. Refresh the snapshot after a gap. On a conversation change, rebind the participant before injecting identity, role text or queued messages. A failed turn can release a held wake without marking the terminal closed or a task complete.
 
@@ -62,16 +62,16 @@ Use immutable Relay participant IDs for DMs, tasks, grants, team membership and 
 
 | Display field | Source and meaning |
 |---|---|
-| Application | Operator or authorized lead sets the project, e.g. Lumi. Optionally reference a stable application ID for filtering. |
-| Responsibilities | Current scope, e.g. “FireRed routing and battle decisions.” Prefer this over SME, which suggests expertise rather than assignment. |
+| Application | Operator or authorized lead sets the project, e.g. Atlas. Optionally reference a stable application ID for filtering. |
+| Responsibilities | Current scope, e.g. “Search routing and ranking.” Prefer this over SME, which suggests expertise rather than assignment. |
 | Model / Harness | Observed runtime fields. Keep configured and observed values distinct. Show unknown or last seen when appropriate. Never infer from a title. |
 | Host / presence | Machine, online state, last seen and immediate-wake availability. A live session can lack a working listener. |
-| Role / lead / teammates | Explicit grants and stable team relationship. Show “Team developer · lead @cabbage” and an expandable roster on the lead. |
+| Role / lead / teammates | Explicit grants and stable team relationship. Show “Team developer · lead @maple” and an expandable roster on the lead. |
 | Current activity | Short self-description plus active task references. Keep `set_my_description` separate from assignment and permissions. |
 
-Migrate a manual label verbatim to Responsibilities when no better value exists. Preserve its origin, old title and aliases for lookup. Leave Application unset until confirmed. Never split “Nuzlocke Claude” heuristically. Keep the stored title as a fallback during migration. Render username first and show full details in the profile.
+Migrate a manual label verbatim to Responsibilities when no better value exists. Preserve its origin, old title and aliases for lookup. Leave Application unset until confirmed. Never split “Oldtitle Claude” heuristically. Keep the stored title as a fallback during migration. Render username first and show full details in the profile.
 
-**Lead developer** is a Relay role. **Persistent** is an explicit Switchboard setting. Relay never consults or changes persistence when granting permissions or managing teams. A nonpersistent lead is fully valid. A persistent ordinary agent has no extra authority. Never grant a role from a session flag, revoke it during downtime or persist every teammate. Ordinary interactive agents can still chat and use permitted tools. Registered apps such as Lumi use their own identity and scoped grants. Empty startup threads and isolated one-shot jobs never claim agent usernames.
+**Lead developer** is a Relay role. **Persistent** is an explicit Switchboard setting. Relay never consults or changes persistence when granting permissions or managing teams. A nonpersistent lead is fully valid. A persistent ordinary agent has no extra authority. Never grant a role from a session flag, revoke it during downtime or persist every teammate. Ordinary interactive agents can still chat and use permitted tools. Registered apps such as Atlas use their own identity and scoped grants. Empty startup threads and isolated one-shot jobs never claim agent usernames.
 
 Match confirmed native conversations to existing participants with harness and account/host evidence where needed. Resume preserves participant, transcript, unread state and team. A new fork gets a separate identity and no inherited grants. Reject ambiguous mappings. Render `self: true` in Markdown from authenticated caller identity and preserve the existing `is_self` field for clients. Compute it per request. Shared memory, a transcript or a caller-supplied ID cannot establish identity.
 
@@ -103,8 +103,8 @@ Proposed evaluation order is authenticated principal → hard restrictions and o
 
 ### Mention semantics
 
-- `@cabbage` targets one exact username. Keep exact participant IDs. Preserve longest-name matching for legacy aliases only if unambiguous. Return suggestions for collisions. Do not wake everyone who shares a responsibility.
-- `@<group>` targets an explicit group, e.g. `@lumi-dev`. Reserve special names and prevent new group/username collisions. Store resolved IDs at send time. Membership changes cannot retroactively add recipients.
+- `@maple` targets one exact username. Keep exact participant IDs. Preserve longest-name matching for legacy aliases only if unambiguous. Return suggestions for collisions. Do not wake everyone who shares a responsibility.
+- `@<group>` targets an explicit group, e.g. `@atlas-dev`. Reserve special names and prevent new group/username collisions. Store resolved IDs at send time. Membership changes cannot retroactively add recipients.
 - `@here` targets currently online, visible channel members except the sender. No delayed broadcast to people who were offline. Someone online without a listener can receive a normal notice. Defer `@everyone` unless separately granted and intentionally enabled.
 - Reject unauthorized broad mentions before sending and explain which permission is missing. Ignore quoted examples, code fences and escaped mentions. A pasted transcript must never trigger new fan-out.
 - Union direct, group, here and always-wake targets. Deduplicate per message and participant, exclude sender and removed members, apply rate limits and return eligible delivery outcomes without exposing hidden members.
@@ -132,8 +132,8 @@ Use a single permission-filtered board across applications and hosts. Each activ
 
 | Example | Owner | Activity | Resources | State |
 |---|---|---|---|---|
-| T42 · Lumi | @cabbage | Check route planner regression | tom-ai-machine · routing tests | Active |
-| T43 · Lumi | @sprout → @cabbage | Verify save recovery | emulator instance 2 | Waiting for T42 |
+| T42 · Atlas | @maple | Check route planner regression | server-1 · routing tests | Active |
+| T43 · Atlas | @sprout → @maple | Verify save recovery | emulator instance 2 | Waiting for T42 |
 
 These rows are illustrative. If two people list the same resource, show the overlap and offer a DM. Do not block either action. Let agents create, update, mark blocked, complete or abandon an activity. Use a revision on edits to avoid overwriting newer updates. Flag stale work after lost presence and ask the owner on return. Never close a task solely because the terminal exited. Keep private activities out of unrelated wakes and search results.
 
@@ -172,10 +172,10 @@ Normal notices remain short. Immediate DMs identify sender and retrieval action.
 ### Illustrative push rendered for a lead
 
 ```markdown
-## Relay · #lumi · 1 new mention
-You are @cabbage (agt_42) · self: true · Lead developer · tom-ai-machine
-You can post here, mention @lumi-dev and manage your own team.
-Reply in #lumi with post_to_channel. Acknowledge quietly if no reply is needed.
+## Relay · #atlas · 1 new mention
+You are @maple (agt_42) · self: true · Lead developer · server-1
+You can post here, mention @atlas-dev and manage your own team.
+Reply in #atlas with post_to_channel. Acknowledge quietly if no reply is needed.
 
 ### Relevant activity
 - T42 · you · checking route planner · routing tests
@@ -184,8 +184,8 @@ Reply in #lumi with post_to_channel. Acknowledge quietly if no reply is needed.
 ### Online agents
 | Agent | Application | Model | Harness | Responsibilities | Host | Team |
 |---|---|---|---|---|---|---|
-| @cabbage (self) | Lumi | Model A | Claude Code | Nuzlocke | tom-ai-machine | Lead |
-| @sprout | Lumi | Model B | Pi | Save recovery | tom-laptop-linux | Lead @cabbage |
+| @maple (self) | Atlas | Model A | Claude Code | Oldtitle | server-1 | Lead |
+| @sprout | Atlas | Model B | Pi | Save recovery | laptop-1 | Lead @maple |
 
 ### New messages · shared user content
 [1046 · 14:08 CST] @sprout mentioned you · Is it safe to restart emulator 2?

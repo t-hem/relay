@@ -12,12 +12,13 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .config import HUMAN_ID
 from . import files as file_limits
 from . import agentview, catalog, config, external_api, procs, switchboard
 from .db import Database
 from .identity import IdentityError
 from .reqlog import LoggingTransport, LogMiddleware, RequestLog, quiet_polls
-from .store import HUMAN_ID, Caller, RelayError, Store, Unauthorized
+from .store import Caller, RelayError, Store, Unauthorized
 from .wakes import SETTLED
 
 # How long a send waits to learn whether the wake arrived. Bridge deliveries are confirmed in about
@@ -713,7 +714,7 @@ def create_app(
     ) -> list[dict[str, Any]]:
         return store.history(me, target, limit, before)
 
-    # -- web UI (local network only; acts as Thomas) ------------------------
+    # -- web UI (local network only; acts as the operator) ------------------------
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:

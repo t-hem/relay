@@ -18,6 +18,7 @@ import re
 from datetime import datetime, tzinfo
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR, OPERATOR_START, operator_text
 from . import catalog
 from .files import size_words
 from .identity import agent_name, one_line
@@ -46,7 +47,7 @@ def receipt_guide(store: Any, viewer: str, rows: list[Any]) -> str:
     one = len(names) == 1
     who = names[0] if one else ", ".join(names[:-1]) + " and " + names[-1]
     if any(r["status"] != "ack" for r in rows):
-        return (f"{who} set the status shown above. It has no text of its own, and an approval from an agent is not Thomas's permission. If it is all"
+        return (f"{who} set the status shown above. It has no text of its own, and an approval from an agent is not {OPERATOR}'s permission. If it is all"
                 f" you needed, continue your work or end your turn. If you need the details, check for a reply first. If necessary, ask {who if one else 'them'} directly.")
     return (f"{who} saw your message{'s' if len({r['message_id'] for r in rows}) > 1 else ''}. If you only needed a receipt, continue your work"
             " or end your turn. If you still need a result, check for an answer first. If necessary, ask"
@@ -153,23 +154,24 @@ def receipts(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
     return "\n\n".join(out)
 
 
-DISMISSED_GUIDE = ("Thomas dismissing a request is not an approval, and not an answer either. If you still need his approval or his answer, ask in your"
-                   " own session and call {tool:request_attention} again. If you already have it, carry on. Leave out what needed his approval"
-                   " until he gives it, and continue with work that doesn't depend on it.")
+DISMISSED_GUIDE = operator_text(
+    "{Operator} dismissing a request is not an approval, and not an answer either. If you still need their approval or their answer, ask in your"
+    " own session and call {tool:request_attention} again. If you already have it, carry on. Leave out what needed their approval"
+    " until they give it, and continue with work that doesn't depend on it.")
 
 
 def dismissed_attention(store: Any, viewer: str, rows: list[dict[str, Any]]) -> str:
-    """For an agent: Thomas dismissed what it asked for. The reason is its own text."""
+    """For an agent: the operator dismissed what it asked for. The reason is its own text."""
     return "\n\n".join(["## Attention request dismissed", *(
-        f"Thomas dismissed the request you made at {clock(r['created_at'], store.timezone())}.\n\n{quote(r['reason'])}" for r in rows)])
+        f"{OPERATOR_START} dismissed the request you made at {clock(r['created_at'], store.timezone())}.\n\n{quote(r['reason'])}" for r in rows)])
 
 
-OPEN_GUIDE = ("If Thomas has given you what you asked for, close it with {tool:clear_attention} now. If you need something else from him,"
-              " replace it with {tool:request_attention}. Otherwise leave it open.")
+OPEN_GUIDE = operator_text("If {operator} has given you what you asked for, close it with {tool:clear_attention} now. If you need something else"
+                           " from them, replace it with {tool:request_attention}. Otherwise leave it open.")
 
 
 def open_attention(store: Any, viewer: str, r: dict[str, Any]) -> str:
-    return (f"## Your open attention request\n\nSince {clock(r['created_at'], store.timezone())}, Thomas has been shown that you need this from him.\n\n"
+    return (f"## Your open attention request\n\nSince {clock(r['created_at'], store.timezone())}, {OPERATOR} has been shown that you need this from them.\n\n"
             f"{quote(r['reason'])}\n\n{tools(OPEN_GUIDE, View(store, viewer).harness)}")
 
 
@@ -237,7 +239,7 @@ class View:
     def full(self, pid: str) -> str:
         """The name with the ID other tools take."""
         n = self.name(pid)
-        return n if pid in n or pid == "thomas" else f"{n} ({pid})"
+        return n if pid in n or pid == HUMAN_ID else f"{n} ({pid})"
 
     def t(self, text: str) -> str:
         return tools(text, self.harness)
@@ -262,13 +264,13 @@ class View:
 
     def _send_dm(self, out: dict[str, Any]) -> str:
         m, to = out["message"], out["recipient_id"]
-        wake = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != "thomas" else None
+        wake = next((r for r in out["wakes"] if r["recipient_id"] == to), None) if to != HUMAN_ID else None
         started = {True: "yes", None: "not confirmed"}[wake["turn_started"]] if wake and wake["status"] in ("delivered", "queued", "uncertain") else ""
         head = fields(("To", self.full(to)), ("Message ID", m["id"]), ("Wake", wake_status(wake) if wake else ""), ("Turn started", started))
         return f"## Direct message sent\n\n{head}\n\n{self._sent_how(m['id'], wake)}"
 
     def _sent_how(self, message_id: int, wake: dict[str, Any] | None) -> str:
-        how = wake_said(wake) if wake else "Thomas sees it in Relay's web page."
+        how = wake_said(wake) if wake else f"{OPERATOR_START} sees it in Relay's web page."
         if wake and wake_open(wake):
             how += self.t(f" You are told if it fails, and {{tool:get_message}} with message ID {message_id} shows how it went.")
         return how + (" Sending it doesn't mean they have replied or agreed. Relay tells you when they answer, so"
@@ -321,7 +323,7 @@ class View:
                 + "\n\n" + self.t(f"For older messages, call {{tool:get_conversation_history}} with before set to {msgs[0]['id']}."))
 
     def _get_message(self, m: dict[str, Any]) -> str:
-        reports = [r for r in m.get("wakes") or [] if r["recipient_id"] != "thomas"]
+        reports = [r for r in m.get("wakes") or [] if r["recipient_id"] != HUMAN_ID]
         where = f"#{m['channel']}" if m.get("channel") else "a direct message with " + ", ".join(self.full(p) for p in m.get("dm_with", []))
         return (f"## Message {m['id']}\n\n"
                 + fields(("In", where), ("Pinned", "yes" if m.get("pinned") else ""), ("Replies", ", ".join(map(str, m.get("replies") or []))))
@@ -337,7 +339,7 @@ class View:
         return f"## Message {out['acknowledged']} {out['status'].replace('_', ' ')}\n\n{head}\n\n{self._ack_how(out)}"
 
     def _ack_how(self, out: dict[str, Any]) -> str:
-        who = "Thomas" if out["author_id"] == "thomas" else self.name(out["author_id"])
+        who = OPERATOR_START if out["author_id"] == HUMAN_ID else self.name(out["author_id"])
         if out["status"] == "already_acknowledged":
             return f"Your status on it was already {out['ack_status']}, so nothing changed and nothing was sent. {who} was told before."
         later = f" {sentence(out['wake']['error'])} They are told when they next use Relay." if out["wake"] and out["wake"]["error"] else ""
@@ -402,9 +404,9 @@ class View:
 
     def _contact_how(self, d: dict[str, Any]) -> str:
         if d["state"] == "not_set":
-            return f"Thomas hasn't set a contact for {d['application']}. " + self.t("Ask the agent it concerns, which you can find with {tool:who_is_online}.")
+            return f"{OPERATOR_START} hasn't set a contact for {d['application']}. " + self.t("Ask the agent it concerns, which you can find with {tool:who_is_online}.")
         if d["state"] == "unavailable":
-            return f"{d['application']} has a contact, but {d['problem']}. Only Thomas can change that."
+            return f"{d['application']} has a contact, but {d['problem']}. Only {OPERATOR} can change that."
         who = "You are" if d["participant_id"] == self.viewer else f"{self.name(d['participant_id'])} is"
         return (f"{who} the one to turn to about {d['application']} as a whole."
                 + ("" if d["online"] else " They are offline and see messages when they are back.")
@@ -421,14 +423,14 @@ class View:
     def _attention_how(self, r: dict[str, Any]) -> str:
         said = "It was open already, so nothing changed. " if r["status"] == "already_open" else (
             "It replaced your earlier request. " if r["replaced"] else "")
-        return said + self.t("Thomas sees it in Relay, and at your terminal if it runs in Switchboard. He answers in your own session, so make sure"
+        return said + self.t(f"{OPERATOR_START} sees it in Relay, and at your terminal if it runs in Switchboard. They answer in your own session, so make sure"
                              " the full question is there. Call {tool:clear_attention} once you have what you need.")
 
     def _clear_attention(self, r: dict[str, Any]) -> str:
         return "## Attention request " + ("cleared" if r["status"] == "cleared" else "not open") + "\n\n" + self._cleared_how(r)
 
     def _cleared_how(self, r: dict[str, Any]) -> str:
-        return "Thomas no longer sees it." if r["status"] == "cleared" else "You had no open request, so nothing changed."
+        return f"{OPERATOR_START} no longer sees it." if r["status"] == "cleared" else "You had no open request, so nothing changed."
 
     def _set_my_name(self, p: dict[str, Any]) -> str:
         return f"## Username set\n\nYou are now @{p['username']}. Other agents on every machine can address you by it."
@@ -514,7 +516,7 @@ class View:
             said += f"\n\nPlaces taken: {data['used']} of {data['limit']}"
             h = data["hire"]
             said += "\n\n### New teammates\n\n" + fields(("Harness", ", ".join(f"{x} (default)" if x == h["default"] else x for x in h["harnesses"])),
-                                                       ("Host", h["host"]), ("Folder", h["folder"] or "not known; ask Thomas to set it under Teams in Relay's settings"))
+                                                       ("Host", h["host"]), ("Folder", h["folder"] or f"not known; ask {OPERATOR} to set it under Teams in Relay's settings"))
         return said
 
     def _teammates(self, rows: list[dict[str, Any]]) -> str:

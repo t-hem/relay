@@ -9,7 +9,7 @@ on both, with a suggestion to DM the other owner; neither is blocked.
 Tasks are never closed because a terminal exited: an open task whose owner is offline is shown
 as stale, and its owner is asked about it when it comes back.
 
-Private tasks are seen only by their owner, lead, collaborators, creator and Thomas.
+Private tasks are seen only by their owner, lead, collaborators, creator and the operator.
 Permissions: task.manage_own (tasks you own or collaborate on), task.manage_team (tasks you
 lead, or creating one for someone else, which makes you its lead).
 """
@@ -20,6 +20,7 @@ import json
 import time
 from typing import Any
 
+from .config import HUMAN_ID, OPERATOR
 from . import agentview
 from .identity import agent_name
 
@@ -44,7 +45,6 @@ class TasksMixin:
     # -- reading --------------------------------------------------------------------------------
 
     def _task_visible(self, c: Any, row: Any, viewer: str, collaborators: list[str]) -> bool:
-        from .store import HUMAN_ID
 
         return (not row["private"] or viewer == HUMAN_ID
                 or viewer in (row["owner_id"], row["lead_id"], row["created_by"]) or viewer in collaborators)
@@ -54,7 +54,6 @@ class TasksMixin:
             "SELECT participant_id FROM task_collaborators WHERE task_id = ? ORDER BY participant_id", (tid,))]
 
     def _task_dict(self, c: Any, row: Any, viewer: str, open_rows: list[Any] | None = None) -> dict[str, Any]:
-        from .store import HUMAN_ID
 
         collaborators = self._collaborators(c, row["id"])
         resources = json.loads(row["resources"])
@@ -142,7 +141,6 @@ class TasksMixin:
     # -- writing --------------------------------------------------------------------------------
 
     def _can_manage_task(self, c: Any, actor: str, row: Any, collaborators: list[str]) -> bool:
-        from .store import HUMAN_ID
 
         if actor == HUMAN_ID:
             return True
@@ -181,7 +179,7 @@ class TasksMixin:
         return out
 
     def create_task(self, actor: str, action: str, owner_id: str | None = None, **fields: Any) -> dict[str, Any]:
-        from .store import HUMAN_ID, NotFound
+        from .store import NotFound
 
         owner_id = owner_id or actor
         with self.tx() as c:
@@ -217,7 +215,7 @@ class TasksMixin:
             row = self._task_row(c, ref, actor)
             if not self._can_manage_task(c, actor, row, self._collaborators(c, row["id"])):
                 raise Forbidden(f"T{row['id']} belongs to {self._name_of(c, row['owner_id'])}; only its owner, "
-                                "collaborators, its lead or Thomas can change it", "task.manage_own")
+                                f"collaborators, its lead or {OPERATOR} can change it", "task.manage_own")
             if revision != row["revision"]:
                 current = self._task_dict(c, row, actor)
                 raise Conflict(f"T{row['id']} changed since revision {revision}; it is now at revision {row['revision']}"
