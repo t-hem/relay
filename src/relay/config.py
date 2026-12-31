@@ -35,7 +35,7 @@ def _setting(env: str, name: str) -> str:
 
 
 # The person Relay belongs to: RELAY_OPERATOR, else ~/.config/relay/operator, e.g. "Samuel, Sam". The first name
-# is the one shown and, in lower case, their participant ID. The others are only kept from being taken as usernames.
+# is the one shown, and gives their participant ID ("Mary Ann" is mary-ann). The others are only kept from being taken as usernames.
 # Every machine with agents needs it, because the tool descriptions name the operator too.
 _OPERATOR_NAMES = [n for n in (" ".join(n.split()) for n in _setting("RELAY_OPERATOR", "operator").split(",")) if n]
 OPERATOR_NAME = _OPERATOR_NAMES[0] if _OPERATOR_NAMES else "Operator"
