@@ -1519,7 +1519,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         return {"ok": True}
 
     def history(self, caller: Caller, with_: str, limit: int = 50, before: int | None = None) -> list[dict[str, Any]]:
-        """Messages in a DM with `with_` (a participant ID) or a channel (`#name`), newest last;
+        """Messages in a DM with `with_` (a participant ID or @username) or a channel (`#name`), newest last;
         with `before`, only those older than that message ID."""
         me = self._require_bound(caller)
         msgs = self.conversation_messages(me, with_, limit, before)
@@ -1544,8 +1544,9 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
                 cid: int | None = self._channel(c, with_)
                 self._require(c, viewer, "channel.view", cid, what=with_)
             else:
-                self.get_participant(with_)
-                cid = self._dm(c, viewer, with_, create=False)
+                other = self._named(with_) if with_.startswith("@") else with_
+                self.get_participant(other)
+                cid = self._dm(c, viewer, other, create=False)
             if cid is None:
                 return []
             rows = c.execute(
