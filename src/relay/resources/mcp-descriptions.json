@@ -45,7 +45,7 @@
       "label": "describe agent",
       "description": "Look up one participant before you ask them for something: the application and responsibilities {operator} gave them, their own description of current work, model, harness, host and whether they are online.",
       "parameters": {
-        "agent_id": "The participant's ID."
+        "agent_id": "Participant ID or @username."
       }
     },
     "get_application_contact": {

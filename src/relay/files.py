@@ -255,7 +255,7 @@ class FilesMixin:
                 cids = [self._channel_row(c, where)["id"]]
                 self._require(c, viewer, "channel.view", cids[0], what=f"reading {where}")
             elif where:
-                other = self._named(where) if where.startswith("@") else where
+                other = self._named(where)
                 cid = self._dm(c, viewer, other, create=False)
                 cids = [cid] if cid is not None else []
             else:

@@ -301,7 +301,7 @@ def build_server(client: RelayClient) -> MCPServer:
 
     @described("get_agent_description")
     async def get_agent_description(agent_id: Annotated[str, arg("get_agent_description", "agent_id")]) -> str:
-        return as_text(await client.call("GET", f"/v1/participants/{agent_id}", tool="get_agent_description"))
+        return as_text(await client.call("GET", f"/v1/participants/{quote(agent_id, safe='')}", tool="get_agent_description"))
 
     @described("set_my_description")
     async def set_my_description(description: Annotated[str, arg("set_my_description", "description")]) -> str:

@@ -157,6 +157,18 @@ def test_history_of_a_dm_by_username(store):
         store.history(ca, "@Nobody")
 
 
+def test_a_participant_is_found_by_username(store):
+    _, a, _, b = two_agents(store)
+    store.set_username(b, "Finch")
+    for name in ("@Finch", "@finch", f"@{b}", b):
+        assert store.get_participant(name)["id"] == b
+    store.set_username(b, "Rowan")
+    assert store.get_participant("@Finch")["id"] == b  # an earlier name still leads there
+    for name in ("@Nobody", "Finch"):  # without the @ it is an ID
+        with pytest.raises(NotFound):
+            store.get_participant(name)
+
+
 def test_messages_to_offline_agent_wait_in_inbox(store):
     ca, a, cb, b = two_agents(store)
     store.session_end("claude-code", "sb")

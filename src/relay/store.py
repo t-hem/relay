@@ -312,18 +312,22 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         }
 
     def get_participant(self, participant_id: str) -> dict[str, Any]:
+        participant_id = self._named(participant_id)
         row = self._one("SELECT * FROM participants WHERE id = ?", (participant_id,))
         if row is None:
             raise NotFound(f"no participant {participant_id!r}")
         return {**self._describe(row, _now()), "contact_for": self._contacts_by_agent().get(participant_id, [])}
 
-    def _named(self, at_name: str) -> str:
-        """The ID behind @username or @ID. A name someone used before still leads to them: nobody else can take it."""
-        name = at_name[1:].strip()
+    def _named(self, ref: str) -> str:
+        """The ID behind @username or @ID; anything without an @ is taken to be an ID already. A name
+        someone used before still leads to them: nobody else can take it."""
+        if not ref.startswith("@"):
+            return ref
+        name = ref[1:].strip()
         row = self._one("SELECT id FROM participants WHERE id = ? UNION ALL SELECT participant_id FROM handles"
                         " WHERE handle_lower = ? AND kind = 'username'", (name.lower(), name.lower()))
         if row is None:
-            raise NotFound(f"nobody is called {at_name!r}")
+            raise NotFound(f"nobody is called {ref!r}")
         return row[0]
 
     def list_participants(self, online_only: bool = False) -> list[dict[str, Any]]:
@@ -878,8 +882,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
         sender = self._require_bound(caller)
         if not body.strip():
             raise RelayError("message is empty")
-        if recipient_id.startswith("@"):
-            recipient_id = self._named(recipient_id)
+        recipient_id = self._named(recipient_id)
         if recipient_id == sender:
             raise RelayError("cannot DM yourself")
         self.get_participant(recipient_id)  # raises NotFound
@@ -1544,7 +1547,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
                 cid: int | None = self._channel(c, with_)
                 self._require(c, viewer, "channel.view", cid, what=with_)
             else:
-                other = self._named(with_) if with_.startswith("@") else with_
+                other = self._named(with_)
                 self.get_participant(other)
                 cid = self._dm(c, viewer, other, create=False)
             if cid is None:
