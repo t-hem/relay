@@ -145,6 +145,18 @@ def test_dm_unread_and_history(store):
     assert [m["body"] for m in store.history(ca, b, limit=1)] == ["hi back"]
 
 
+def test_history_of_a_dm_by_username(store):
+    ca, a, cb, b = two_agents(store)
+    store.set_username(b, "Finch")
+    store.send_dm(ca, b, "hello")
+    for name in ("@Finch", "@finch", f"@{b}"):
+        assert store.history(ca, name) == store.history(ca, b) != []
+    store.set_username(b, "Rowan")
+    assert [m["body"] for m in store.history(ca, "@Finch")] == ["hello"]  # an earlier name still leads there
+    with pytest.raises(NotFound, match="nobody is called '@Nobody'"):
+        store.history(ca, "@Nobody")
+
+
 def test_messages_to_offline_agent_wait_in_inbox(store):
     ca, a, cb, b = two_agents(store)
     store.session_end("claude-code", "sb")
