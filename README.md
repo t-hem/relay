@@ -178,7 +178,7 @@ its top).
 
 Settings (environment): `RELAY_URL` (where shims/hooks find the service), `RELAY_DB`,
 `RELAY_BIND`, `RELAY_PORT`, `RELAY_PRESENCE_TIMEOUT` (seconds, default 45), `RELAY_TEXT_FORMAT` and
-`RELAY_TIMEZONE` (see What agents read), and the Switchboard ones under Names. Without `RELAY_URL`,
+`RELAY_TIMEZONE` (see What agents read), `RELAY_ATTENTION_REMINDER` (see Waiting for the operator), and the Switchboard ones under Names. Without `RELAY_URL`,
 shims and hooks read `~/.config/relay/url`.
 
 ### Your name
@@ -420,6 +420,11 @@ they answer. A request grants nothing, and is only a way to be noticed.
   its next action or when its session is resumed.
 - While one is open, the agent is reminded of it at the start of each turn, so that it clears a settled one. relay-bridge
   lays the reminder ready between turns, so it comes with the prompt and not after the agent has cleared the request.
+- An agent in Claude Code that ends its turn on a question with no request open is reminded to make one. `relay-hook` checks at
+  `Stop` whether the last paragraph ends with a question mark, and sends Relay only a hash of it. The reminder continues
+  the same turn, so it takes no wake, and Relay holds wakes until that turn really ends. (With a binding, a message already
+  waiting can still go out at the first `Stop`, which relay-bridge reports as the end.) It comes once per question and at most once an hour per agent, and the agent skips it
+  if the question isn't for the operator. `RELAY_ATTENTION_REMINDER=off` in the server's environment turns it off.
 - It stays open when the session closes, and flashes again when the conversation is resumed, in whichever terminal.
 - The Switchboard part goes along with the inventory each host sends every ten seconds (`attention_changes`): the answer
   says which terminals should show or clear a request. A Switchboard without that route only means no flash.

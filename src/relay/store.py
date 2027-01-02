@@ -1002,7 +1002,7 @@ class Store(AcksMixin, AttentionMixin, ContactsMixin, FilesMixin, ExternalMixin,
             c.execute(f"DELETE FROM conversation_members WHERE participant_id IN ({marks})"
                       f" OR conversation_id IN ({cmarks})", [*ids, *convs])
             c.execute(f"DELETE FROM conversations WHERE id IN ({cmarks})", convs)
-            for table in ("harness_sessions", "shims", "pending_bindings", "keep_active", "attention_requests"):
+            for table in ("harness_sessions", "shims", "pending_bindings", "keep_active", "attention_requests", "attention_reminders"):
                 c.execute(f"DELETE FROM {table} WHERE participant_id IN ({marks})", ids)
             c.execute(f"UPDATE handles SET participant_id = NULL WHERE participant_id IN ({marks})", ids)
             self._strip_from_channel_lists(c, ids)

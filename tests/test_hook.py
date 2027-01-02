@@ -156,3 +156,53 @@ def test_hook_stands_down_in_a_bridged_session(monkeypatch):
     assert hook.report("vibe", {"hook_event_name": "session_start", "session_id": "s"}, []) == "notice vibe"
     assert hook.report("vibe", {"hook_event_name": "post_tool", "session_id": "s"}, []) == "notice vibe"
     assert calls == ["/v1/sessions/start"]
+
+
+def test_final_question():
+    from relay.hook import final_question
+
+    for text in ("Merge it?", "Done.\n\nWant me to\nmerge it?", "**Merge it?**", "He asked \u201cmerge?\u201d", "(or later?)\n"):
+        assert final_question(text), text
+    for text in (None, "", "  ", "Merged.", "Merge it?\n\nI'll wait.", "Merge it? I'll wait.", ["?"]):
+        assert final_question(text) is None, text
+    assert final_question("Done.\n\nMerge\nit?") == "Merge it?"
+
+
+def test_a_question_at_the_end_of_a_turn_continues_it(monkeypatch, capsys):
+    import io
+    import json
+    import sys
+
+    import pytest
+
+    from relay import config, hook
+
+    calls, answer = [], {"reminder": "call request_attention"}
+    monkeypatch.setattr(hook, "post", lambda path, body, timeout: calls.append((path, body)) or answer)
+    for name in config.TASK_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+    def stop(harness="claude-code", message="Secret plan. Merge it?", **more):
+        calls.clear()
+        monkeypatch.setattr(sys, "argv", ["relay-hook", "--harness", harness])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(
+            {"hook_event_name": "Stop", "session_id": "s", "last_assistant_message": message, **more})))
+        with pytest.raises(SystemExit) as e:
+            hook.main()
+        assert e.value.code == 0
+        out = capsys.readouterr().out
+        return [path for path, _ in calls], json.loads(out) if out else None
+
+    block = {"decision": "block", "reason": "call request_attention"}
+    for socket in (None, "/run/x.sock"):  # with and without a binding
+        monkeypatch.setenv("HARNESS_BRIDGE_SOCKET", socket) if socket else monkeypatch.delenv("HARNESS_BRIDGE_SOCKET", raising=False)
+        assert stop() == (["/v1/sessions/question"], block)
+        assert "Secret" not in json.dumps(calls)
+        assert stop(message="Merged.") == ([] if socket else ["/v1/sessions/turn"], None)
+        assert stop(agent_id="sub") == ([], None)
+    monkeypatch.delenv("HARNESS_BRIDGE_SOCKET")
+    assert stop("codex") == (["/v1/sessions/turn"], None)
+    answer = {"reminder": None}
+    assert stop() == (["/v1/sessions/question", "/v1/sessions/turn"], None)
+    monkeypatch.setattr(hook, "post", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    assert stop() == ([], None)

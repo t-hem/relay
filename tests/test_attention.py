@@ -269,3 +269,71 @@ def test_a_database_from_before_keeps_its_wakes(tmp_path):
     wake(store, 1)
     store.dismiss_attention(store.request_attention(Caller(a), "Restart?")["id"])
     assert store._one("SELECT sender_id FROM wakes WHERE kind = 'attention'")[0] == HUMAN_ID
+
+
+# -- the reminder after a question ----------------------------------------------------------------
+
+
+def test_a_turn_that_ends_on_a_question_is_reminded_once(store, monkeypatch):
+    from relay import attention
+
+    now = [1000.0]
+    monkeypatch.setattr(attention.time, "time", lambda: now[0])
+    a = agent(store, 1, listen=False)
+    ask = lambda q, n=1: store.question_reminder("claude-code", f"s{n}", q)  # noqa: E731
+    said = ask("q1")
+    assert "request_attention" in said and "Sam" in said and "{" not in said
+    assert ask("q1") is None and ask("q2") is None  # the same one, and another within the hour
+    now[0] += attention.REMINDER_GAP
+    assert ask("q1") is None and ask("q2")
+    agent(store, 2, listen=False)
+    assert ask("q1", 2)  # each agent has its own limit
+    now[0] += attention.REMINDER_GAP
+    store.request_attention(Caller(a), "Restart?")
+    assert ask("q3") is None
+    store.clear_attention(Caller(a))
+    monkeypatch.setenv("RELAY_ATTENTION_REMINDER", "off")
+    assert ask("q3") is None
+    monkeypatch.delenv("RELAY_ATTENTION_REMINDER")
+    assert ask("q3") and ask("q1", 9) is None  # s9 is unknown
+
+
+def test_a_wake_waits_for_the_end_of_the_reminded_turn(store):
+    a, b = agent(store, 1), agent(store, 2)
+    store.turn_event("claude-code", "s1", "start")
+    store.turn_event("claude-code", "s1", "end")  # relay-bridge, at the Stop that the reminder then blocks
+    assert store.question_reminder("claude-code", "s1", "q")
+    store.send_dm(Caller(b), a, "hi")
+    assert not wake(store, 1).get("wake")
+    assert store.question_reminder("claude-code", "s1", "q") is None  # the next Stop, where the turn ends
+    store.turn_event("claude-code", "s1", "end")
+    assert wake(store, 1)["wake"]
+
+
+def test_a_database_from_before_the_reminder(tmp_path):
+    path = str(tmp_path / "old.db")
+    store = Store(Database(path))
+    a = agent(store, 1)
+    rid = store.request_attention(Caller(a), "Restart?")["id"]
+    store.db.close()
+    old = sqlite3.connect(path, isolation_level=None)
+    old.execute("DROP TABLE attention_reminders")
+    old.close()
+    store = Store(Database(path))
+    assert [r["id"] for r in store.open_attention()] == [rid]
+    store.dismiss_attention(rid)
+    assert store.question_reminder("claude-code", "s1", "q")
+    store.db.close()
+    store = Store(Database(path))  # and it is kept
+    assert store.question_reminder("claude-code", "s1", "q") is None
+
+
+def test_the_question_route_and_deleting_the_agent(store):
+    http = TestClient(create_app(store, switchboard_url=None))
+    a = agent(store, 1)
+    body = {"harness": "claude-code", "session_id": "s1", "question": "ab" * 32}
+    assert "request_attention" in http.post("/v1/sessions/question", json=body).json()["reminder"]
+    assert http.post("/v1/sessions/question", json=body).json() == {"reminder": None}
+    store.session_end("claude-code", "s1", had_activity=True)
+    store.delete_participants([a])
+    assert store._one("SELECT COUNT(*) FROM attention_reminders")[0] == 0

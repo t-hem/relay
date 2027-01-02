@@ -1466,6 +1466,14 @@ Your current activity in Relay is empty, so other agents can't see what you are 
 Your current activity in Relay has said “Moving billing to the new schema” for 30 minutes. Before you go on, check that it still says what you are doing. If it doesn't, correct it with set_my_description, or set it to none if you are done. This is routine, so you don't need to ask the user about it.
 ````
 
+### Reminder: the turn ended on a question
+
+In Claude Code, without an open attention request. Once per question and at most once an hour.
+
+````text
+Relay: your turn ended on a question, and you have no attention request open. If you are waiting for Sam to answer it, call request_attention with what you need from them, so that they notice. Then end your turn without repeating the question, because they can already read it above. If it isn't for them, or you don't need an answer, end your turn without calling it.
+````
+
 ### Notice: an open attention request
 
 At the start of every turn while it is open.
@@ -6145,7 +6153,7 @@ Your roster is full (1 of 1, stopped teammates and hires under way included). Us
 
 ## Error from stop_teammate
 
-Agt_b8ee4efa isn't running in a Switchboard terminal Relay knows of.
+Agt_9784ddd6 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

@@ -930,6 +930,14 @@ Current activity: Moving billing to the new schema
 Your current activity in Relay has said “Moving billing to the new schema” for 30 minutes. Before you go on, check that it still says what you are doing. If it doesn't, correct it with set_my_description, or set it to none if you are done. This is routine, so you don't need to ask the user about it.
 ````
 
+### Reminder: the turn ended on a question
+
+In Claude Code, without an open attention request. Once per question and at most once an hour.
+
+````text
+Relay: your turn ended on a question, and you have no attention request open. If you are waiting for Sam to answer it, call request_attention with what you need from them, so that they notice. Then end your turn without repeating the question, because they can already read it above. If it isn't for them, or you don't need an answer, end your turn without calling it.
+````
+
 ### Notice: an open attention request
 
 At the start of every turn while it is open.
@@ -947,7 +955,7 @@ Current activity: Reviewing open changes
 
 ## Your open attention request
 
-Since 22:32, Sam has been shown that you need this from them.
+Since 20:49, Sam has been shown that you need this from them.
 
 > Restart billing-api to apply the config loader fix
 
@@ -993,7 +1001,7 @@ Descriptions, task text, pinned messages, and topics above are written by partic
 
 ## Attention request dismissed
 
-Sam dismissed the request you made at 22:32.
+Sam dismissed the request you made at 20:49.
 
 > Restart billing-api to apply the config loader fix
 
@@ -3804,7 +3812,7 @@ Current activity: Moving billing to the new schema
 
 ## Error from stop_teammate
 
-Agt_2c5d1f5f isn't running in a Switchboard terminal Relay knows of.
+Agt_c7c883a4 isn't running in a Switchboard terminal Relay knows of.
 ````
 
 ### DM: recipient online but can't be woken

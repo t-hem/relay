@@ -170,6 +170,9 @@ def pushed() -> list[tuple[str, str, str]]:
             c.execute("UPDATE participants SET turn_busy_at = strftime('%s','now') - 300, activity_remind_at = 0,"
                       " activity_set_at = activity_set_at - 1800 WHERE id = ?", (w.ids["tern"],))
         add(f"Notice: current activity, {title}", when, w, w.notice())
+    w = World()
+    add("Reminder: the turn ended on a question", "In Claude Code, without an open attention request. Once per question and at most once an hour.",
+        w, w.store.question_reminder("claude-code", "session-100", "a hash"))
     w = World(); r = w.store.request_attention(Caller(w.ids["tern"]), REASON)
     add("Notice: an open attention request", "At the start of every turn while it is open.", w, w.notice(turn=True))
     w.store.dismiss_attention(r["id"])

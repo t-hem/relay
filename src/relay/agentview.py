@@ -170,6 +170,12 @@ OPEN_GUIDE = operator_text("If {operator} has given you what you asked for, clos
                            " from them, replace it with {tool:request_attention}. Otherwise leave it open.")
 
 
+QUESTION_GUIDE = operator_text(
+    "Relay: your turn ended on a question, and you have no attention request open. If you are waiting for {operator} to answer it, call"
+    " {tool:request_attention} with what you need from them, so that they notice. Then end your turn without repeating the question, because"
+    " they can already read it above. If it isn't for them, or you don't need an answer, end your turn without calling it.")
+
+
 def open_attention(store: Any, viewer: str, r: dict[str, Any]) -> str:
     return (f"## Your open attention request\n\nSince {clock(r['created_at'], store.timezone())}, {OPERATOR} has been shown that you need this from them.\n\n"
             f"{quote(r['reason'])}\n\n{tools(OPEN_GUIDE, View(store, viewer).harness)}")
