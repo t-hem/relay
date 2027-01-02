@@ -422,7 +422,8 @@ they answer. A request grants nothing, and is only a way to be noticed.
   lays the reminder ready between turns, so it comes with the prompt and not after the agent has cleared the request.
 - An agent in Claude Code that ends its turn on a question with no request open is reminded to make one. `relay-hook` checks at
   `Stop` whether the last paragraph ends with a question mark, and sends Relay only a hash of it. The reminder continues
-  the same turn, so it takes no wake. It comes once per question and at most once an hour per agent, and the agent skips it
+  the same turn, so it takes no wake, and Relay holds wakes until that turn really ends. (With a binding, a message already
+  waiting can still go out at the first `Stop`, which relay-bridge reports as the end.) It comes once per question and at most once an hour per agent, and the agent skips it
   if the question isn't for the operator. `RELAY_ATTENTION_REMINDER=off` in the server's environment turns it off.
 - It stays open when the session closes, and flashes again when the conversation is resumed, in whichever terminal.
 - The Switchboard part goes along with the inventory each host sends every ten seconds (`attention_changes`): the answer

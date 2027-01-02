@@ -72,7 +72,7 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
         return None
     if event == "Stop" and harness in QUESTION_HARNESSES and not payload.get("agent_id"):
         if reminder := question_reminder(harness, session_id, payload.get("last_assistant_message")):
-            return reminder  # the turn goes on, and its end is reported at the next Stop
+            return reminder  # the turn goes on: Relay holds wakes until the next Stop reports its end
     if bridged() and harness in BRIDGE_NOTICE_HARNESSES:
         return None  # relay-bridge does the rest
     if event in START_EVENTS:

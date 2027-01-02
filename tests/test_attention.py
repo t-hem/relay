@@ -298,6 +298,36 @@ def test_a_turn_that_ends_on_a_question_is_reminded_once(store, monkeypatch):
     assert ask("q3") and ask("q1", 9) is None  # s9 is unknown
 
 
+def test_a_wake_waits_for_the_end_of_the_reminded_turn(store):
+    a, b = agent(store, 1), agent(store, 2)
+    store.turn_event("claude-code", "s1", "start")
+    store.turn_event("claude-code", "s1", "end")  # relay-bridge, at the Stop that the reminder then blocks
+    assert store.question_reminder("claude-code", "s1", "q")
+    store.send_dm(Caller(b), a, "hi")
+    assert not wake(store, 1).get("wake")
+    assert store.question_reminder("claude-code", "s1", "q") is None  # the next Stop, where the turn ends
+    store.turn_event("claude-code", "s1", "end")
+    assert wake(store, 1)["wake"]
+
+
+def test_a_database_from_before_the_reminder(tmp_path):
+    path = str(tmp_path / "old.db")
+    store = Store(Database(path))
+    a = agent(store, 1)
+    rid = store.request_attention(Caller(a), "Restart?")["id"]
+    store.db.close()
+    old = sqlite3.connect(path, isolation_level=None)
+    old.execute("DROP TABLE attention_reminders")
+    old.close()
+    store = Store(Database(path))
+    assert [r["id"] for r in store.open_attention()] == [rid]
+    store.dismiss_attention(rid)
+    assert store.question_reminder("claude-code", "s1", "q")
+    store.db.close()
+    store = Store(Database(path))  # and it is kept
+    assert store.question_reminder("claude-code", "s1", "q") is None
+
+
 def test_the_question_route_and_deleting_the_agent(store):
     http = TestClient(create_app(store, switchboard_url=None))
     a = agent(store, 1)

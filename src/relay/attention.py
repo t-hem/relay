@@ -93,6 +93,9 @@ class AttentionMixin:
             if last is not None and (last["question"] == question or now - last["reminded_at"] < REMINDER_GAP):
                 return None
             c.execute("INSERT OR REPLACE INTO attention_reminders (participant_id, question, reminded_at) VALUES (?, ?, ?)", (pid, question, now))
+            # The reminder continues the turn. In a bridged session relay-bridge has reported this Stop as its end, usually
+            # before the hook gets here, so hold wakes again until the next one. Only one already waiting can go out in between.
+            c.execute("UPDATE participants SET turn_busy_at = ? WHERE id = ?", (now, pid))
         return agentview.tools(agentview.QUESTION_GUIDE, harness)
 
     # -- the operator's side --------------------------------------------------------------------------
