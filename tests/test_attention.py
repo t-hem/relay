@@ -269,3 +269,41 @@ def test_a_database_from_before_keeps_its_wakes(tmp_path):
     wake(store, 1)
     store.dismiss_attention(store.request_attention(Caller(a), "Restart?")["id"])
     assert store._one("SELECT sender_id FROM wakes WHERE kind = 'attention'")[0] == HUMAN_ID
+
+
+# -- the reminder after a question ----------------------------------------------------------------
+
+
+def test_a_turn_that_ends_on_a_question_is_reminded_once(store, monkeypatch):
+    from relay import attention
+
+    now = [1000.0]
+    monkeypatch.setattr(attention.time, "time", lambda: now[0])
+    a = agent(store, 1, listen=False)
+    ask = lambda q, n=1: store.question_reminder("claude-code", f"s{n}", q)  # noqa: E731
+    said = ask("q1")
+    assert "request_attention" in said and "Sam" in said and "{" not in said
+    assert ask("q1") is None and ask("q2") is None  # the same one, and another within the hour
+    now[0] += attention.REMINDER_GAP
+    assert ask("q1") is None and ask("q2")
+    agent(store, 2, listen=False)
+    assert ask("q1", 2)  # each agent has its own limit
+    now[0] += attention.REMINDER_GAP
+    store.request_attention(Caller(a), "Restart?")
+    assert ask("q3") is None
+    store.clear_attention(Caller(a))
+    monkeypatch.setenv("RELAY_ATTENTION_REMINDER", "off")
+    assert ask("q3") is None
+    monkeypatch.delenv("RELAY_ATTENTION_REMINDER")
+    assert ask("q3") and ask("q1", 9) is None  # s9 is unknown
+
+
+def test_the_question_route_and_deleting_the_agent(store):
+    http = TestClient(create_app(store, switchboard_url=None))
+    a = agent(store, 1)
+    body = {"harness": "claude-code", "session_id": "s1", "question": "ab" * 32}
+    assert "request_attention" in http.post("/v1/sessions/question", json=body).json()["reminder"]
+    assert http.post("/v1/sessions/question", json=body).json() == {"reminder": None}
+    store.session_end("claude-code", "s1", had_activity=True)
+    store.delete_participants([a])
+    assert store._one("SELECT COUNT(*) FROM attention_reminders")[0] == 0

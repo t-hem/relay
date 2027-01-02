@@ -203,6 +203,10 @@ class TurnEvent(SessionRef):
     state: str  # start | end
 
 
+class QuestionReport(SessionRef):
+    question: str = Field(max_length=64)  # a hash
+
+
 class SessionWait(BaseModel):
     harness: str
     session_id: str
@@ -457,6 +461,10 @@ def create_app(
     @app.post("/v1/sessions/turn")
     def session_turn(body: TurnEvent) -> dict[str, Any]:
         return store.turn_event(body.harness, body.session_id, body.state)
+
+    @app.post("/v1/sessions/question")
+    def session_question(body: QuestionReport) -> dict[str, Any]:
+        return {"reminder": store.question_reminder(body.harness, body.session_id, body.question)}
 
     @app.post("/v1/sessions/delivery")
     def session_delivery(body: DeliveryReport) -> dict[str, Any]:

@@ -12,6 +12,9 @@ broken Relay never disturbs the harness. On session start and at pauses
 (a prompt submitted, a tool finished) it prints a one-line notice of new unread
 Relay messages in the harness's context format, and nothing otherwise.
 
+In Claude Code, with or without a binding, it also looks at how a turn ends. If that is a question,
+Relay may have the agent continue with a reminder to call request_attention (attention.py).
+
     relay-hook --harness codex
 
 Runs after every tool call, so it sticks to the standard library on that path.
@@ -20,6 +23,7 @@ Runs after every tool call, so it sticks to the standard library on that path.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -66,8 +70,11 @@ def report(harness: str, payload: dict, delivery: list[str]) -> str | None:
     session_id = payload.get("session_id")
     if not session_id:
         return None
+    if event == "Stop" and harness in QUESTION_HARNESSES and not payload.get("agent_id"):
+        if reminder := question_reminder(harness, session_id, payload.get("last_assistant_message")):
+            return reminder  # the turn goes on, and its end is reported at the next Stop
     if bridged() and harness in BRIDGE_NOTICE_HARNESSES:
-        return None  # relay-bridge does all of it
+        return None  # relay-bridge does the rest
     if event in START_EVENTS:
         from . import procs  # psutil: only needed here
 
@@ -204,6 +211,30 @@ def loaded_tools_revision(harness: str) -> int:
     return config.TOOLS_REVISION if revision >= 2 else 0
 
 
+# Harnesses whose Stop hook gets the agent's last message and can have it continue.
+QUESTION_HARNESSES = ("claude-code",)
+
+
+def final_question(message: object) -> str | None:
+    """The last paragraph of a message if it ends with a question mark, bar closing quotes, brackets and emphasis."""
+    if not isinstance(message, str) or not message.strip():
+        return None
+    last = re.split(r"\n\s*\n", message.strip())[-1]
+    return " ".join(last.split()) if last.rstrip("*_`\"'”’») \n").endswith("?") else None
+
+
+def question_reminder(harness: str, session_id: str, message: object) -> str | None:
+    """What Relay has to say about a turn that ends on a question. It gets only a hash: the text stays here."""
+    question = final_question(message)
+    if question is None:
+        return None
+    body = {"harness": harness, "session_id": session_id, "question": hashlib.sha256(question.encode("utf-8", "replace")).hexdigest()}
+    try:
+        return post("/v1/sessions/question", body, timeout=1.5).get("reminder")
+    except Exception:  # Relay unreachable, or older than this: the turn just ends
+        return None
+
+
 def turn_end(harness: str, session_id: str) -> None:
     try:
         post("/v1/sessions/turn", {"harness": harness, "session_id": session_id, "state": "end"}, timeout=1.5)
@@ -222,7 +253,9 @@ def inbox(harness: str, session_id: str, turn: bool = False, start: bool = False
 
 
 def render(harness: str, event: str, context: str) -> str:
-    """The hook output that puts `context` in front of the agent."""
+    """The hook output that puts `context` in front of the agent. At the end of a turn, that continues the turn."""
+    if event == "Stop" and harness in QUESTION_HARNESSES:
+        return json.dumps({"decision": "block", "reason": context})
     if harness in ("claude-code", "codex"):
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
     if harness == "vibe":

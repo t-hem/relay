@@ -99,6 +99,11 @@ def text_format() -> str:
     return "markdown" if os.environ.get("RELAY_TEXT_FORMAT", "").strip().lower() == "markdown" else "json"
 
 
+def attention_reminder() -> bool:
+    """Whether agents that end a turn on a question are reminded of request_attention (attention.py)."""
+    return os.environ.get("RELAY_ATTENTION_REMINDER", "").strip().lower() not in ("off", "0", "false", "no")
+
+
 def bind_host() -> str:
     return os.environ.get("RELAY_BIND", "127.0.0.1")
 

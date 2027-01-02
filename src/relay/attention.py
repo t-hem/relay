@@ -14,10 +14,11 @@ import secrets
 import time
 from typing import Any
 
-from .config import HUMAN_ID, OPERATOR
+from .config import HUMAN_ID, OPERATOR, attention_reminder
 from . import agentjson, agentview
 
 REASON_MAX = 2000  # as Switchboard has it
+REMINDER_GAP = 3600.0  # seconds between reminders to one agent, which may have decided that its question needs none
 PREFIX = "attn_"   # of the IDs: Relay leaves requests in Switchboard that aren't its own alone
 
 
@@ -76,6 +77,23 @@ class AttentionMixin:
         if r is None:
             return None
         return (agentjson if self.text_format == "json" else agentview).open_attention(self, pid, self._attention_dict(r))
+
+    def question_reminder(self, harness: str, session_id: str, question: str) -> str | None:
+        """An agent's turn ended on a question (`question` is a hash of it). Returns the reminder to call
+        request_attention, unless it has a request open, was reminded of this question, or was reminded within REMINDER_GAP."""
+        if not attention_reminder():
+            return None
+        now = time.time()
+        with self.tx() as c:
+            row = c.execute("SELECT participant_id FROM harness_sessions WHERE harness = ? AND session_id = ?", (harness, session_id)).fetchone()
+            if row is None or self._open_attention(c, row["participant_id"]) is not None:
+                return None
+            pid = row["participant_id"]
+            last = c.execute("SELECT * FROM attention_reminders WHERE participant_id = ?", (pid,)).fetchone()
+            if last is not None and (last["question"] == question or now - last["reminded_at"] < REMINDER_GAP):
+                return None
+            c.execute("INSERT OR REPLACE INTO attention_reminders (participant_id, question, reminded_at) VALUES (?, ?, ?)", (pid, question, now))
+        return agentview.tools(agentview.QUESTION_GUIDE, harness)
 
     # -- the operator's side --------------------------------------------------------------------------
 

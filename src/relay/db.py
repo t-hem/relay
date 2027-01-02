@@ -257,6 +257,12 @@ CREATE TABLE IF NOT EXISTS attention_requests (
     told_at         REAL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS attention_open ON attention_requests (participant_id) WHERE closed_at IS NULL;
+-- The last time an agent was reminded of request_attention after ending a turn on a question: a hash of it, never its text.
+CREATE TABLE IF NOT EXISTS attention_reminders (
+    participant_id  TEXT PRIMARY KEY REFERENCES participants(id),
+    question        TEXT NOT NULL,
+    reminded_at     REAL NOT NULL
+);
 -- The activity board (tasks.py). Not Switchboard's tasks.
 CREATE TABLE IF NOT EXISTS tasks (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
